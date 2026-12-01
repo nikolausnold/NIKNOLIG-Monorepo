@@ -1188,6 +1188,58 @@ class HierarchyTests(unittest.TestCase):
     @patch("tools.android_emulator_smoke.subprocess.run")
     @patch("tools.android_emulator_smoke.time.sleep")
     @patch("tools.android_emulator_smoke.adb")
+    def test_retries_missing_dump_file(self, adb, sleep, run):
+        adb.side_effect = [
+            "ERROR: null root node returned by UiTestAutomationBridge.",
+            subprocess.CalledProcessError(
+                1, "cat", stderr="cat: /data/local/tmp/window.xml: No such file or directory"
+            ),
+            "UI hierarchy dumped",
+            "<hierarchy><node /></hierarchy>",
+        ]
+
+        hierarchy = android_emulator_smoke.hierarchy(attempts=2)
+
+        self.assertEqual("hierarchy", hierarchy.tag)
+        self.assertEqual(4, adb.call_count)
+        self.assertEqual(2, run.call_count)
+        sleep.assert_called_once_with(2)
+
+    @patch("tools.android_emulator_smoke.subprocess.run")
+    @patch("tools.android_emulator_smoke.time.sleep")
+    @patch("tools.android_emulator_smoke.adb")
+    def test_missing_dump_file_exhausts_retries(self, adb, sleep, run):
+        adb.side_effect = [
+            "ERROR: null root node returned by UiTestAutomationBridge.",
+            subprocess.CalledProcessError(1, "cat", stderr="No such file or directory"),
+        ] * 2
+
+        with self.assertRaisesRegex(AssertionError, "No such file or directory"):
+            android_emulator_smoke.hierarchy(attempts=2)
+
+        self.assertEqual(4, adb.call_count)
+        self.assertEqual(2, run.call_count)
+        sleep.assert_called_once_with(2)
+
+    @patch("tools.android_emulator_smoke.subprocess.run")
+    @patch("tools.android_emulator_smoke.time.sleep")
+    @patch("tools.android_emulator_smoke.adb")
+    def test_does_not_retry_permanent_dump_read_failure(self, adb, sleep, run):
+        adb.side_effect = [
+            "UI hierarchy dumped",
+            subprocess.CalledProcessError(1, "cat", stderr="permission denied"),
+        ]
+
+        with self.assertRaisesRegex(AssertionError, "permission denied"):
+            android_emulator_smoke.hierarchy()
+
+        self.assertEqual(2, adb.call_count)
+        run.assert_called_once()
+        sleep.assert_not_called()
+
+    @patch("tools.android_emulator_smoke.subprocess.run")
+    @patch("tools.android_emulator_smoke.time.sleep")
+    @patch("tools.android_emulator_smoke.adb")
     def test_retries_transient_ui_automation_registration_failure(self, adb, sleep, run):
         adb.side_effect = [
             subprocess.CalledProcessError(137, "uiautomator", stderr=""),

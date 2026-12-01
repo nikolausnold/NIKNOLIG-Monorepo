@@ -404,6 +404,7 @@ DUMP_PATH = "/data/local/tmp/window.xml"
 
 def hierarchy(attempts=6):
     for attempt in range(attempts):
+        reading_dump = False
         try:
             subprocess.run(
                 [ADB, "shell", "rm", "-f", DUMP_PATH],
@@ -412,6 +413,7 @@ def hierarchy(attempts=6):
                 capture_output=True,
             )
             adb("shell", "uiautomator", "dump", DUMP_PATH, timeout=30)
+            reading_dump = True
             return ET.fromstring(adb("exec-out", "cat", DUMP_PATH))
         except subprocess.TimeoutExpired as exc:
             failure = exc
@@ -420,11 +422,15 @@ def hierarchy(attempts=6):
         except subprocess.CalledProcessError as exc:
             failure = exc
             output = "\n".join(value for value in (exc.stdout, exc.stderr) if value)
-            transient = exc.returncode == 137 or any(
-                error in output.lower()
-                for error in (
-                    "deadobjectexception",
-                    "error while registering uitestautomationservice",
+            transient = (
+                (reading_dump and "no such file or directory" in output.lower())
+                or exc.returncode == 137
+                or any(
+                    error in output.lower()
+                    for error in (
+                        "deadobjectexception",
+                        "error while registering uitestautomationservice",
+                    )
                 )
             )
             message = (
