@@ -218,3 +218,14 @@ P0-Freigabe – erst danach `DEVICE_LINK_P0_APPROVED` in Release-Builds aktivier
 - **Echte Geräte / P0:** kein Zwei-Geräte-Test wurde ausgeführt. `DEVICE_LINK_P0_APPROVED` bleibt
   standardmäßig geschlossen; es liegt keine schriftliche P0-Freigabe vor. CI-Erfolg ist keine
   Staging-, Hardware- oder Produktionsfreigabe. Auto-Merge- und bestehende Schutzregeln wurden nicht geändert.
+
+## 9. Staging-Aktivierung (Freigabe des Eigentümers, Staging-only)
+
+Der Repository-Eigentümer hat die P0-Freigabe für die kontrollierte Aktivierung erteilt. Das Gate wird
+ausschließlich im manuellen Workflow `android-staging.yml` (Environment `staging`) mit
+`NIKNOLIG_DEVICE_LINK_P0_APPROVED=true` geöffnet; reguläre CI- und Release-Builds bleiben geschlossen.
+Backend: `scripts/staging-deploy.sh deploy` führt Preflight, `pg_dump`-Backup und Migration 002
+(`--approve-device-api-schema`) aus und startet die API mit `DEVICE_API_ENABLED=1`. Produktion
+(`compose.production.yaml`) bleibt mit `DEVICE_API_ENABLED=0` und `APPROVE_DEVICE_API_SCHEMA=0`
+standardmäßig geschlossen, bis `device-staging.yml` und der Test mit zwei echten Geräten bestanden sind.
+Es liegen noch keine Staging-Testergebnisse vor.

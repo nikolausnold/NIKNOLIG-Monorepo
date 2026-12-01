@@ -1,0 +1,48 @@
+name: Android staging build (device link enabled)
+
+# Manual only. Builds both debug APKs with the written SecurityChain-P0 approval (-PdeviceLinkP0Approved=true)
+# against the staging backend. Default CI builds and releases keep the device link gate closed.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  assemble-staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: staging
+    env:
+      NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_STAGING_URL }}
+      NIKNOLIG_DEFENSE_BACKEND_URL: ${{ vars.NIKNOLIG_STAGING_URL }}
+      NIKNOLIG_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_STAGING_AUTH_URL }}
+      NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_STAGING_AUTH_URL }}
+      NIKNOLIG_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_STAGING_AUTH_KEY }}
+      NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_STAGING_AUTH_KEY }}
+      NIKNOLIG_DEVICE_LINK_P0_APPROVED: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Require staging configuration
+        shell: bash
+        run: |
+          for name in NIKNOLIG_BACKEND_URL NIKNOLIG_ACCOUNT_AUTH_URL NIKNOLIG_ACCOUNT_AUTH_KEY; do
+            [[ -n "${!name:-}" ]] || { echo "::error::Missing staging configuration: $name"; exit 1; }
+          done
+      - name: Assemble both staging debug APKs
+        run: ./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug --no-daemon
+      - name: Upload staging APKs
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: niknolig-staging-apks-${{ github.sha }}
+          path: |
+            apps/niknolig/build/outputs/apk/debug/*.apk
+            apps/niknolig-defense/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
