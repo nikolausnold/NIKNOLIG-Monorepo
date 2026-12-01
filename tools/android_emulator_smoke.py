@@ -404,6 +404,7 @@ DUMP_PATH = "/data/local/tmp/window.xml"
 
 def hierarchy(attempts=6):
     for attempt in range(attempts):
+        reading_dump = False
         try:
             subprocess.run(
                 [ADB, "shell", "rm", "-f", DUMP_PATH],
@@ -412,6 +413,7 @@ def hierarchy(attempts=6):
                 capture_output=True,
             )
             adb("shell", "uiautomator", "dump", DUMP_PATH, timeout=30)
+            reading_dump = True
             return ET.fromstring(adb("exec-out", "cat", DUMP_PATH))
         except subprocess.TimeoutExpired as exc:
             failure = exc
@@ -420,11 +422,15 @@ def hierarchy(attempts=6):
         except subprocess.CalledProcessError as exc:
             failure = exc
             output = "\n".join(value for value in (exc.stdout, exc.stderr) if value)
-            transient = exc.returncode == 137 or any(
-                error in output.lower()
-                for error in (
-                    "deadobjectexception",
-                    "error while registering uitestautomationservice",
+            transient = (
+                (reading_dump and "no such file or directory" in output.lower())
+                or exc.returncode == 137
+                or any(
+                    error in output.lower()
+                    for error in (
+                        "deadobjectexception",
+                        "error while registering uitestautomationservice",
+                    )
                 )
             )
             message = (
@@ -544,14 +550,20 @@ def has_resumed_activity(activity_state, package):
 
 def wait_for_resumed_activity(package, attempts=5):
     for attempt in range(attempts):
-        result = run_adb("shell", "dumpsys", "activity", "activities", timeout=15)
-        if result.returncode == 0 and has_resumed_activity(result.stdout, package):
-            return
-        output = result.stdout.strip()
-        message = (
-            f"Activity readiness attempt {attempt + 1} failed for {package} "
-            f"(exit {result.returncode}): {output[:800] or result.stderr.strip() or '<no output>'}"
-        )
+        try:
+            result = run_adb("shell", "dumpsys", "activity", "activities", timeout=15)
+        except subprocess.TimeoutExpired as exc:
+            message = (
+                f"Activity readiness attempt {attempt + 1} timed out for {package}: {exc}"
+            )
+        else:
+            if result.returncode == 0 and has_resumed_activity(result.stdout, package):
+                return
+            output = result.stdout.strip()
+            message = (
+                f"Activity readiness attempt {attempt + 1} failed for {package} "
+                f"(exit {result.returncode}): {output[:800] or result.stderr.strip() or '<no output>'}"
+            )
         print(message, flush=True)
         if attempt + 1 == attempts:
             raise AssertionError(f"{message}; {package_diagnostics(package)}")

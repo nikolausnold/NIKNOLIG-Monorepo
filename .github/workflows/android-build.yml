@@ -214,7 +214,7 @@ jobs:
           # The settings service can lag behind boot_completed; retry until it accepts writes.
           put_setting() {
             for _ in $(seq 1 60); do
-              if adb shell settings put "$1" "$2" "$3"; then return 0; fi
+              if timeout 30 adb shell settings put "$1" "$2" "$3"; then return 0; fi
               sleep 3
             done
             echo "::error::Android settings service did not accept $1 $2"
