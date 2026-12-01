@@ -311,7 +311,7 @@ class AutobuildTests(unittest.TestCase):
         self.assertLess(install, tests)
         self.assertLess(tests, signing)
         self.assertIn("if: github.event_name == 'workflow_dispatch'", workflow[install:tests])
-        self.assertIn("pip install --user -r backend/requirements.txt", workflow[install:tests])
+        self.assertIn("pip install --user -r backend/requirements-test.txt", workflow[install:tests])
         self.assertIn("if: github.event_name == 'workflow_dispatch'", workflow[tests:signing])
         self.assertIn("python3 -m unittest discover -s backend/tests", workflow[tests:signing])
 
