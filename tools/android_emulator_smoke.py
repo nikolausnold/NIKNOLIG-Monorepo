@@ -29,6 +29,7 @@ PACKAGE_MANAGER_TRANSIENT_ERRORS = (
     "timed out",
     "packagemanagerinternal",
     "storagemanagerservice.allocatebytes",
+    "storagemanager.getvolumes()",
 )
 
 
@@ -221,12 +222,7 @@ def install_apk(apk, package, attempts=6):
 
 
 def resolve_installed_launcher(package, manifest_activity, attempts=5):
-    args = (
-        "shell",
-        "cmd",
-        "package",
-        "resolve-activity",
-        "--brief",
+    base = (
         "-a",
         "android.intent.action.MAIN",
         "-c",
@@ -234,7 +230,15 @@ def resolve_installed_launcher(package, manifest_activity, attempts=5):
         "-p",
         package,
     )
+    # resolve-activity can report "No activity found" on newer Android releases
+    # even when the launcher is registered, so rotate through query-activities and the package dump on retries.
+    variants = (
+        ("shell", "cmd", "package", "resolve-activity", "--brief", "--user", "0", *base),
+        ("shell", "cmd", "package", "query-activities", "--brief", "--user", "0", *base),
+        ("shell", "dumpsys", "package", package),
+    )
     for attempt in range(attempts):
+        args = variants[attempt % len(variants)]
         try:
             result = run_adb(*args, timeout=15)
             output = f"{result.stdout}\n{result.stderr}".strip()
@@ -249,9 +253,13 @@ def resolve_installed_launcher(package, manifest_activity, attempts=5):
             )
             output = f"timed out after {exc.timeout}s\n{stdout}\n{stderr}".strip()
             returncode = "timeout"
-
         component = re.search(
             rf"(?m)^\s*{re.escape(package)}/([^\s]+)\s*$",
+            stdout,
+        ) or re.search(
+            rf"(?m)^\s*\w+ {re.escape(package)}/(\S+) filter \w+\s*\n"
+            r'\s*Action: "android\.intent\.action\.MAIN"\s*\n'
+            r'\s*Category: "android\.intent\.category\.LAUNCHER"',
             stdout,
         )
         if returncode == 0 and component is not None:
@@ -271,8 +279,9 @@ def resolve_installed_launcher(package, manifest_activity, attempts=5):
         diagnostics = package_diagnostics(package)
         transient = (
             any(error in output.lower() for error in PACKAGE_MANAGER_TRANSIENT_ERRORS)
-            or "no activity found" in output.lower()
+            or "no activit" in output.lower()
             or (returncode == 0 and not output)
+            or (returncode == 0 and args == variants[2])
         )
         message = (
             f"Installed launcher resolution attempt {attempt + 1} failed for {package} "
@@ -284,7 +293,20 @@ def resolve_installed_launcher(package, manifest_activity, attempts=5):
         time.sleep(2)
 
 
-def start_activity(package, main_activity, attempts=5, recover=None):
+def wait_for_activity_service(timeout=90):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            result = run_adb("shell", "cmd", "activity", "get-current-user", timeout=10)
+            if result.returncode == 0 and result.stdout.strip().isdigit():
+                return True
+        except (subprocess.SubprocessError, OSError):
+            pass
+        time.sleep(3)
+    return False
+
+
+def start_activity(package, main_activity, attempts=8, recover=None):
     # am can fail transiently right after install/pm clear while the system settles.
     for attempt in range(attempts):
         try:
@@ -309,6 +331,13 @@ def start_activity(package, main_activity, attempts=5, recover=None):
             )
             output = f"timed out after {exc.timeout}s\n{stdout}\n{stderr}"
         print(f"am start attempt {attempt + 1} failed: {output.strip()}", flush=True)
+        if attempt + 1 < attempts and (
+            "broken pipe" in output.lower()
+            or "failure calling service" in output.lower()
+            or "can't find service: activity" in output.lower()
+        ):
+            # system_server is restarting; wait for the activity service instead of retrying blindly.
+            print(f"Activity service ready: {wait_for_activity_service()}", flush=True)
         if recover is not None and attempt + 1 < attempts and "does not exist" in output:
             # A system_server restart can leave the package unloadable; reinstall it.
             try:
@@ -368,12 +397,26 @@ class HttpsProbeServer:
         self.thread.join(timeout=2)
 
 
+# /sdcard is a FUSE mount that can drop (ENOTCONN) while vold remounts storage
+# after boot; /data/local/tmp is shell-writable and unaffected.
+DUMP_PATH = "/data/local/tmp/window.xml"
+
+
 def hierarchy(attempts=6):
     for attempt in range(attempts):
         try:
-            run_adb("shell", "rm", "-f", "/sdcard/window.xml", timeout=15)
-            adb("shell", "uiautomator", "dump", "/sdcard/window.xml", timeout=30)
-            return ET.fromstring(adb("exec-out", "cat", "/sdcard/window.xml"))
+            subprocess.run(
+                [ADB, "shell", "rm", "-f", DUMP_PATH],
+                check=False,
+                timeout=15,
+                capture_output=True,
+            )
+            adb("shell", "uiautomator", "dump", DUMP_PATH, timeout=30)
+            return ET.fromstring(adb("exec-out", "cat", DUMP_PATH))
+        except subprocess.TimeoutExpired as exc:
+            failure = exc
+            transient = True
+            message = f"UI hierarchy attempt {attempt + 1} timed out: {exc}"
         except subprocess.CalledProcessError as exc:
             failure = exc
             output = "\n".join(value for value in (exc.stdout, exc.stderr) if value)
@@ -396,8 +439,7 @@ def hierarchy(attempts=6):
         print(message, flush=True)
         if not transient or attempt + 1 == attempts:
             raise AssertionError(message) from failure
-        run_adb("shell", "killall", "uiautomator", timeout=15)
-        time.sleep(3)
+        time.sleep(2 + 2 * attempt)
 
 
 def screen_size():
@@ -465,6 +507,19 @@ def wait_for_text(*expected, timeout=15):
     raise AssertionError(f"Expected UI text not found: {expected}")
 
 
+def tap_until_text(resource_id, *expected, status_resource_id=None, attempts=3):
+    failure = None
+    for _ in range(attempts):
+        try:
+            tap(resource_id)
+            if status_resource_id is not None:
+                tap(status_resource_id)
+            return wait_for_text(*expected, timeout=3)
+        except AssertionError as exc:
+            failure = exc
+    raise failure
+
+
 def wait_for_input_text(resource_id, expected, timeout=15):
     deadline = time.monotonic() + timeout
     suffix = f":id/{resource_id}"
@@ -509,6 +564,27 @@ def wait_for_resumed_activity(package, attempts=5):
         time.sleep(2)
 
 
+def wake_and_unlock_device(attempts=10):
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    adb("shell", "wm", "dismiss-keyguard")
+    for _ in range(attempts):
+        state = adb("shell", "dumpsys", "window", "policy")
+        keyguard = re.search(
+            r"(?m)^(?P<indent>[ \t]*)KeyguardServiceDelegate\r?\n"
+            r"(?P<state>(?:(?P=indent)[ \t]+[^\n]*\n?)+)",
+            state,
+        )
+        if keyguard:
+            showing = re.findall(
+                r"(?m)^[ \t]*(?:showing|mIsShowing)=(true|false)[ \t]*\r?$",
+                keyguard["state"],
+            )
+            if showing and all(value == "false" for value in showing):
+                return
+        time.sleep(1)
+    raise AssertionError("Android keyguard remained visible after dismiss request")
+
+
 def test_app(apk, brand, server):
     package, main_activity = resolve_apk_launch_target(apk)
     print(
@@ -516,7 +592,7 @@ def test_app(apk, brand, server):
         flush=True,
     )
     install_apk(apk, package)
-    main_activity = verify_installed_launcher(package, main_activity)
+    verify_package_installed(package)
     clear_app_data(package)
     main_activity = verify_installed_launcher(package, main_activity)
     package_state = adb("shell", "dumpsys", "package", package)
@@ -526,13 +602,18 @@ def test_app(apk, brand, server):
     ) is None:
         raise AssertionError(f"{package} INTERNET is not granted")
 
+    wake_and_unlock_device()
     start_activity(package, main_activity, recover=lambda: install_apk(apk, package))
     wait_for_resumed_activity(package)
     wait_for_text(brand)
 
     tap("assistant_button")
-    tap("assistant_request_button")
-    wait_for_text("Bitte gib zuerst", "Enter a term")
+    tap_until_text(
+        "assistant_request_button",
+        "Bitte gib zuerst",
+        "Enter a term",
+        status_resource_id="assistant_request_status",
+    )
     tap("assistant_close_button")
 
     tap("learning_profile_button")
