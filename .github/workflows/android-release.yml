@@ -208,7 +208,7 @@ jobs:
 
       - name: Install backend test dependencies
         if: github.event_name == 'workflow_dispatch'
-        run: python3 -m pip install --user -r backend/requirements.txt
+        run: python3 -m pip install --user -r backend/requirements-test.txt
 
       - name: Run contract regression tests for manual builds
         if: github.event_name == 'workflow_dispatch'
