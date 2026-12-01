@@ -281,6 +281,7 @@ def resolve_installed_launcher(package, manifest_activity, attempts=5):
             any(error in output.lower() for error in PACKAGE_MANAGER_TRANSIENT_ERRORS)
             or "no activit" in output.lower()
             or (returncode == 0 and not output)
+            or (returncode == 0 and args == variants[2])
         )
         message = (
             f"Installed launcher resolution attempt {attempt + 1} failed for {package} "

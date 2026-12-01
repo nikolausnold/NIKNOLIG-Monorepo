@@ -834,6 +834,33 @@ class InstalledLauncherTests(unittest.TestCase):
     @patch("tools.android_emulator_smoke.package_diagnostics")
     @patch("tools.android_emulator_smoke.time.sleep")
     @patch("tools.android_emulator_smoke.run_adb")
+    def test_retries_after_unmatched_package_dump(self, run_adb, sleep, diagnostics):
+        package = "com.example.actual"
+        run_adb.side_effect = [
+            subprocess.CompletedProcess("adb", 0, stdout="No activity found", stderr=""),
+            subprocess.CompletedProcess("adb", 0, stdout="No activities found", stderr=""),
+            subprocess.CompletedProcess(
+                "adb", 0, stdout="Activity Resolver Table:\n  No launcher\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                "adb", 0, stdout="com.example.actual/.Launcher\n", stderr=""
+            ),
+        ]
+        diagnostics.return_value = "installed APK (exit 0): package:/data/app/base.apk"
+
+        activity = android_emulator_smoke.resolve_installed_launcher(
+            package, "com.example.actual.Launcher", attempts=4
+        )
+
+        self.assertEqual("com.example.actual.Launcher", activity)
+        self.assertEqual(4, run_adb.call_count)
+        self.assertEqual(run_adb.call_args_list[0], run_adb.call_args_list[3])
+        self.assertEqual(3, diagnostics.call_count)
+        self.assertEqual([2, 2, 2], [call.args[0] for call in sleep.call_args_list])
+
+    @patch("tools.android_emulator_smoke.package_diagnostics")
+    @patch("tools.android_emulator_smoke.time.sleep")
+    @patch("tools.android_emulator_smoke.run_adb")
     def test_retries_transient_package_service_failure(
         self, run_adb, sleep, diagnostics
     ):
