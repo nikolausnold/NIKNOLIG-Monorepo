@@ -37,12 +37,17 @@ jobs:
           done
       - name: Assemble both staging debug APKs
         run: ./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug --no-daemon
-      - name: Upload staging APKs
+      - name: Upload NIKNOLIG staging APK
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: niknolig-staging-apks-${{ github.sha }}
-          path: |
-            apps/niknolig/build/outputs/apk/debug/*.apk
-            apps/niknolig-defense/build/outputs/apk/debug/*.apk
+          name: niknolig-staging-apk
+          path: apps/niknolig/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload NIKNOLIG Defense staging APK
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: niknolig-defense-staging-apk
+          path: apps/niknolig-defense/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
