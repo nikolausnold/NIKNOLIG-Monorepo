@@ -268,6 +268,13 @@ jobs:
         env:
           NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
           NIKNOLIG_DEFENSE_BACKEND_URL: ${{ vars.NIKNOLIG_DEFENSE_BACKEND_URL }}
+          # The device link opens only when the owner sets these android-release Environment values
+          # (P0 approval flag, production auth URL and publishable key); otherwise the gate stays closed.
+          NIKNOLIG_DEVICE_LINK_P0_APPROVED: ${{ vars.NIKNOLIG_DEVICE_LINK_P0_APPROVED }}
+          NIKNOLIG_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
           NIKNOLIG_RELEASE_STORE_PASSWORD: ${{ secrets.NIKNOLIG_RELEASE_STORE_PASSWORD }}
           NIKNOLIG_RELEASE_KEY_ALIAS: niknolig
           NIKNOLIG_RELEASE_KEY_PASSWORD: ${{ secrets.NIKNOLIG_RELEASE_KEY_PASSWORD }}
