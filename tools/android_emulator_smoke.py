@@ -544,14 +544,20 @@ def has_resumed_activity(activity_state, package):
 
 def wait_for_resumed_activity(package, attempts=5):
     for attempt in range(attempts):
-        result = run_adb("shell", "dumpsys", "activity", "activities", timeout=15)
-        if result.returncode == 0 and has_resumed_activity(result.stdout, package):
-            return
-        output = result.stdout.strip()
-        message = (
-            f"Activity readiness attempt {attempt + 1} failed for {package} "
-            f"(exit {result.returncode}): {output[:800] or result.stderr.strip() or '<no output>'}"
-        )
+        try:
+            result = run_adb("shell", "dumpsys", "activity", "activities", timeout=15)
+        except subprocess.TimeoutExpired as exc:
+            message = (
+                f"Activity readiness attempt {attempt + 1} timed out for {package}: {exc}"
+            )
+        else:
+            if result.returncode == 0 and has_resumed_activity(result.stdout, package):
+                return
+            output = result.stdout.strip()
+            message = (
+                f"Activity readiness attempt {attempt + 1} failed for {package} "
+                f"(exit {result.returncode}): {output[:800] or result.stderr.strip() or '<no output>'}"
+            )
         print(message, flush=True)
         if attempt + 1 == attempts:
             raise AssertionError(f"{message}; {package_diagnostics(package)}")

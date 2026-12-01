@@ -1011,6 +1011,28 @@ class ActivityReadinessTests(unittest.TestCase):
         self.assertEqual(2, run_adb.call_count)
         sleep.assert_called_once_with(2)
 
+    @patch("tools.android_emulator_smoke.package_diagnostics", return_value="diag")
+    @patch("tools.android_emulator_smoke.time.sleep")
+    @patch("tools.android_emulator_smoke.run_adb")
+    def test_retries_after_timeout_and_keeps_final_diagnostics(
+        self, run_adb, sleep, diagnostics
+    ):
+        resumed = subprocess.CompletedProcess(
+            "adb",
+            0,
+            stdout="topResumedActivity=ActivityRecord{def com.example.actual/.Main}",
+            stderr="",
+        )
+        run_adb.side_effect = [subprocess.TimeoutExpired("adb", 15), resumed]
+        android_emulator_smoke.wait_for_resumed_activity("com.example.actual", attempts=2)
+        self.assertEqual(2, run_adb.call_count)
+
+        run_adb.side_effect = [subprocess.TimeoutExpired("adb", 15)] * 2
+        with self.assertRaisesRegex(AssertionError, "timed out.*diag"):
+            android_emulator_smoke.wait_for_resumed_activity(
+                "com.example.actual", attempts=2
+            )
+
 
 class ActivityServiceReadinessTests(unittest.TestCase):
     @patch("tools.android_emulator_smoke.time.sleep")
