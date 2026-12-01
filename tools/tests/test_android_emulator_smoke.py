@@ -678,6 +678,43 @@ class InstallApkTests(unittest.TestCase):
 
 
 class InstalledLauncherTests(unittest.TestCase):
+    def assert_launcher_resolution_command_sequence(self, run_adb, package):
+        base = (
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "-p",
+            package,
+        )
+        expected_commands = [
+            (
+                "shell",
+                "cmd",
+                "package",
+                "resolve-activity",
+                "--brief",
+                "--user",
+                "0",
+                *base,
+            ),
+            (
+                "shell",
+                "cmd",
+                "package",
+                "query-activities",
+                "--brief",
+                "--user",
+                "0",
+                *base,
+            ),
+            ("shell", "dumpsys", "package", package),
+        ]
+        self.assertEqual(
+            [(command, {"timeout": 15}) for command in expected_commands],
+            [(call.args, call.kwargs) for call in run_adb.call_args_list],
+        )
+
     @patch("tools.android_emulator_smoke.resolve_installed_launcher")
     @patch("tools.android_emulator_smoke.verify_package_installed")
     def test_verifies_package_before_resolving_launcher(
@@ -717,6 +754,109 @@ class InstalledLauncherTests(unittest.TestCase):
         self.assertEqual(2, run_adb.call_count)
         self.assertEqual(1, diagnostics.call_count)
         sleep.assert_called_once_with(2)
+
+    @patch("tools.android_emulator_smoke.package_diagnostics")
+    @patch("tools.android_emulator_smoke.time.sleep")
+    @patch("tools.android_emulator_smoke.run_adb")
+    def test_resolves_manifest_launcher_from_package_dump(
+        self, run_adb, sleep, diagnostics
+    ):
+        package = "com.example.actual"
+        run_adb.side_effect = [
+            subprocess.CompletedProcess("adb", 0, stdout="No activity found", stderr=""),
+            subprocess.CompletedProcess(
+                "adb", 0, stdout="No activities found", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                "adb",
+                0,
+                stdout=(
+                    "Activity Resolver Table:\n"
+                    "  Non-Data Actions:\n"
+                    "      android.intent.action.MAIN:\n"
+                    "        12345678 com.example.actual/.Launcher filter 12345678\n"
+                    '          Action: "android.intent.action.MAIN"\n'
+                    '          Category: "android.intent.category.LAUNCHER"\n'
+                ),
+                stderr="",
+            ),
+        ]
+        diagnostics.return_value = "installed APK (exit 0): package:/data/app/base.apk"
+
+        activity = android_emulator_smoke.resolve_installed_launcher(
+            package, "com.example.actual.Launcher", attempts=3
+        )
+
+        self.assertEqual("com.example.actual.Launcher", activity)
+        self.assert_launcher_resolution_command_sequence(run_adb, package)
+        self.assertEqual(2, diagnostics.call_count)
+        self.assertEqual([2, 2], [call.args[0] for call in sleep.call_args_list])
+
+    @patch("tools.android_emulator_smoke.package_diagnostics")
+    @patch("tools.android_emulator_smoke.time.sleep")
+    @patch("tools.android_emulator_smoke.run_adb")
+    def test_rejects_package_dump_without_main_launcher_filter(
+        self, run_adb, sleep, diagnostics
+    ):
+        package = "com.example.actual"
+        run_adb.side_effect = [
+            subprocess.CompletedProcess("adb", 0, stdout="No activity found", stderr=""),
+            subprocess.CompletedProcess(
+                "adb", 0, stdout="No activities found", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                "adb",
+                0,
+                stdout=(
+                    "Activity Resolver Table:\n"
+                    "  Non-Data Actions:\n"
+                    "      android.intent.action.VIEW:\n"
+                    "        12345678 com.example.actual/.Viewer filter 12345678\n"
+                    '          Action: "android.intent.action.VIEW"\n'
+                    '          Category: "android.intent.category.DEFAULT"\n'
+                ),
+                stderr="",
+            ),
+        ]
+        diagnostics.return_value = "installed APK (exit 0): package:/data/app/base.apk"
+
+        with self.assertRaisesRegex(
+            AssertionError, "Installed launcher resolution attempt 3 failed"
+        ):
+            android_emulator_smoke.resolve_installed_launcher(
+                package, "com.example.actual.Launcher", attempts=3
+            )
+
+        self.assert_launcher_resolution_command_sequence(run_adb, package)
+        self.assertEqual(3, diagnostics.call_count)
+        self.assertEqual([2, 2], [call.args[0] for call in sleep.call_args_list])
+
+    @patch("tools.android_emulator_smoke.package_diagnostics")
+    @patch("tools.android_emulator_smoke.time.sleep")
+    @patch("tools.android_emulator_smoke.run_adb")
+    def test_retries_after_unmatched_package_dump(self, run_adb, sleep, diagnostics):
+        package = "com.example.actual"
+        run_adb.side_effect = [
+            subprocess.CompletedProcess("adb", 0, stdout="No activity found", stderr=""),
+            subprocess.CompletedProcess("adb", 0, stdout="No activities found", stderr=""),
+            subprocess.CompletedProcess(
+                "adb", 0, stdout="Activity Resolver Table:\n  No launcher\n", stderr=""
+            ),
+            subprocess.CompletedProcess(
+                "adb", 0, stdout="com.example.actual/.Launcher\n", stderr=""
+            ),
+        ]
+        diagnostics.return_value = "installed APK (exit 0): package:/data/app/base.apk"
+
+        activity = android_emulator_smoke.resolve_installed_launcher(
+            package, "com.example.actual.Launcher", attempts=4
+        )
+
+        self.assertEqual("com.example.actual.Launcher", activity)
+        self.assertEqual(4, run_adb.call_count)
+        self.assertEqual(run_adb.call_args_list[0], run_adb.call_args_list[3])
+        self.assertEqual(3, diagnostics.call_count)
+        self.assertEqual([2, 2, 2], [call.args[0] for call in sleep.call_args_list])
 
     @patch("tools.android_emulator_smoke.package_diagnostics")
     @patch("tools.android_emulator_smoke.time.sleep")
