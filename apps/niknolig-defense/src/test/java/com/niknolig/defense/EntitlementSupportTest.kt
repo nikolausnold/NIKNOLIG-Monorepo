@@ -46,17 +46,25 @@ class EntitlementSupportTest {
     @Test
     fun asynchronousStatusCompletionCannotReleaseAnActivePurchase() {
         val lock = PurchaseFlowLock()
-        var busy = true
+        val lease = lock.acquire()!!
 
-        assertEquals(true, lock.tryAcquire())
-        busy = lock.preserveBusy(false)
-
-        assertEquals(true, busy)
+        assertEquals(true, lock.preserveBusy(false))
         assertEquals(true, lock.isHeld())
-        assertEquals(false, lock.tryAcquire())
-        lock.release()
-        busy = lock.preserveBusy(false)
-        assertEquals(false, busy)
-        assertEquals(true, lock.tryAcquire())
+        assertNull(lock.acquire())
+        assertEquals(true, lock.release(lease))
+        assertEquals(false, lock.preserveBusy(false))
+    }
+
+    @Test
+    fun stalePurchaseCompletionCannotReleaseAnotherFlow() {
+        val lock = PurchaseFlowLock()
+        val previous = lock.acquire()!!
+        assertEquals(true, lock.release(previous))
+
+        val current = lock.acquire()!!
+        assertEquals(false, lock.release(previous))
+        assertEquals(true, lock.isHeld())
+        assertEquals(true, lock.release(current))
+        assertEquals(false, lock.isHeld())
     }
 }

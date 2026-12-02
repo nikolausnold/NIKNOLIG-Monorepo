@@ -40,6 +40,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
     private var busy = false
     private var pendingPurchase = false
     private val purchaseFlowLock = PurchaseFlowLock()
+    private var checkoutLease: PurchaseFlowLock.Lease? = null
     private val purchaseSyncLock = Any()
     private val syncingPurchases = mutableSetOf<String>()
     private val purchaseSyncPreferences by lazy {
@@ -313,26 +314,29 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
 
     private fun buy() {
         val tag = accountTag ?: return
-        if (pendingPurchase || !purchaseFlowLock.tryAcquire()) return
+        if (pendingPurchase) return
+        val lease = purchaseFlowLock.acquire() ?: return
+        checkoutLease = lease
         setBusy(true)
-        withBilling(onFailure = ::finishPurchaseFlow) { billingClient ->
+        withBilling(onFailure = { finishPurchaseFlow(lease) }) { billingClient ->
             queryOurPurchases(billingClient) { purchases ->
                 when {
                     purchases == null -> ui {
                         message(R.string.entitlement_error_billing)
-                        finishPurchaseFlow()
+                        finishPurchaseFlow(lease)
                     }
                     purchases.isNotEmpty() -> handlePurchases(
-                        purchases, onComplete = ::finishPurchaseFlow,
+                        purchases, onComplete = { finishPurchaseFlow(lease) },
                     )
-                    else -> queryProduct(billingClient, tag, ::finishPurchaseFlow)
+                    else -> queryProduct(billingClient, tag) { finishPurchaseFlow(lease) }
                 }
             }
         }
     }
 
-    private fun finishPurchaseFlow() {
-        purchaseFlowLock.release()
+    private fun finishPurchaseFlow(lease: PurchaseFlowLock.Lease) {
+        if (!purchaseFlowLock.release(lease)) return
+        if (checkoutLease === lease) checkoutLease = null
         setBusy(false)
     }
 
@@ -412,7 +416,9 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
     }
 
     override fun onPurchasesUpdated(result: BillingResult, purchases: MutableList<Purchase>?) {
-        val onComplete = if (purchaseFlowLock.isHeld()) ::finishPurchaseFlow else null
+        val lease = checkoutLease
+        checkoutLease = null
+        val onComplete = lease?.let { { finishPurchaseFlow(it) } }
         when (result.responseCode) {
             BillingClient.BillingResponseCode.OK -> handlePurchases(
                 purchases.orEmpty(), onComplete = onComplete,
@@ -473,10 +479,12 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
                 return
             }
         }
-        val completion = onComplete ?: if (purchaseFlowLock.tryAcquire()) {
-            ::finishPurchaseFlow
-        } else {
-            null
+        val completion: (() -> Unit)? = onComplete ?: purchaseFlowLock.acquire()?.let { lease ->
+            { finishPurchaseFlow(lease) }
+        }
+        if (completion == null) {
+            if (syncKey != null) synchronized(purchaseSyncLock) { syncingPurchases.remove(syncKey) }
+            return
         }
         ui { pendingPurchase = false; render() }
         background {
@@ -528,18 +536,24 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
 }
 
 internal class PurchaseFlowLock {
+    class Lease internal constructor()
+
     private var held = false
+    private var owner: Lease? = null
 
     @Synchronized
-    fun tryAcquire(): Boolean {
-        if (held) return false
+    fun acquire(): Lease? {
+        if (held) return null
         held = true
-        return true
+        return Lease().also { owner = it }
     }
 
     @Synchronized
-    fun release() {
+    fun release(lease: Lease): Boolean {
+        if (owner !== lease) return false
         held = false
+        owner = null
+        return true
     }
 
     @Synchronized
