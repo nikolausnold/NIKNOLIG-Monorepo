@@ -111,11 +111,12 @@ def _clean_text(value, *, required=False):
 class BodyDeadline:
     """Pure ASGI guard: the request body must arrive within one fixed deadline (slow-body DoS)."""
 
-    def __init__(self, app):
+    def __init__(self, app, paths=PRIVATE_PATHS):
         self.app = app
+        self.paths = tuple(paths)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not scope["path"].startswith(PRIVATE_PATHS):
+        if scope["type"] != "http" or not scope["path"].startswith(self.paths):
             return await self.app(scope, receive, send)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + BODY_DEADLINE_SECONDS
