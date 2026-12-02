@@ -597,6 +597,41 @@ class AsyncDeadlineTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TimeoutError):
                 await database.probe(migrate.check_ready_async)
 
+    async def test_repeated_cancellation_does_not_interrupt_probe_cleanup(self):
+        connection_opening = asyncio.Event()
+        connection_cancelled = asyncio.Event()
+        finish_connection = asyncio.Event()
+        connection_closed = asyncio.Event()
+        connection = AsyncMock()
+
+        async def close():
+            connection_closed.set()
+
+        connection.close.side_effect = close
+
+        async def connect(*args, **kwargs):
+            connection_opening.set()
+            try:
+                await finish_connection.wait()
+            except asyncio.CancelledError:
+                connection_cancelled.set()
+                await finish_connection.wait()
+            return connection
+
+        with patch("database.connection_parameters", return_value=("", {})), patch(
+            "database.psycopg.AsyncConnection.connect", side_effect=connect,
+        ), patch("database.READINESS_TIMEOUT", 0.05):
+            probe = asyncio.create_task(database.probe(migrate.check_ready_async))
+            await connection_opening.wait()
+            await connection_cancelled.wait()
+            probe.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await probe
+            finish_connection.set()
+            await asyncio.wait_for(connection_closed.wait(), timeout=1)
+
+        connection.close.assert_awaited_once()
+
 
 class DeploymentTests(unittest.TestCase):
     def test_hostname_requires_exact_operator_confirmation(self):

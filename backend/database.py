@@ -154,14 +154,21 @@ async def probe(check, *, health_login=False):
             with suppress(Exception):
                 await connection.close()
 
+    async def cleanup():
+        await release()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await release()
+
     task = asyncio.create_task(run())
     try:
         await asyncio.wait_for(asyncio.shield(task), timeout=READINESS_TIMEOUT)
     finally:
-        # Shielded so a second cancellation cannot skip the release; the second release
-        # covers a connection that finished opening while the task was being cancelled.
-        await asyncio.shield(release())
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await asyncio.shield(task)
-        await asyncio.shield(release())
+        cleanup_task = asyncio.create_task(cleanup())
+
+        def consume_cleanup_exception(completed):
+            if not completed.cancelled():
+                completed.exception()
+
+        cleanup_task.add_done_callback(consume_cleanup_exception)
+        await asyncio.shield(cleanup_task)
