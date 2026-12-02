@@ -304,3 +304,25 @@ internal fun Throwable.deviceLinkMessage(): Int = when (this) {
     is IllegalStateException -> R.string.device_link_error_key
     else -> R.string.device_link_error_generic
 }
+
+/** Transient failures that a reconnect can resolve; everything else (auth, validation, revocation) needs the user. */
+internal fun Throwable.isReconnectable(): Boolean = when (this) {
+    is DeviceLinkNetworkException -> true
+    is DeviceLinkException -> statusCode == 408 || statusCode == 429 || statusCode in 500..599
+    else -> false
+}
+
+/** Exponential reconnect delays: 2 s doubling up to 60 s; reset after a successful refresh. */
+internal class ReconnectBackoff(private val baseMillis: Long = 2_000, private val maxMillis: Long = 60_000) {
+    private var attempt = 0
+
+    fun nextDelayMillis(): Long {
+        val delay = minOf(maxMillis, baseMillis shl minOf(attempt, 16))
+        attempt++
+        return delay
+    }
+
+    fun reset() {
+        attempt = 0
+    }
+}

@@ -71,6 +71,8 @@ class DeviceLinkActivity : Activity() {
     @Volatile private var lifecycleGeneration = 0L
     private var pendingScanCode: String? = null
     private var deviceKeyUnavailable = false
+    private val reconnectBackoff = ReconnectBackoff()
+    private var reconnect: Runnable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,6 +116,7 @@ class DeviceLinkActivity : Activity() {
         started = false
         lifecycleGeneration++
         polling = false
+        stopReconnect()
         confirmDialog?.dismiss()
         confirmDialog = null
         abandonPairing()
@@ -211,7 +214,7 @@ class DeviceLinkActivity : Activity() {
     private fun refresh() {
         val svc = prerequisites() ?: return
         val generation = lifecycleGeneration
-        background {
+        background(onFailure = { error -> if (error.isReconnectable()) scheduleReconnect(generation) }) {
             if (!svc.isRegistered) {
                 onUi {
                     if (!isCurrentLifecycle(generation)) return@onUi
@@ -236,6 +239,7 @@ class DeviceLinkActivity : Activity() {
                 list.any { it.direction == "given" && it.scope == DeviceLinkScopes.STATUS_READ }
             }
             if (sharing) DeviceLinkProfile.statusReport(this)?.let { svc.reportStatus(it.first, it.second) }
+            reconnectBackoff.reset()
             onUi {
                 if (!isCurrentLifecycle(generation)) return@onUi
                 signInBox.visibility = View.GONE
@@ -673,13 +677,26 @@ class DeviceLinkActivity : Activity() {
         connectedBox.visibility = View.GONE
     }
 
-    private fun background(block: () -> Unit) {
+    /** Re-runs [refresh] with exponential backoff after a transient failure while the screen is visible. */
+    private fun scheduleReconnect(generation: Long): Unit = onUi {
+        if (!isCurrentLifecycle(generation)) return@onUi
+        reconnect?.let { ui.removeCallbacks(it) }
+        reconnect = Runnable { refresh() }.also { ui.postDelayed(it, reconnectBackoff.nextDelayMillis()) }
+    }
+
+    private fun stopReconnect() {
+        reconnect?.let { ui.removeCallbacks(it) }
+        reconnect = null
+    }
+
+    private fun background(onFailure: (Exception) -> Unit = {}, block: () -> Unit) {
         if (executor.isShutdown) return
         executor.execute {
             try {
                 block()
             } catch (error: Exception) {
                 onUi { setStatus(error.deviceLinkMessage()) }
+                onFailure(error)
             }
         }
     }
