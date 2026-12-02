@@ -151,10 +151,15 @@ class EntitlementStore:
                         "VALUES (%s, %s, %s, now(), now()) "
                         "ON CONFLICT (account_id) DO UPDATE SET "
                         "purchase_token_hash = EXCLUDED.purchase_token_hash, "
-                        "purchase_token = EXCLUDED.purchase_token, purchased_at = now(), "
+                        "purchase_token = EXCLUDED.purchase_token, "
+                        "purchased_at = CASE WHEN defense_entitlements.purchased_at IS NOT NULL "
+                        "AND defense_entitlements.revoked_at IS NULL "
+                        "THEN defense_entitlements.purchased_at ELSE now() END, "
                         "purchase_verified_at = now(), revoked_at = NULL "
                         "WHERE defense_entitlements.purchased_at IS NULL "
-                        "OR defense_entitlements.revoked_at IS NOT NULL",
+                        "OR defense_entitlements.revoked_at IS NOT NULL "
+                        "OR (defense_entitlements.purchase_token IS NULL "
+                        "AND defense_entitlements.purchase_token_hash = EXCLUDED.purchase_token_hash)",
                         (account_id, digest, purchase_token))
                     row, now = self._read(connection, account_id)
                 return entitlement_status(row, now)
@@ -191,18 +196,26 @@ class PlayPurchaseVerifier:
                     f"&assertion={assertion}").encode()
             payload = self._call(urlrequest.Request(
                 TOKEN_URI, data=body, method="POST",
-                headers={"Content-Type": "application/x-www-form-urlencoded"}))
-            self._access = payload["access_token"]
-            self._expires = time.time() + int(payload.get("expires_in", 300))
+                headers={"Content-Type": "application/x-www-form-urlencoded"}), oauth=True)
+            try:
+                access = payload["access_token"]
+                expires = int(payload.get("expires_in", 300))
+            except (KeyError, TypeError, ValueError, AttributeError):
+                raise PurchaseUnavailable from None
+            if not isinstance(access, str) or not access:
+                raise PurchaseUnavailable
+            self._access = access
+            self._expires = time.time() + expires
             return self._access
 
     @staticmethod
-    def _call(req):
+    def _call(req, oauth=False):
         try:
             with urlrequest.urlopen(req, timeout=4) as response:  # noqa: S310 fixed https URLs
                 raw = response.read(65536)
         except urlerror.HTTPError as exc:
-            if exc.code in (400, 404, 410):
+            # Token-endpoint failures (e.g. invalid_grant) say nothing about the purchase.
+            if not oauth and exc.code in (400, 404, 410):
                 raise PurchaseRejected from None
             raise PurchaseUnavailable from None
         except (urlerror.URLError, OSError, TimeoutError):

@@ -302,7 +302,7 @@ class PostgreSQLStoreTests(unittest.TestCase):
     def test_migration_history_and_readiness(self):
         with psycopg.connect(**self.params) as connection:
             versions = [r[0] for r in connection.execute("SELECT version FROM backend_schema_migrations ORDER BY version")]
-            self.assertEqual(versions[-1], "003_defense_entitlements")
+            self.assertEqual(versions[-1], "004_defense_entitlements_revocation")
             migrate.check_ready(connection)
 
     def test_trial_is_single_use_and_purchase_is_bound_to_one_account(self):
@@ -351,6 +351,94 @@ class PostgreSQLStoreTests(unittest.TestCase):
             admin.execute("UPDATE defense_entitlements SET trial_started_at = now() - interval '6 days', "
                           "trial_ends_at = now() - interval '1 day' WHERE account_id = %s", (account,))
         self.assertEqual(self.store.start_trial(account)["state"], "expired")
+
+
+    def test_upgrade_from_pr229_003_keeps_trials_and_purchases(self):
+        name = "entitlements_up_" + uuid.uuid4().hex[:10]
+        with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+            admin.execute(f'CREATE DATABASE "{name}"')
+        try:
+            params = dict(self.params, dbname=name)
+            with psycopg.connect(**params) as connection:
+                migrate.migrate(connection, approve_contract=True, approve_device_api=True)
+                # Stop after 003 to reproduce the database state shipped by #229.
+                migrate._apply_script(connection, migrate.ENTITLEMENTS)
+                connection.execute(
+                    "INSERT INTO defense_entitlements (account_id, trial_started_at, trial_ends_at, "
+                    "purchase_token_hash, purchased_at) VALUES ('old', now() - interval '9 days', "
+                    "now() - interval '4 days', %s, now() - interval '3 days')",
+                    (ent.token_hash("old-token-0123456789"),))
+                connection.execute(
+                    "INSERT INTO defense_entitlements (account_id, trial_started_at, trial_ends_at) "
+                    "VALUES ('trial', now(), now() + interval '5 days')")
+                migrate.check_ready(connection)
+                connection.commit()
+                migrate.migrate(connection, approve_entitlements=True)
+                migrate.check_ready(connection)
+                versions = [r[0] for r in connection.execute(
+                    "SELECT version FROM backend_schema_migrations ORDER BY version")]
+                self.assertEqual(versions[-2:], [migrate.ENTITLEMENTS, migrate.ENTITLEMENTS_REVOCATION])
+                row = connection.execute(
+                    "SELECT purchase_token, purchase_verified_at = purchased_at, revoked_at "
+                    "FROM defense_entitlements WHERE account_id = 'old'").fetchone()
+                self.assertEqual(row, (None, True, None))
+                self.assertEqual(connection.execute(
+                    "SELECT count(*) FROM defense_entitlements").fetchone()[0], 2)
+            old = ent.EntitlementStore(lambda: psycopg.connect(**params))
+            self.assertEqual(old.status("old")["state"], "purchased")
+            self.assertIsNone(old.reverification_token("old"))
+            # A restore backfills the raw token so refunds become detectable.
+            self.assertEqual(old.record_purchase("old", "old-token-0123456789")["state"], "purchased")
+            with psycopg.connect(**params) as connection:
+                self.assertEqual(connection.execute(
+                    "SELECT purchase_token FROM defense_entitlements WHERE account_id = 'old'"
+                ).fetchone()[0], "old-token-0123456789")
+        finally:
+            with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+                admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
+class PlayOAuthFailureTests(unittest.TestCase):
+    def verifier(self):
+        key = ("-----BEGIN PRIVATE KEY-----\n" "x\n" "-----END PRIVATE KEY-----")
+        return ent.PlayPurchaseVerifier({"client_email": "a@b.c", "private_key": key}, "pkg", "prod")
+
+    def test_token_endpoint_errors_are_unavailable_not_rejections(self):
+        import urllib.error
+        verifier = self.verifier()
+        error = urllib.error.HTTPError("u", 400, "invalid_grant", {}, None)
+        with patch.object(ent.jwt, "encode", return_value="a.b.c"), \
+                patch.object(ent.urlrequest, "urlopen", side_effect=error):
+            with self.assertRaises(ent.PurchaseUnavailable):
+                verifier.verify("t" * 20, "acct")
+
+    def test_purchase_endpoint_400_is_still_a_rejection(self):
+        import urllib.error
+        error = urllib.error.HTTPError("u", 400, "bad", {}, None)
+        with patch.object(ent.urlrequest, "urlopen", side_effect=error), \
+                self.assertRaises(ent.PurchaseRejected):
+            ent.PlayPurchaseVerifier._call(object())
+
+
+class ReadinessDeadlineTests(unittest.TestCase):
+    def test_probes_share_one_deadline(self):
+        import asyncio
+        import asgi
+        import time
+
+        class Slow(MemoryStore):
+            def ping(self):
+                time.sleep(0.4)
+
+        async def slow(*_, **__):
+            await asyncio.sleep(0.4)
+        app = asgi.create_app(readiness_probe=slow, environment="production")
+        ent.install(app, store=Slow(), authenticate_principal=authenticate)
+        with patch.object(asgi, "READINESS_DEADLINE_SECONDS", 0.6):
+            started = time.monotonic()
+            response = TestClient(app).get("/health/ready")
+        self.assertEqual(response.status_code, 503)
+        self.assertLess(time.monotonic() - started, 1.5)
 
 
 if __name__ == "__main__":

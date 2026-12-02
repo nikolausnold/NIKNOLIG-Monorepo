@@ -35,4 +35,11 @@ class EntitlementSupportTest {
         assertNull(EntitlementParser.accountTag("not-a-jwt"))
         assertNull(EntitlementParser.accountTag("a.${part("""{"x":1}""")}.c"))
     }
+
+    @Test
+    fun onlyExactlyEuroSeventyFiveCentIsOffered() {
+        assertEquals(true, PriceCheck.isExpected(750_000L, "EUR"))
+        assertEquals(false, PriceCheck.isExpected(990_000L, "EUR"))
+        assertEquals(false, PriceCheck.isExpected(750_000L, "USD"))
+    }
 }

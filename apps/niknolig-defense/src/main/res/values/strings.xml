@@ -155,4 +155,9 @@
     <string name="entitlement_error_offline">Keine Verbindung zum Server.</string>
     <string name="entitlement_error_billing">Google Play ist nicht verfügbar oder der Kauf konnte nicht gestartet werden.</string>
     <string name="entitlement_error_generic">Der Vorgang ist fehlgeschlagen. Bitte erneut versuchen.</string>
+    <string name="entitlement_confirm_title">Kauf bestätigen</string>
+    <string name="entitlement_confirm_message">Defense einmalig freischalten für %1$s? Kein Abo, keine Folgekosten.</string>
+    <string name="entitlement_confirm_ok">Kaufen</string>
+    <string name="entitlement_confirm_cancel">Abbrechen</string>
+    <string name="entitlement_error_price">Der Preis in Google Play entspricht nicht 0,75 €. Es wird nichts angeboten.</string>
 </resources>

@@ -127,3 +127,13 @@ internal class EntitlementClient(private val baseUrl: String) {
         const val MAX_RESPONSE_BYTES = 16_384
     }
 }
+
+
+/** The advertised one-time Defense unlock is exactly 0.75 EUR; anything else is never offered. */
+object PriceCheck {
+    const val EXPECTED_MICROS = 750_000L
+    const val EXPECTED_CURRENCY = "EUR"
+
+    fun isExpected(priceAmountMicros: Long, currencyCode: String): Boolean =
+        priceAmountMicros == EXPECTED_MICROS && currencyCode == EXPECTED_CURRENCY
+}

@@ -24,6 +24,7 @@ from support_http import (
 
 
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+READINESS_DEADLINE_SECONDS = 4.0
 PROJECTS = ("niknolig", "defense", "monorepo")
 
 
@@ -104,14 +105,15 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
     @application.get("/health/ready")
     async def ready():
         try:
-            await probe(check_health_ready_async, health_login=True)
-            device_store = getattr(application.state, "device_store", None)
-            if device_store is not None:
-                await device_store.call_bounded(device_store.ping)
-            entitlement_store = getattr(application.state, "entitlement_store", None)
-            if entitlement_store is not None:
-                await asyncio.wait_for(
-                    run_in_threadpool(entitlement_store.ping), timeout=4.0)
+            # One shared deadline, inside the container probe's 5 s budget (healthcheck.py).
+            async with asyncio.timeout(READINESS_DEADLINE_SECONDS):
+                await probe(check_health_ready_async, health_login=True)
+                device_store = getattr(application.state, "device_store", None)
+                if device_store is not None:
+                    await device_store.call_bounded(device_store.ping)
+                entitlement_store = getattr(application.state, "entitlement_store", None)
+                if entitlement_store is not None:
+                    await run_in_threadpool(entitlement_store.ping)
         except Exception:
             _log_readiness_failure()
             return error(503, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable.")

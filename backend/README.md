@@ -1287,5 +1287,11 @@ otherwise they are absent. Only `niknolig-defense` tokens are accepted.
   purchases are revoked (`purchaseRevoked: true`, access ends); if Play is unreachable, access stays.
 - `/health/ready` probes the entitlement store and migration 003 drift; entitlement routes have
   a slow-body deadline (408) and Caddy routes them with a 20 s response-header timeout.
-- Schema `003_defense_entitlements` is applied with `--approve-entitlements-schema`
-  (or `APPROVE_ENTITLEMENTS_SCHEMA=1`) after 002.
+- Schemas `003_defense_entitlements` and the forward migration `004_defense_entitlements_revocation`
+  are applied with `--approve-entitlements-schema` (or `APPROVE_ENTITLEMENTS_SCHEMA=1`) after 002.
+  003 is immutable (its checksum is recorded); 004 keeps existing trials and purchases. Purchases
+  recorded by 003 have no raw token and cannot be re-verified until the app restores them (restore
+  backfills the token); until then they stay active as verified at purchase time.
+- Google OAuth token-endpoint failures (e.g. `invalid_grant`) count as "Play unavailable", never as
+  a purchase rejection, so a credential outage cannot revoke valid purchases.
+- `/health/ready` runs all probes under one 4 s deadline (container probe budget: 5 s).

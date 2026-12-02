@@ -134,6 +134,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Validate Defense sign-in configuration
+        env:
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL || vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+        run: |
+          set -euo pipefail
+          for name in NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY; do
+            if [[ -z "${!name//[[:space:]]/}" ]]; then
+              echo "::error::Missing Defense sign-in configuration. Set NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL (variable) and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY (publishable key secret), or the shared NIKNOLIG_PRODUCTION_AUTH_* values, in the android-release Environment."
+              exit 1
+            fi
+          done
+
       - name: Validate approved production backend URLs
         env:
           NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
@@ -269,10 +282,14 @@ jobs:
           NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
           NIKNOLIG_DEFENSE_BACKEND_URL: ${{ vars.NIKNOLIG_DEFENSE_BACKEND_URL }}
           # Only the NIKNOLIG app opens its device link, and only when the owner sets these android-release
-          # Environment values. NIKNOLIG Defense gets no gate or auth values and stays closed.
+          # Environment values. NIKNOLIG Defense gets no device-link gate (it stays closed) but its own
+          # sign-in values, which the trial/purchase screen needs.
           NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED: ${{ vars.NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED }}
           NIKNOLIG_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
           NIKNOLIG_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL || vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID: ${{ vars.NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID }}
           NIKNOLIG_RELEASE_STORE_PASSWORD: ${{ secrets.NIKNOLIG_RELEASE_STORE_PASSWORD }}
           NIKNOLIG_RELEASE_KEY_ALIAS: niknolig
           NIKNOLIG_RELEASE_KEY_PASSWORD: ${{ secrets.NIKNOLIG_RELEASE_KEY_PASSWORD }}
