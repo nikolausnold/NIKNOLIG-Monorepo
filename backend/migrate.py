@@ -16,6 +16,18 @@ CONTRACT = "001_initial_contract"
 DEVICE_API = "002_device_api"
 ENTITLEMENTS = "003_defense_entitlements"
 ENTITLEMENTS_REVOCATION = "004_defense_entitlements_revocation"
+# Checksum of 003 as first released in #230 (it already contained the 004 columns); #232 slimmed
+# 003 and moved those columns into 004. Databases that applied the first release keep working.
+LEGACY_ENTITLEMENTS_CHECKSUM = "4304c1b8411980a1416815bf6e6e691ddecee20b90bada22368235bf64ae133f"
+# The first 003 only differs from the final schema in the purchase_pair check; this aligns it.
+LEGACY_ENTITLEMENTS_BRIDGE = """
+ALTER TABLE defense_entitlements DROP CONSTRAINT defense_entitlements_purchase_pair;
+ALTER TABLE defense_entitlements
+    ADD CONSTRAINT defense_entitlements_purchase_pair
+        CHECK ((purchase_token_hash IS NULL) = (purchased_at IS NULL)
+            AND (purchase_verified_at IS NULL) = (purchased_at IS NULL)
+            AND (purchase_token IS NULL OR purchased_at IS NOT NULL));
+"""
 ENTITLEMENT_TABLES = ("defense_entitlements",)
 ENTITLEMENT_COLUMNS = {
     ("defense_entitlements", "account_id"): ("text", "NO", "NO"),
@@ -64,6 +76,12 @@ ENTITLEMENT_CONSTRAINTS_V3 = {
        if key[1] != "defense_entitlements_revocation_requires_purchase"},
     ("defense_entitlements", "defense_entitlements_purchase_pair"):
         ("c", "CHECK ((purchase_token_hash IS NULL) = (purchased_at IS NULL))"),
+}
+ENTITLEMENT_CONSTRAINTS_LEGACY = {
+    **ENTITLEMENT_CONSTRAINTS,
+    ("defense_entitlements", "defense_entitlements_purchase_pair"):
+        ("c", "CHECK ((purchase_token_hash IS NULL) = (purchased_at IS NULL) AND (purchase_token IS NULL) = "
+              "(purchased_at IS NULL) AND (purchase_verified_at IS NULL) = (purchased_at IS NULL))"),
 }
 ENTITLEMENT_INDEXES_V3 = {
     key: value for key, value in ENTITLEMENT_INDEXES.items()
@@ -303,10 +321,19 @@ def _check_records(records):
     baseline = [(BASELINE, checksum(BASELINE))]
     contract = baseline + [(CONTRACT, checksum(CONTRACT))]
     device = contract + [(DEVICE_API, checksum(DEVICE_API))]
+    revocation = (ENTITLEMENTS_REVOCATION, checksum(ENTITLEMENTS_REVOCATION))
     entitlements = device + [(ENTITLEMENTS, checksum(ENTITLEMENTS))]
-    if records not in (baseline, contract, device, entitlements,
-                       entitlements + [(ENTITLEMENTS_REVOCATION, checksum(ENTITLEMENTS_REVOCATION))]):
+    legacy = device + [(ENTITLEMENTS, LEGACY_ENTITLEMENTS_CHECKSUM)]
+    if records not in (baseline, contract, device, entitlements, entitlements + [revocation],
+                       legacy, legacy + [revocation]):
         raise RuntimeError("Unknown, incomplete or changed migration history")
+
+
+def _entitlement_version(records):
+    """3: final 003; 4: 003+004; 'legacy': first-release 003 that already holds the 004 columns."""
+    if len(records) == 4 and records[3][1] == LEGACY_ENTITLEMENTS_CHECKSUM:
+        return "legacy"
+    return {4: 3, 5: 4}.get(len(records), 0)
 
 
 def _constraint_checks(expected, message):
@@ -379,10 +406,15 @@ def _contract_checks(applied, device_api_applied=False, entitlements_version=0):
         yield from _entitlement_schema_checks(entitlements_version)
 
 
-def _entitlement_schema_checks(version=4):
-    columns_expected, constraints_expected, indexes_expected = (
-        (ENTITLEMENT_COLUMNS, ENTITLEMENT_CONSTRAINTS, ENTITLEMENT_INDEXES) if version >= 4 else
-        (ENTITLEMENT_COLUMNS_V3, ENTITLEMENT_CONSTRAINTS_V3, ENTITLEMENT_INDEXES_V3))
+def _entitlement_schema_checks(version=None):
+    # The runtime login cannot read the ledger, so without a version it accepts the two
+    # final shapes (004, or the first-release 003 that already holds the 004 columns).
+    variants = {
+        "legacy": (ENTITLEMENT_COLUMNS, ENTITLEMENT_CONSTRAINTS_LEGACY, ENTITLEMENT_INDEXES),
+        4: (ENTITLEMENT_COLUMNS, ENTITLEMENT_CONSTRAINTS, ENTITLEMENT_INDEXES),
+        3: (ENTITLEMENT_COLUMNS_V3, ENTITLEMENT_CONSTRAINTS_V3, ENTITLEMENT_INDEXES_V3),
+    }
+    accepted = [variants[version]] if version is not None else [variants[4], variants["legacy"]]
     exists = yield "SELECT to_regclass('public.defense_entitlements') IS NOT NULL"
     if exists != [(True,)]:
         raise RuntimeError("Required entitlement tables have drifted")
@@ -397,7 +429,8 @@ def _entitlement_schema_checks(version=4):
     )
     actual_columns = {(table, column): (udt, nullable, identity)
                       for table, column, udt, nullable, identity in columns}
-    if actual_columns != columns_expected:
+    accepted = [v for v in accepted if actual_columns == v[0]]
+    if not accepted:
         raise RuntimeError("Required entitlement columns have drifted")
     constraints = yield (
         "SELECT r.relname, c.conname, c.contype, pg_get_constraintdef(c.oid, true) "
@@ -406,7 +439,9 @@ def _entitlement_schema_checks(version=4):
         "WHERE n.nspname = 'public' AND r.relname = 'defense_entitlements' "
         "AND c.convalidated AND NOT c.condeferrable AND NOT c.condeferred"
     )
-    if {(t, n): (k, d) for t, n, k, d in constraints} != constraints_expected:
+    actual_constraints = {(t, n): (k, d) for t, n, k, d in constraints}
+    accepted = [v for v in accepted if actual_constraints == v[1]]
+    if not accepted:
         raise RuntimeError("Required entitlement constraints have drifted")
     indexes = yield (
         "SELECT idx.relname, pg_get_indexdef(i.indexrelid), i.indisvalid, i.indisready, "
@@ -417,7 +452,7 @@ def _entitlement_schema_checks(version=4):
     )
     actual_indexes = {name: definition for name, definition, valid, ready, immediate, method in indexes
                       if valid and ready and immediate and method == "btree"}
-    if actual_indexes != indexes_expected:
+    if not any(actual_indexes == v[2] for v in accepted):
         raise RuntimeError("Required entitlement indexes have drifted")
 
 
@@ -484,7 +519,7 @@ def _readiness_checks():
     records = yield "SELECT version, checksum FROM public.backend_schema_migrations ORDER BY version"
     _check_records(records)
     yield from _constraint_checks(LEDGER_CONSTRAINTS, "Migration ledger invariants have drifted")
-    entitlements_version = {4: 3, 5: 4}.get(len(records), 0)
+    entitlements_version = _entitlement_version(records)
     yield from _contract_checks(len(records) >= 2, len(records) >= 3, entitlements_version)
 
 
@@ -775,7 +810,15 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
                 _apply_script(connection, ENTITLEMENTS)
                 records = _records(connection)
             if len(records) == 4:
-                _apply_script(connection, ENTITLEMENTS_REVOCATION)
+                if _entitlement_version(records) == "legacy":
+                    # Columns, index and revocation check already exist; align the pair check only.
+                    connection.execute(LEGACY_ENTITLEMENTS_BRIDGE)
+                    connection.execute(
+                        "INSERT INTO public.backend_schema_migrations(version, checksum) VALUES (%s, %s)",
+                        (ENTITLEMENTS_REVOCATION, checksum(ENTITLEMENTS_REVOCATION)),
+                    )
+                else:
+                    _apply_script(connection, ENTITLEMENTS_REVOCATION)
                 records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)
