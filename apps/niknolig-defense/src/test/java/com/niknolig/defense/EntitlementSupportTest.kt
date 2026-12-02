@@ -67,4 +67,16 @@ class EntitlementSupportTest {
         assertEquals(true, lock.release(current))
         assertEquals(false, lock.isHeld())
     }
+
+    @Test
+    fun deferredPurchaseRetriesAreQueuedAndDeduplicated() {
+        val retries = PurchaseRetryQueue<String>()
+        retries.add("purchase", "pending")
+        retries.add("purchase", "purchased")
+        retries.add("other", "other-purchase")
+
+        assertEquals("purchased", retries.removeNext())
+        assertEquals("other-purchase", retries.removeNext())
+        assertNull(retries.removeNext())
+    }
 }

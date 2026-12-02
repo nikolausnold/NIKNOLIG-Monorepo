@@ -43,6 +43,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
     private var checkoutLease: PurchaseFlowLock.Lease? = null
     private val purchaseSyncLock = Any()
     private val syncingPurchases = mutableSetOf<String>()
+    private val deferredPurchases = PurchaseRetryQueue<Purchase>()
     private val purchaseSyncPreferences by lazy {
         getSharedPreferences("entitlement_purchase_sync", MODE_PRIVATE)
     }
@@ -337,7 +338,12 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
     private fun finishPurchaseFlow(lease: PurchaseFlowLock.Lease) {
         if (!purchaseFlowLock.release(lease)) return
         if (checkoutLease === lease) checkoutLease = null
-        setBusy(false)
+        val deferred = deferredPurchases.removeNext()
+        if (deferred == null) {
+            setBusy(false)
+        } else {
+            handlePurchases(listOf(deferred))
+        }
     }
 
     private fun queryProduct(
@@ -484,6 +490,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
         }
         if (completion == null) {
             if (syncKey != null) synchronized(purchaseSyncLock) { syncingPurchases.remove(syncKey) }
+            deferredPurchases.add(syncKey ?: fingerprint, paid)
             return
         }
         ui { pendingPurchase = false; render() }
@@ -561,4 +568,19 @@ internal class PurchaseFlowLock {
 
     @Synchronized
     fun preserveBusy(requested: Boolean): Boolean = requested || held
+}
+
+internal class PurchaseRetryQueue<T> {
+    private val purchases = LinkedHashMap<String, T>()
+
+    @Synchronized
+    fun add(key: String, purchase: T) {
+        purchases[key] = purchase
+    }
+
+    @Synchronized
+    fun removeNext(): T? {
+        val key = purchases.keys.firstOrNull() ?: return null
+        return purchases.remove(key)
+    }
 }
