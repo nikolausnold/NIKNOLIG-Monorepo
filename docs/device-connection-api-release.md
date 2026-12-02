@@ -229,3 +229,11 @@ Backend: `scripts/staging-deploy.sh deploy` führt Preflight, `pg_dump`-Backup u
 (`compose.production.yaml`) bleibt mit `DEVICE_API_ENABLED=0` und `APPROVE_DEVICE_API_SCHEMA=0`
 standardmäßig geschlossen, bis `device-staging.yml` und der Test mit zwei echten Geräten bestanden sind.
 Es liegen noch keine Staging-Testergebnisse vor.
+
+## 10. Produktive Aktivierung nur für NIKNOLIG
+
+Der Release-Workflow öffnet das Gate ausschließlich für NIKNOLIG: Environment `android-release`,
+Variablen `NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED=true` und `NIKNOLIG_PRODUCTION_AUTH_URL`, Secret
+`NIKNOLIG_PRODUCTION_AUTH_KEY` (veröffentlichbarer Supabase-Key). Fehlt eine Angabe bei geöffnetem Gate, bricht der
+Build ab. NIKNOLIG Defense erhält weder Gate noch Auth-Werte und bleibt geschlossen. Nach Anmeldung registriert die App
+das Gerät automatisch; Status, Verbindungen und Freigaben zeigen ausschließlich Serverdaten.

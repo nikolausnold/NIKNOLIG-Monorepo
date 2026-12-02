@@ -59,6 +59,7 @@ validateBackendBaseUrl(debugBackendBaseUrl, allowLoopback = true)
 
 // The device link stays closed until the written SecurityChain-P0 approval exists.
 val deviceLinkP0Approved = (providers.gradleProperty("deviceLinkP0Approved")
+    .orElse(providers.environmentVariable("NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED"))
     .orElse(providers.environmentVariable("NIKNOLIG_DEVICE_LINK_P0_APPROVED"))
     .orNull?.trim() == "true")
 
@@ -71,6 +72,9 @@ require(accountAuthUrl.isEmpty() || accountAuthUrl.startsWith("https://")) {
     "Account auth URL must be an HTTPS origin."
 }
 require(!accountAuthKey.contains('"') && !accountAuthKey.contains('\\')) { "Invalid account auth key." }
+require(!deviceLinkP0Approved || (accountAuthUrl.isNotEmpty() && accountAuthKey.isNotEmpty() && backendBaseUrl.isNotEmpty())) {
+    "The approved device link needs the account auth URL, auth key and backend URL."
+}
 
 val updateVersionCode = providers.environmentVariable("NIKNOLIG_VERSION_CODE").orNull?.let {
     val code = requireNotNull(it.toIntOrNull()) { "Invalid NIKNOLIG_VERSION_CODE" }
