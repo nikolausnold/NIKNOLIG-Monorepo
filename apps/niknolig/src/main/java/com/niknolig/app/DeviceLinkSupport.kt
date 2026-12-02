@@ -309,6 +309,7 @@ internal fun Throwable.deviceLinkMessage(): Int = when (this) {
 internal fun Throwable.isReconnectable(): Boolean = when (this) {
     is DeviceLinkNetworkException -> true
     is DeviceLinkException -> statusCode == 408 || statusCode == 429 || statusCode in 500..599
+    is DeviceLinkProtocolException -> statusCode == 408 || statusCode == 429 || statusCode in 500..599
     else -> false
 }
 

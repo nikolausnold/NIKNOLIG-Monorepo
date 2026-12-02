@@ -239,9 +239,10 @@ class DeviceLinkActivity : Activity() {
                 list.any { it.direction == "given" && it.scope == DeviceLinkScopes.STATUS_READ }
             }
             if (sharing) DeviceLinkProfile.statusReport(this)?.let { svc.reportStatus(it.first, it.second) }
-            reconnectBackoff.reset()
             onUi {
                 if (!isCurrentLifecycle(generation)) return@onUi
+                stopReconnect()
+                reconnectBackoff.reset()
                 signInBox.visibility = View.GONE
                 connectedBox.visibility = View.VISIBLE
                 nearby.startDiscovery()

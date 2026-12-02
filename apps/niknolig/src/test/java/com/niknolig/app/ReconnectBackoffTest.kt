@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.niknolig.devicelink.DeviceLinkException
 import org.niknolig.devicelink.DeviceLinkNetworkException
+import org.niknolig.devicelink.DeviceLinkProtocolException
 
 class ReconnectBackoffTest {
     @Test
@@ -21,7 +22,9 @@ class ReconnectBackoffTest {
         assertTrue(DeviceLinkNetworkException(timedOut = false).isReconnectable())
         assertTrue(DeviceLinkException(503, 200, "/v1/links").isReconnectable())
         assertTrue(DeviceLinkException(429, 200, "/v1/links").isReconnectable())
+        assertTrue(DeviceLinkProtocolException(503, "body").isReconnectable())
         assertFalse(DeviceLinkException(403, 200, "/v1/links").isReconnectable())
         assertFalse(DeviceLinkException(401, 200, "/v1/links").isReconnectable())
+        assertFalse(DeviceLinkProtocolException(200, "body").isReconnectable())
     }
 }

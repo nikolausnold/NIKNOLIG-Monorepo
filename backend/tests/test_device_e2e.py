@@ -201,10 +201,24 @@ class TwoClientEndToEnd(unittest.TestCase):
 
     def test_expired_access_token_is_renewed_by_rotating_refresh(self):
         self.pair()
-        self.app.access = "tampered"
+        claims = sec.verify_access_token(SECRET, self.app.access)
+        session_id = claims["sid"]
+        self.app.access, expires = sec.issue_access_token(
+            SECRET,
+            device_id=uuid.UUID(self.app.device_id),
+            session_id=uuid.UUID(session_id),
+            area=self.app.area,
+            now=int(time.time()) - sec.ACCESS_TOKEN_TTL_SECONDS - 1,
+        )
+        self.assertLess(expires, int(time.time()))
+        rejected = self.app.http.get("/v1/links", headers={"Authorization": "Bearer " + self.app.access})
+        self.assertEqual(rejected.status_code, 401)
+
         before = self.app.refresh_token
-        self.assertEqual(self.app.request("GET", "/v1/links").status_code, 200)
+        recovered = self.app.request("GET", "/v1/links")
+        self.assertEqual(recovered.status_code, 200, recovered.text)
         self.assertNotEqual(self.app.refresh_token, before)
+        self.assertEqual(sec.verify_access_token(SECRET, self.app.access)["sid"], session_id)
 
     def test_lost_session_recovers_with_new_challenge_and_keeps_the_link(self):
         link_id = self.pair()
@@ -219,9 +233,16 @@ class TwoClientEndToEnd(unittest.TestCase):
         self.pair()
         stolen = self.app.refresh_token
         self.assertEqual(self.app.refresh(), 200)
+        current_access = self.app.access
+        current_refresh = self.app.refresh_token
         replay = self.app.http.post("/v1/sessions/refresh", json={"refreshToken": stolen})
         self.assertEqual(replay.status_code, 401)
-        self.assertEqual(self.app.request("GET", "/v1/links").status_code, 200)
+        rejected_access = self.app.http.get("/v1/links", headers={"Authorization": "Bearer " + current_access})
+        self.assertEqual(rejected_access.status_code, 401)
+        rejected_refresh = self.app.http.post("/v1/sessions/refresh", json={"refreshToken": current_refresh})
+        self.assertEqual(rejected_refresh.status_code, 401)
+        recovered = self.app.request("GET", "/v1/links")
+        self.assertEqual(recovered.status_code, 200, recovered.text)
 
     def test_device_with_foreign_account_cannot_reach_another_pairing(self):
         self.pair()
