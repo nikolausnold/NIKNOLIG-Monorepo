@@ -290,7 +290,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
     }
 
     private fun queryOurPurchases(onResult: (List<Purchase>?) -> Unit) =
-        withBilling { queryOurPurchases(it, onResult) }
+        withBilling(onFailure = { onResult(null) }) { queryOurPurchases(it, onResult) }
 
     private fun queryOurPurchases(billingClient: BillingClient, onResult: (List<Purchase>?) -> Unit) {
         billingClient.queryPurchasesAsync(
