@@ -155,4 +155,9 @@
     <string name="entitlement_error_offline">No connection to the server.</string>
     <string name="entitlement_error_billing">Google Play is unavailable or the purchase could not be started.</string>
     <string name="entitlement_error_generic">The operation failed. Please try again.</string>
+    <string name="entitlement_confirm_title">Confirm purchase</string>
+    <string name="entitlement_confirm_message">Unlock Defense once for %1$s? No subscription, no recurring costs.</string>
+    <string name="entitlement_confirm_ok">Buy</string>
+    <string name="entitlement_confirm_cancel">Cancel</string>
+    <string name="entitlement_error_price">The Google Play price is not €0.75. Nothing is offered.</string>
 </resources>

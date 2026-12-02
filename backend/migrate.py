@@ -15,6 +15,7 @@ BASELINE = "000_health_runtime"
 CONTRACT = "001_initial_contract"
 DEVICE_API = "002_device_api"
 ENTITLEMENTS = "003_defense_entitlements"
+ENTITLEMENTS_REVOCATION = "004_defense_entitlements_revocation"
 ENTITLEMENT_TABLES = ("defense_entitlements",)
 ENTITLEMENT_COLUMNS = {
     ("defense_entitlements", "account_id"): ("text", "NO", "NO"),
@@ -37,8 +38,8 @@ ENTITLEMENT_CONSTRAINTS = {
         ("c", "CHECK (trial_started_at IS NULL AND trial_ends_at IS NULL OR trial_started_at IS NOT NULL "
               "AND trial_ends_at = (trial_started_at + '5 days'::interval))"),
     ("defense_entitlements", "defense_entitlements_purchase_pair"):
-        ("c", "CHECK ((purchase_token_hash IS NULL) = (purchased_at IS NULL) AND (purchase_token IS NULL) = "
-              "(purchased_at IS NULL) AND (purchase_verified_at IS NULL) = (purchased_at IS NULL))"),
+        ("c", "CHECK ((purchase_token_hash IS NULL) = (purchased_at IS NULL) AND (purchase_verified_at IS NULL) = "
+              "(purchased_at IS NULL) AND (purchase_token IS NULL OR purchased_at IS NOT NULL))"),
     ("defense_entitlements", "defense_entitlements_token_length"):
         ("c", "CHECK (purchase_token_hash IS NULL OR octet_length(purchase_token_hash) = 32)"),
     ("defense_entitlements", "defense_entitlements_revocation_requires_purchase"):
@@ -53,6 +54,20 @@ ENTITLEMENT_INDEXES = {
     "defense_entitlements_active_purchase_idx":
         "CREATE INDEX defense_entitlements_active_purchase_idx ON public.defense_entitlements USING btree "
         "(purchase_verified_at) WHERE ((purchased_at IS NOT NULL) AND (revoked_at IS NULL))",
+}
+ENTITLEMENT_COLUMNS_V3 = {
+    key: value for key, value in ENTITLEMENT_COLUMNS.items()
+    if key[1] not in {"purchase_token", "purchase_verified_at", "revoked_at"}
+}
+ENTITLEMENT_CONSTRAINTS_V3 = {
+    **{key: value for key, value in ENTITLEMENT_CONSTRAINTS.items()
+       if key[1] != "defense_entitlements_revocation_requires_purchase"},
+    ("defense_entitlements", "defense_entitlements_purchase_pair"):
+        ("c", "CHECK ((purchase_token_hash IS NULL) = (purchased_at IS NULL))"),
+}
+ENTITLEMENT_INDEXES_V3 = {
+    key: value for key, value in ENTITLEMENT_INDEXES.items()
+    if key != "defense_entitlements_active_purchase_idx"
 }
 DEVICE_API_ROLE = "backend_device_api"
 DEVICE_API_TABLES = (
@@ -288,8 +303,9 @@ def _check_records(records):
     baseline = [(BASELINE, checksum(BASELINE))]
     contract = baseline + [(CONTRACT, checksum(CONTRACT))]
     device = contract + [(DEVICE_API, checksum(DEVICE_API))]
-    if records not in (baseline, contract, device,
-                       device + [(ENTITLEMENTS, checksum(ENTITLEMENTS))]):
+    entitlements = device + [(ENTITLEMENTS, checksum(ENTITLEMENTS))]
+    if records not in (baseline, contract, device, entitlements,
+                       entitlements + [(ENTITLEMENTS_REVOCATION, checksum(ENTITLEMENTS_REVOCATION))]):
         raise RuntimeError("Unknown, incomplete or changed migration history")
 
 
@@ -313,7 +329,7 @@ def _constraint_checks(expected, message):
         raise RuntimeError(message)
 
 
-def _contract_checks(applied, device_api_applied=False, entitlements_applied=False):
+def _contract_checks(applied, device_api_applied=False, entitlements_version=0):
     rows = yield (
         "SELECT name, to_regclass('public.' || name) IS NOT NULL FROM "
         "(VALUES ('device_installations'), ('device_links')) AS objects(name)"
@@ -359,11 +375,14 @@ def _contract_checks(applied, device_api_applied=False, entitlements_applied=Fal
         raise RuntimeError("Required contract indexes have drifted")
     if device_api_applied:
         yield from _device_api_schema_checks()
-    if entitlements_applied:
-        yield from _entitlement_schema_checks()
+    if entitlements_version:
+        yield from _entitlement_schema_checks(entitlements_version)
 
 
-def _entitlement_schema_checks():
+def _entitlement_schema_checks(version=4):
+    columns_expected, constraints_expected, indexes_expected = (
+        (ENTITLEMENT_COLUMNS, ENTITLEMENT_CONSTRAINTS, ENTITLEMENT_INDEXES) if version >= 4 else
+        (ENTITLEMENT_COLUMNS_V3, ENTITLEMENT_CONSTRAINTS_V3, ENTITLEMENT_INDEXES_V3))
     exists = yield "SELECT to_regclass('public.defense_entitlements') IS NOT NULL"
     if exists != [(True,)]:
         raise RuntimeError("Required entitlement tables have drifted")
@@ -378,7 +397,7 @@ def _entitlement_schema_checks():
     )
     actual_columns = {(table, column): (udt, nullable, identity)
                       for table, column, udt, nullable, identity in columns}
-    if actual_columns != ENTITLEMENT_COLUMNS:
+    if actual_columns != columns_expected:
         raise RuntimeError("Required entitlement columns have drifted")
     constraints = yield (
         "SELECT r.relname, c.conname, c.contype, pg_get_constraintdef(c.oid, true) "
@@ -387,7 +406,7 @@ def _entitlement_schema_checks():
         "WHERE n.nspname = 'public' AND r.relname = 'defense_entitlements' "
         "AND c.convalidated AND NOT c.condeferrable AND NOT c.condeferred"
     )
-    if {(t, n): (k, d) for t, n, k, d in constraints} != ENTITLEMENT_CONSTRAINTS:
+    if {(t, n): (k, d) for t, n, k, d in constraints} != constraints_expected:
         raise RuntimeError("Required entitlement constraints have drifted")
     indexes = yield (
         "SELECT idx.relname, pg_get_indexdef(i.indexrelid), i.indisvalid, i.indisready, "
@@ -398,7 +417,7 @@ def _entitlement_schema_checks():
     )
     actual_indexes = {name: definition for name, definition, valid, ready, immediate, method in indexes
                       if valid and ready and immediate and method == "btree"}
-    if actual_indexes != ENTITLEMENT_INDEXES:
+    if actual_indexes != indexes_expected:
         raise RuntimeError("Required entitlement indexes have drifted")
 
 
@@ -465,7 +484,8 @@ def _readiness_checks():
     records = yield "SELECT version, checksum FROM public.backend_schema_migrations ORDER BY version"
     _check_records(records)
     yield from _constraint_checks(LEDGER_CONSTRAINTS, "Migration ledger invariants have drifted")
-    yield from _contract_checks(len(records) >= 2, len(records) >= 3, len(records) >= 4)
+    entitlements_version = {4: 3, 5: 4}.get(len(records), 0)
+    yield from _contract_checks(len(records) >= 2, len(records) >= 3, entitlements_version)
 
 
 def _run_checks(connection, checks):
@@ -754,6 +774,9 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
             if len(records) == 3:
                 _apply_script(connection, ENTITLEMENTS)
                 records = _records(connection)
+            if len(records) == 4:
+                _apply_script(connection, ENTITLEMENTS_REVOCATION)
+                records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)
         if len(records) >= 3:
@@ -776,7 +799,7 @@ def main():
     )
     parser.add_argument(
         "--approve-entitlements-schema", action="store_true",
-        help="Apply 003 (Defense trial/purchase entitlements) after 002",
+        help="Apply 003 and 004 (Defense trial/purchase entitlements, revocation) after 002",
     )
     args = parser.parse_args()
     try:

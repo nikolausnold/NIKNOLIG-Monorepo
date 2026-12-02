@@ -15,6 +15,13 @@ REVIEWED_NSD_SOURCES = {
     "apps/niknolig/src/main/java/com/niknolig/app/NearbyPairing.kt",
     "apps/niknolig-defense/src/main/java/com/niknolig/defense/NearbyPairing.kt",
 }
+# Only the paid Defense app may use Play Billing, and only in these reviewed files;
+# the free NIKNOLIG app and shared modules stay billing-free.
+REVIEWED_BILLING_SOURCES = {
+    "apps/niknolig-defense/build.gradle.kts",
+    "apps/niknolig-defense/src/main/java/com/niknolig/defense/EntitlementActivity.kt",
+}
+BILLING_TERMS = {"com.android.billingclient", "BillingClient"}
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 ALLOWED_PERMISSIONS = {"android.permission.INTERNET"}
 FORBIDDEN_SOURCE = re.compile(
@@ -87,7 +94,16 @@ class GooglePlayPolicyTests(unittest.TestCase):
                             and relative_path in REVIEWED_NSD_SOURCES
                         ):
                             continue
+                        if (
+                            match.group() in BILLING_TERMS
+                            and relative_path in REVIEWED_BILLING_SOURCES
+                        ):
+                            continue
                         self.fail(f"Forbidden source API {match.group()}: {path}")
+
+    def test_free_niknolig_app_stays_free_of_billing(self):
+        for path in (ROOT / "apps/niknolig").rglob("*.kt*"):
+            self.assertNotIn("billingclient", path.read_text(encoding="utf-8"), path)
 
     def test_both_modules_keep_identical_sdk_levels(self):
         levels = set()
