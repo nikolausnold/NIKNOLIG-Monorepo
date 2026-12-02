@@ -144,13 +144,24 @@ async def probe(check, *, health_login=False):
         connection = await psycopg.AsyncConnection.connect(dsn, autocommit=True, **kwargs)
         await check(connection)
 
+    released = None
+
+    async def release():
+        nonlocal released
+        if connection is not None and connection is not released:
+            released = connection
+            # Closing libpq locally never waits for a remote rollback or cancellation.
+            with suppress(Exception):
+                await connection.close()
+
     task = asyncio.create_task(run())
     try:
         await asyncio.wait_for(asyncio.shield(task), timeout=READINESS_TIMEOUT)
     finally:
-        if connection is not None:
-            # Closing libpq locally never waits for a remote rollback or cancellation.
-            await connection.close()
+        # Shielded so a second cancellation cannot skip the release; the second release
+        # covers a connection that finished opening while the task was being cancelled.
+        await asyncio.shield(release())
         task.cancel()
         with suppress(asyncio.CancelledError):
-            await task
+            await asyncio.shield(task)
+        await asyncio.shield(release())

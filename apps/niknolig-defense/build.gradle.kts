@@ -72,6 +72,9 @@ val accountAuthKey = optionalSetting("niknoligDefenseAccountAuthKey", "NIKNOLIG_
 require(accountAuthUrl.isEmpty() || accountAuthUrl.startsWith("https://")) {
     "Account auth URL must be an HTTPS origin."
 }
+require(accountAuthUrl.isEmpty() == accountAuthKey.isEmpty()) {
+    "Account auth URL and key must be set together from the same project."
+}
 require(!accountAuthKey.contains('"') && !accountAuthKey.contains('\\')) { "Invalid account auth key." }
 
 val playProductId = optionalSetting("niknoligDefensePlayProductId", "NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID")

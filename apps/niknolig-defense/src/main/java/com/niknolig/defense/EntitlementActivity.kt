@@ -268,7 +268,11 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
                 when {
                     purchases == null -> Unit
                     purchases.isNotEmpty() -> handlePurchases(purchases)
-                    else -> ui { pendingPurchase = false; render() }
+                    else -> {
+                        ui { pendingPurchase = false; render() }
+                        // An empty Play list must still refresh trial/purchase/revocation from the server.
+                        refreshStatus(R.string.entitlement_message_none)
+                    }
                 }
             }
         }
@@ -390,11 +394,10 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
         val token = accessToken
         val pending = paid == null && ours.any { it.purchaseState == Purchase.PurchaseState.PENDING }
         if (paid == null || token == null) {
-            ui {
-                pendingPurchase = pending
-                setBusy(false)
-                if (!pending) message(R.string.entitlement_message_nothing_to_restore)
-            }
+            ui { pendingPurchase = pending; render() }
+            refreshStatus(
+                if (pending) R.string.entitlement_message_pending else R.string.entitlement_message_nothing_to_restore,
+            )
             return
         }
         val tag = accountTag

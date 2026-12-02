@@ -113,7 +113,11 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
                     await device_store.call_bounded(device_store.ping)
                 entitlement_store = getattr(application.state, "entitlement_store", None)
                 if entitlement_store is not None:
-                    await run_in_threadpool(entitlement_store.ping)
+                    ping = getattr(entitlement_store, "ping_bounded", None)
+                    if ping is not None:
+                        await ping()
+                    else:
+                        await run_in_threadpool(entitlement_store.ping)
         except Exception:
             _log_readiness_failure()
             return error(503, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable.")

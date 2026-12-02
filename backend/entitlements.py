@@ -7,6 +7,7 @@ after Google Play confirms it for this package, product and account.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -90,11 +91,25 @@ class EntitlementStore:
         return ({"trial_started_at": row[0], "trial_ends_at": row[1],
                  "purchased_at": row[2], "revoked_at": row[3]}, row[4])
 
-    def ping(self):
+    def ping(self, lease=None):
         with self._connect() as connection:
+            if lease is not None:
+                lease.attach(connection)
             import migrate
             migrate.check_entitlements_ready(connection)
             connection.execute("SELECT 1 FROM defense_entitlements LIMIT 0")
+
+    async def ping_bounded(self):
+        """Readiness ping whose connection is closed when the caller times out or is cancelled."""
+        from device_store import _ConnectionLease
+        lease = _ConnectionLease()
+        task = asyncio.ensure_future(run_in_threadpool(self.ping, lease))
+        try:
+            await asyncio.shield(task)
+        except BaseException:
+            lease.close()
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            raise
 
     def status(self, account_id):
         with self._connect() as connection:

@@ -398,6 +398,44 @@ class PostgreSQLStoreTests(unittest.TestCase):
                 admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
 
 
+    def test_upgrade_from_first_release_003_keeps_rows_and_records_004(self):
+        name = "entitlements_leg_" + uuid.uuid4().hex[:10]
+        fixture = Path(__file__).parent / "fixtures" / "003_defense_entitlements_first_release.sql"
+        body = fixture.read_text(encoding="utf-8").partition("BEGIN;")[2].rpartition("COMMIT;")[0]
+        with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+            admin.execute(f'CREATE DATABASE "{name}"')
+        try:
+            params = dict(self.params, dbname=name)
+            with psycopg.connect(**params) as connection:
+                migrate.migrate(connection, approve_contract=True, approve_device_api=True)
+                connection.execute(body)
+                connection.execute(
+                    "INSERT INTO backend_schema_migrations(version, checksum) VALUES (%s, %s)",
+                    (migrate.ENTITLEMENTS, migrate.LEGACY_ENTITLEMENTS_CHECKSUM))
+                connection.execute(
+                    "INSERT INTO defense_entitlements (account_id, purchase_token_hash, purchase_token, "
+                    "purchased_at, purchase_verified_at) VALUES ('old', %s, 'old-token-0123456789', "
+                    "now(), now())", (ent.token_hash("old-token-0123456789"),))
+                connection.commit()
+                # Legacy 003 alone is ready, and so is the unchanged-state rerun without approval.
+                migrate.check_ready(connection)
+                migrate.migrate(connection)
+                self.assertEqual(len(migrate._records(connection)), 4)
+                migrate.migrate(connection, approve_entitlements=True)
+                migrate.migrate(connection, approve_entitlements=True)
+                migrate.check_ready(connection)
+                self.assertEqual(
+                    migrate._records(connection)[-1],
+                    (migrate.ENTITLEMENTS_REVOCATION, migrate.checksum(migrate.ENTITLEMENTS_REVOCATION)))
+                self.assertEqual(connection.execute(
+                    "SELECT count(*) FROM defense_entitlements").fetchone()[0], 1)
+            store = ent.EntitlementStore(lambda: psycopg.connect(**params))
+            self.assertEqual(store.status("old")["state"], "purchased")
+        finally:
+            with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+                admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
+
 class PlayOAuthFailureTests(unittest.TestCase):
     def verifier(self):
         key = ("-----BEGIN PRIVATE KEY-----\n" "x\n" "-----END PRIVATE KEY-----")
