@@ -42,4 +42,19 @@ class EntitlementSupportTest {
         assertEquals(false, PriceCheck.isExpected(990_000L, "EUR"))
         assertEquals(false, PriceCheck.isExpected(750_000L, "USD"))
     }
+
+    @Test
+    fun asynchronousStatusCompletionCannotReleaseAnActivePurchase() {
+        val lock = PurchaseFlowLock()
+        var busy = true
+
+        assertEquals(true, lock.tryAcquire())
+        busy = false
+
+        assertEquals(false, busy)
+        assertEquals(true, lock.isHeld())
+        assertEquals(false, lock.tryAcquire())
+        lock.release()
+        assertEquals(true, lock.tryAcquire())
+    }
 }

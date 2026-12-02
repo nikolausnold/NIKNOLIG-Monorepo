@@ -1,6 +1,8 @@
+import asyncio
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -477,6 +479,91 @@ class ReadinessDeadlineTests(unittest.TestCase):
             response = TestClient(app).get("/health/ready")
         self.assertEqual(response.status_code, 503)
         self.assertLess(time.monotonic() - started, 1.5)
+
+
+class EntitlementPingBoundedTests(unittest.IsolatedAsyncioTestCase):
+    class Connection:
+        def __init__(self):
+            self.closed = threading.Event()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            self.close()
+
+        def close(self):
+            self.closed.set()
+
+        def execute(self, *_):
+            return None
+
+    async def test_ping_bounded_passes_a_connection_lease(self):
+        store = ent.EntitlementStore(lambda: None)
+        received = []
+        store.ping = received.append
+
+        await store.ping_bounded()
+
+        self.assertEqual(1, len(received))
+        self.assertIsNotNone(received[0])
+
+    async def test_timeout_closes_an_attached_entitlement_connection(self):
+        connection = self.Connection()
+        entered_check = threading.Event()
+        finish_check = threading.Event()
+
+        def check(_):
+            entered_check.set()
+            finish_check.wait(timeout=2)
+
+        store = ent.EntitlementStore(lambda: connection)
+        with patch("migrate.check_entitlements_ready", side_effect=check):
+            ping = asyncio.create_task(store.ping_bounded())
+            self.assertTrue(await asyncio.to_thread(entered_check.wait, 1))
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(ping, timeout=0.05)
+            self.assertTrue(connection.closed.is_set())
+            finish_check.set()
+
+    async def test_repeated_cancellation_closes_an_attached_connection(self):
+        connection = self.Connection()
+        entered_check = threading.Event()
+        finish_check = threading.Event()
+
+        def check(_):
+            entered_check.set()
+            finish_check.wait(timeout=2)
+
+        store = ent.EntitlementStore(lambda: connection)
+        with patch("migrate.check_entitlements_ready", side_effect=check):
+            ping = asyncio.create_task(store.ping_bounded())
+            self.assertTrue(await asyncio.to_thread(entered_check.wait, 1))
+            ping.cancel()
+            ping.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await ping
+            self.assertTrue(connection.closed.is_set())
+            finish_check.set()
+
+    async def test_cancellation_closes_a_connection_that_arrives_late(self):
+        connection = self.Connection()
+        connecting = threading.Event()
+        finish_connect = threading.Event()
+
+        def connect():
+            connecting.set()
+            finish_connect.wait(timeout=2)
+            return connection
+
+        store = ent.EntitlementStore(connect)
+        ping = asyncio.create_task(store.ping_bounded())
+        self.assertTrue(await asyncio.to_thread(connecting.wait, 1))
+        ping.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await ping
+        finish_connect.set()
+        self.assertTrue(await asyncio.to_thread(connection.closed.wait, 1))
 
 
 if __name__ == "__main__":
