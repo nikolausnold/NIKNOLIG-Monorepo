@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from starlette.concurrency import run_in_threadpool
 
+import device_api
 from authentication import AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken
 
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -32,6 +33,7 @@ DEFENSE_AREA = "niknolig-defense"
 DEFAULT_PACKAGE = "com.niknolig.defense"
 MAX_BODY = 4096
 TRIAL_SECONDS = 5 * 24 * 3600
+REVERIFY_SECONDS = 6 * 3600
 PLAY_SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 PLAY_API = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
@@ -60,17 +62,19 @@ def token_hash(purchase_token: str) -> bytes:
 
 def entitlement_status(row, now):
     """Pure state machine; `now` and the row times come from the database clock."""
+    base = {"priceEuro": "0.75", "trialDays": 5}
     if row is not None and row["purchased_at"] is not None:
-        return {"state": "purchased", "priceEuro": "0.75", "trialDays": 5}
+        if row.get("revoked_at") is None:
+            return {"state": "purchased", **base}
+        base["purchaseRevoked"] = True
     if row is None or row["trial_started_at"] is None:
-        return {"state": "trial_available", "priceEuro": "0.75", "trialDays": 5}
+        return {"state": "trial_available", **base}
     remaining = int((row["trial_ends_at"] - now).total_seconds())
     if remaining > 0:
-        return {"state": "trial", "priceEuro": "0.75", "trialDays": 5,
-                "trialEndsAt": row["trial_ends_at"].isoformat(),
+        return {"state": "trial", **base, "trialEndsAt": row["trial_ends_at"].isoformat(),
                 "remainingSeconds": min(remaining, TRIAL_SECONDS)}
-    return {"state": "expired", "priceEuro": "0.75", "trialDays": 5,
-            "trialEndsAt": row["trial_ends_at"].isoformat(), "remainingSeconds": 0}
+    return {"state": "expired", **base, "trialEndsAt": row["trial_ends_at"].isoformat(),
+            "remainingSeconds": 0}
 
 
 class EntitlementStore:
@@ -79,16 +83,48 @@ class EntitlementStore:
 
     def _read(self, connection, account_id):
         row = connection.execute(
-            "SELECT trial_started_at, trial_ends_at, purchased_at, now() AS now "
+            "SELECT trial_started_at, trial_ends_at, purchased_at, revoked_at, now() "
             "FROM defense_entitlements WHERE account_id = %s", (account_id,)).fetchone()
         if row is None:
             return None, connection.execute("SELECT now()").fetchone()[0]
-        return {"trial_started_at": row[0], "trial_ends_at": row[1], "purchased_at": row[2]}, row[3]
+        return ({"trial_started_at": row[0], "trial_ends_at": row[1],
+                 "purchased_at": row[2], "revoked_at": row[3]}, row[4])
+
+    def ping(self):
+        with self._connect() as connection:
+            import migrate
+            migrate.check_entitlements_ready(connection)
+            connection.execute("SELECT 1 FROM defense_entitlements LIMIT 0")
 
     def status(self, account_id):
         with self._connect() as connection:
             row, now = self._read(connection, account_id)
             return entitlement_status(row, now)
+
+    def reverification_token(self, account_id):
+        """Raw token of an active purchase whose last Play check is stale, else None."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT purchase_token FROM defense_entitlements WHERE account_id = %s "
+                "AND purchased_at IS NOT NULL AND revoked_at IS NULL "
+                "AND purchase_verified_at < now() - make_interval(secs => %s)",
+                (account_id, REVERIFY_SECONDS)).fetchone()
+        return row[0] if row else None
+
+    def mark_verified(self, account_id, purchase_token):
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE defense_entitlements SET purchase_verified_at = now() "
+                "WHERE account_id = %s AND purchase_token_hash = %s AND revoked_at IS NULL",
+                (account_id, token_hash(purchase_token)))
+
+    def revoke(self, account_id, purchase_token):
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE defense_entitlements SET revoked_at = now() "
+                "WHERE account_id = %s AND purchase_token_hash = %s "
+                "AND purchased_at IS NOT NULL AND revoked_at IS NULL",
+                (account_id, token_hash(purchase_token)))
 
     def start_trial(self, account_id):
         with self._connect() as connection:
@@ -110,11 +146,16 @@ class EntitlementStore:
             with self._connect() as connection:
                 with connection.transaction():
                     connection.execute(
-                        "INSERT INTO defense_entitlements "
-                        "(account_id, purchase_token_hash, purchased_at) VALUES (%s, %s, now()) "
+                        "INSERT INTO defense_entitlements (account_id, purchase_token_hash, "
+                        "purchase_token, purchased_at, purchase_verified_at) "
+                        "VALUES (%s, %s, %s, now(), now()) "
                         "ON CONFLICT (account_id) DO UPDATE SET "
-                        "purchase_token_hash = EXCLUDED.purchase_token_hash, purchased_at = now() "
-                        "WHERE defense_entitlements.purchased_at IS NULL", (account_id, digest))
+                        "purchase_token_hash = EXCLUDED.purchase_token_hash, "
+                        "purchase_token = EXCLUDED.purchase_token, purchased_at = now(), "
+                        "purchase_verified_at = now(), revoked_at = NULL "
+                        "WHERE defense_entitlements.purchased_at IS NULL "
+                        "OR defense_entitlements.revoked_at IS NOT NULL",
+                        (account_id, digest, purchase_token))
                     row, now = self._read(connection, account_id)
                 return entitlement_status(row, now)
         except psycopg.errors.UniqueViolation:
@@ -126,7 +167,7 @@ class PlayPurchaseVerifier:
 
     def __init__(self, service_account: dict, package_name: str, product_id: str):
         for key in ("client_email", "private_key"):
-            if not isinstance(service_account.get(key), str) or not service_account[key]:
+            if not isinstance(service_account, dict) or not isinstance(service_account.get(key), str) or not service_account[key]:
                 raise ValueError("Incomplete Play service account")
         if not package_name or not product_id:
             raise ValueError("Play package and product are required")
@@ -158,7 +199,7 @@ class PlayPurchaseVerifier:
     @staticmethod
     def _call(req):
         try:
-            with urlrequest.urlopen(req, timeout=5) as response:  # noqa: S310 fixed https URLs
+            with urlrequest.urlopen(req, timeout=4) as response:  # noqa: S310 fixed https URLs
                 raw = response.read(65536)
         except urlerror.HTTPError as exc:
             if exc.code in (400, 404, 410):
@@ -179,13 +220,14 @@ class PlayPurchaseVerifier:
             headers={"Authorization": f"Bearer {self._access_token()}",
                      "Content-Type": "application/json"})
 
-    def verify(self, purchase_token: str, account_id: str) -> None:
+    def verify(self, purchase_token: str, account_id: str, acknowledge: bool = True) -> None:
+        """Raises PurchaseRejected for revoked, refunded, pending or foreign purchases."""
         url_token = quote(purchase_token, safe="")
         data = self._call(self._request(url_token))
         if (data.get("purchaseState") != 0 or data.get("refundableQuantity") == 0
                 or data.get("obfuscatedExternalAccountId") != account_hash(account_id)):
             raise PurchaseRejected
-        if data.get("acknowledgementState") != 1:
+        if acknowledge and data.get("acknowledgementState") != 1:
             self._call(self._request(f"{url_token}:acknowledge", "POST", b"{}"))
 
 
@@ -249,7 +291,20 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
 
     @router.get("/v1/entitlements/defense")
     async def get_status(request: Request):
-        return await guarded(request, read_limit, store.status)
+        def work(principal):
+            if verifier is not None:
+                token = store.reverification_token(principal)
+                if token is not None:
+                    try:
+                        verifier.verify(token, principal, acknowledge=False)
+                        store.mark_verified(principal, token)
+                    except PurchaseRejected:
+                        store.revoke(principal, token)
+                    except PurchaseUnavailable:
+                        pass  # keep a paid purchase active during Play outages; retried next read
+            return store.status(principal)
+
+        return await guarded(request, read_limit, work)
 
     @router.post("/v1/entitlements/defense/trial")
     async def start_trial(request: Request):
@@ -282,7 +337,9 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
                 return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
         return await call_next(request)
 
+    application.add_middleware(device_api.BodyDeadline, paths=("/v1/entitlements",))
     application.include_router(router)
+    application.state.entitlement_store = store
 
 
 def install_from_environment(application: FastAPI, environ=None):
@@ -304,13 +361,16 @@ def install_from_environment(application: FastAPI, environ=None):
         if not 1 <= port <= 65535:
             raise ValueError("invalid PGPORT")
         verifier = product_id = None
-        account_file = env.get("PLAY_SERVICE_ACCOUNT_FILE")
-        if account_file:
+        if env.get("PLAY_PURCHASES_ENABLED") == "1":
+            account_file = env["PLAY_SERVICE_ACCOUNT_FILE"]
             product_id = env["PLAY_PRODUCT_ID"].strip()
+            with open(account_file, encoding="utf-8") as handle:
+                account_json = json.load(handle)
             verifier = PlayPurchaseVerifier(
-                json.loads(database.read_secret(account_file)),
+                account_json,
                 env.get("PLAY_PACKAGE_NAME", DEFAULT_PACKAGE).strip(), product_id)
-    except (KeyError, ValueError, OSError, AuthenticationConfigurationError):
+    except (KeyError, ValueError, TypeError, OSError, RecursionError,
+            AuthenticationConfigurationError):
         try:
             sys.stderr.write('{"event":"entitlements_disabled_invalid_configuration"}\n')
         except (OSError, ValueError):

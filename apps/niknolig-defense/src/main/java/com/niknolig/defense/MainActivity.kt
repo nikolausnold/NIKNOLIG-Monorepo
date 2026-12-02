@@ -29,5 +29,9 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.device_link_button).setOnClickListener {
             startActivity(Intent(this, DeviceLinkActivity::class.java))
         }
+
+        findViewById<Button>(R.id.defense_access_button).setOnClickListener {
+            startActivity(Intent(this, EntitlementActivity::class.java))
+        }
     }
 }

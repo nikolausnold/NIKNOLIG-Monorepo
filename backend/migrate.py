@@ -16,6 +16,44 @@ CONTRACT = "001_initial_contract"
 DEVICE_API = "002_device_api"
 ENTITLEMENTS = "003_defense_entitlements"
 ENTITLEMENT_TABLES = ("defense_entitlements",)
+ENTITLEMENT_COLUMNS = {
+    ("defense_entitlements", "account_id"): ("text", "NO", "NO"),
+    ("defense_entitlements", "trial_started_at"): ("timestamptz", "YES", "NO"),
+    ("defense_entitlements", "trial_ends_at"): ("timestamptz", "YES", "NO"),
+    ("defense_entitlements", "purchase_token_hash"): ("bytea", "YES", "NO"),
+    ("defense_entitlements", "purchase_token"): ("text", "YES", "NO"),
+    ("defense_entitlements", "purchased_at"): ("timestamptz", "YES", "NO"),
+    ("defense_entitlements", "purchase_verified_at"): ("timestamptz", "YES", "NO"),
+    ("defense_entitlements", "revoked_at"): ("timestamptz", "YES", "NO"),
+    ("defense_entitlements", "created_at"): ("timestamptz", "NO", "NO"),
+}
+ENTITLEMENT_CONSTRAINTS = {
+    ("defense_entitlements", "defense_entitlements_pkey"): ("p", "PRIMARY KEY (account_id)"),
+    ("defense_entitlements", "defense_entitlements_purchase_token_hash_key"):
+        ("u", "UNIQUE (purchase_token_hash)"),
+    ("defense_entitlements", "defense_entitlements_account_id_check"):
+        ("c", "CHECK (length(account_id) >= 1 AND length(account_id) <= 256)"),
+    ("defense_entitlements", "defense_entitlements_trial_window"):
+        ("c", "CHECK (trial_started_at IS NULL AND trial_ends_at IS NULL OR trial_started_at IS NOT NULL "
+              "AND trial_ends_at = (trial_started_at + '5 days'::interval))"),
+    ("defense_entitlements", "defense_entitlements_purchase_pair"):
+        ("c", "CHECK ((purchase_token_hash IS NULL) = (purchased_at IS NULL) AND (purchase_token IS NULL) = "
+              "(purchased_at IS NULL) AND (purchase_verified_at IS NULL) = (purchased_at IS NULL))"),
+    ("defense_entitlements", "defense_entitlements_token_length"):
+        ("c", "CHECK (purchase_token_hash IS NULL OR octet_length(purchase_token_hash) = 32)"),
+    ("defense_entitlements", "defense_entitlements_revocation_requires_purchase"):
+        ("c", "CHECK (revoked_at IS NULL OR purchased_at IS NOT NULL)"),
+}
+ENTITLEMENT_INDEXES = {
+    "defense_entitlements_pkey":
+        "CREATE UNIQUE INDEX defense_entitlements_pkey ON public.defense_entitlements USING btree (account_id)",
+    "defense_entitlements_purchase_token_hash_key":
+        "CREATE UNIQUE INDEX defense_entitlements_purchase_token_hash_key ON public.defense_entitlements "
+        "USING btree (purchase_token_hash)",
+    "defense_entitlements_active_purchase_idx":
+        "CREATE INDEX defense_entitlements_active_purchase_idx ON public.defense_entitlements USING btree "
+        "(purchase_verified_at) WHERE ((purchased_at IS NOT NULL) AND (revoked_at IS NULL))",
+}
 DEVICE_API_ROLE = "backend_device_api"
 DEVICE_API_TABLES = (
     "device_installations", "device_links", "device_challenges", "device_sessions",
@@ -275,7 +313,7 @@ def _constraint_checks(expected, message):
         raise RuntimeError(message)
 
 
-def _contract_checks(applied, device_api_applied=False):
+def _contract_checks(applied, device_api_applied=False, entitlements_applied=False):
     rows = yield (
         "SELECT name, to_regclass('public.' || name) IS NOT NULL FROM "
         "(VALUES ('device_installations'), ('device_links')) AS objects(name)"
@@ -321,6 +359,47 @@ def _contract_checks(applied, device_api_applied=False):
         raise RuntimeError("Required contract indexes have drifted")
     if device_api_applied:
         yield from _device_api_schema_checks()
+    if entitlements_applied:
+        yield from _entitlement_schema_checks()
+
+
+def _entitlement_schema_checks():
+    exists = yield "SELECT to_regclass('public.defense_entitlements') IS NOT NULL"
+    if exists != [(True,)]:
+        raise RuntimeError("Required entitlement tables have drifted")
+    columns = yield (
+        "SELECT c.relname, a.attname, t.typname, "
+        "CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
+        "CASE WHEN a.attidentity = 'a' THEN 'YES' ELSE 'NO' END "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "JOIN pg_attribute a ON a.attrelid = c.oid JOIN pg_type t ON t.oid = a.atttypid "
+        "WHERE n.nspname = 'public' AND c.relname = 'defense_entitlements' "
+        "AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped"
+    )
+    actual_columns = {(table, column): (udt, nullable, identity)
+                      for table, column, udt, nullable, identity in columns}
+    if actual_columns != ENTITLEMENT_COLUMNS:
+        raise RuntimeError("Required entitlement columns have drifted")
+    constraints = yield (
+        "SELECT r.relname, c.conname, c.contype, pg_get_constraintdef(c.oid, true) "
+        "FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid "
+        "JOIN pg_namespace n ON n.oid = r.relnamespace "
+        "WHERE n.nspname = 'public' AND r.relname = 'defense_entitlements' "
+        "AND c.convalidated AND NOT c.condeferrable AND NOT c.condeferred"
+    )
+    if {(t, n): (k, d) for t, n, k, d in constraints} != ENTITLEMENT_CONSTRAINTS:
+        raise RuntimeError("Required entitlement constraints have drifted")
+    indexes = yield (
+        "SELECT idx.relname, pg_get_indexdef(i.indexrelid), i.indisvalid, i.indisready, "
+        "i.indimmediate, am.amname FROM pg_index i JOIN pg_class idx ON idx.oid = i.indexrelid "
+        "JOIN pg_class tab ON tab.oid = i.indrelid JOIN pg_namespace n ON n.oid = tab.relnamespace "
+        "JOIN pg_am am ON am.oid = idx.relam "
+        "WHERE n.nspname = 'public' AND tab.relname = 'defense_entitlements'"
+    )
+    actual_indexes = {name: definition for name, definition, valid, ready, immediate, method in indexes
+                      if valid and ready and immediate and method == "btree"}
+    if actual_indexes != ENTITLEMENT_INDEXES:
+        raise RuntimeError("Required entitlement indexes have drifted")
 
 
 def _device_api_schema_checks():
@@ -386,7 +465,7 @@ def _readiness_checks():
     records = yield "SELECT version, checksum FROM public.backend_schema_migrations ORDER BY version"
     _check_records(records)
     yield from _constraint_checks(LEDGER_CONSTRAINTS, "Migration ledger invariants have drifted")
-    yield from _contract_checks(len(records) >= 2, len(records) >= 3)
+    yield from _contract_checks(len(records) >= 2, len(records) >= 3, len(records) >= 4)
 
 
 def _run_checks(connection, checks):
@@ -602,6 +681,12 @@ def check_device_api_ready(connection):
     _run_checks(connection, _device_api_role_checks())
     _run_checks(connection, _device_api_effective_privilege_checks())
     _run_checks(connection, _device_api_schema_checks())
+
+
+def check_entitlements_ready(connection):
+    """Runtime probe for the entitlement API: dedicated login, role privileges, schema 003."""
+    check_device_api_ready(connection)
+    _run_checks(connection, _entitlement_schema_checks())
 
 
 def _configure_device_api_role(connection, secret_path):

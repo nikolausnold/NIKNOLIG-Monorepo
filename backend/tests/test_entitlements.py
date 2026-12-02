@@ -35,11 +35,25 @@ class MemoryStore:
             row.update(trial_started_at=NOW, trial_ends_at=NOW + timedelta(days=5))
         return self.status(account)
 
+    def reverification_token(self, account):
+        row = self.rows.get(account)
+        if row and row["purchased_at"] and not row.get("revoked_at") and self.stale:
+            return next(t for t, a in self.tokens.items() if a == account)
+
+    stale = False
+
+    def mark_verified(self, account, token):
+        self.verified = (account, token)
+
+    def revoke(self, account, token):
+        self.rows[account]["revoked_at"] = NOW
+
     def record_purchase(self, account, token):
         if self.tokens.setdefault(token, account) != account:
             raise ent.Conflict
         row = self.rows.setdefault(account, {"trial_started_at": None, "trial_ends_at": None, "purchased_at": None})
         row["purchased_at"] = row["purchased_at"] or NOW
+        row["revoked_at"] = None
         return self.status(account)
 
 
@@ -48,7 +62,7 @@ class FakeVerifier:
         self.outcome = outcome
         self.calls = []
 
-    def verify(self, token, account):
+    def verify(self, token, account, acknowledge=True):
         self.calls.append((token, account))
         if self.outcome:
             raise self.outcome
@@ -122,6 +136,18 @@ class RouteTests(unittest.TestCase):
         replay = c.post("/v1/entitlements/defense/purchase", headers=auth("defense2"), json=PURCHASE)
         self.assertEqual(replay.status_code, 409)
 
+    def test_revoked_purchase_loses_access_on_next_status(self):
+        store = MemoryStore()
+        verifier = FakeVerifier()
+        c = client(verifier, store)
+        c.post("/v1/entitlements/defense/purchase", headers=auth(), json=PURCHASE)
+        store.stale = True
+        verifier.outcome = ent.PurchaseUnavailable()
+        self.assertEqual(c.get("/v1/entitlements/defense", headers=auth()).json()["state"], "purchased")
+        verifier.outcome = ent.PurchaseRejected()
+        body = c.get("/v1/entitlements/defense", headers=auth()).json()
+        self.assertEqual((body["state"], body["purchaseRevoked"]), ("trial_available", True))
+
     def test_rejected_and_unavailable_purchases_grant_nothing(self):
         for outcome, status in ((ent.PurchaseRejected(), 402), (ent.PurchaseUnavailable(), 503)):
             c = client(FakeVerifier(outcome))
@@ -142,9 +168,78 @@ class EnvironmentTests(unittest.TestCase):
         self.assertFalse(ent.install_from_environment(app, {"ENTITLEMENTS_ENABLED": "1"}))
         self.assertEqual(TestClient(app).get("/v1/entitlements/defense").status_code, 404)
 
+    def test_invalid_service_account_files_disable_entitlements_without_raising(self):
+        import json
+        base = {"ENTITLEMENTS_ENABLED": "1", "PLAY_PURCHASES_ENABLED": "1", "PLAY_PRODUCT_ID": "p"}
+        for content in ("null", "[]", "not json", '{"client_email": "a"}'):
+            with tempfile.NamedTemporaryFile("w") as handle:
+                handle.write(content)
+                handle.flush()
+                env = {**base, "PLAY_SERVICE_ACCOUNT_FILE": handle.name}
+                self.assertFalse(ent.install_from_environment(FastAPI(), env))
+        multiline = json.dumps({"client_email": "a@b", "private_key": "k"}, indent=2)
+        with tempfile.NamedTemporaryFile("w") as handle:
+            handle.write(multiline)
+            handle.flush()
+            ent.PlayPurchaseVerifier(json.loads(multiline), "p", "q")
+
+    def test_slow_body_gets_408_without_authentication(self):
+        import asyncio
+        app = FastAPI()
+        ent.install(app, store=MemoryStore(), authenticate_principal=authenticate,
+                    verifier=FakeVerifier(), product_id="defense_unlock")
+        sent = []
+
+        async def run():
+            async def receive():
+                await asyncio.sleep(10)
+
+            async def send(message):
+                sent.append(message)
+            scope = {"type": "http", "method": "POST", "path": "/v1/entitlements/defense/purchase",
+                     "raw_path": b"/v1/entitlements/defense/purchase", "query_string": b"", "root_path": "",
+                     "headers": [(b"content-length", b"50"), (b"content-type", b"application/json")],
+                     "scheme": "https", "server": ("t", 443), "client": ("c", 1), "http_version": "1.1"}
+            with patch("device_api.BODY_DEADLINE_SECONDS", 0.2):
+                await app(scope, receive, send)
+        asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 408)
+
     def test_account_hash_is_stable_hex(self):
         self.assertEqual(len(ent.account_hash("user-1")), 64)
         self.assertEqual(ent.account_hash("user-1"), ent.account_hash("user-1"))
+
+
+class DeploymentTests(unittest.TestCase):
+    def test_readiness_probes_entitlement_store(self):
+        import asgi
+
+        class Store(MemoryStore):
+            fail = False
+
+            def ping(self):
+                if self.fail:
+                    raise RuntimeError
+
+        async def noop(*_, **__):
+            return None
+        store = Store()
+        app = asgi.create_app(readiness_probe=noop, environment="production")
+        ent.install(app, store=store, authenticate_principal=authenticate)
+        client_ = TestClient(app)
+        self.assertEqual(client_.get("/health/ready").status_code, 200)
+        store.fail = True
+        self.assertEqual(client_.get("/health/ready").status_code, 503)
+
+    def test_proxy_and_compose_expose_and_configure_entitlements(self):
+        backend = Path(__file__).resolve().parents[1]
+        caddy = (backend / "Caddyfile").read_text()
+        compose = (backend / "compose.production.yaml").read_text()
+        for path in ("/v1/entitlements/defense", "/v1/entitlements/defense/trial", "/v1/entitlements/defense/purchase"):
+            self.assertIn(path, caddy)
+        for name in ("APPROVE_ENTITLEMENTS_SCHEMA", "PLAY_PURCHASES_ENABLED", "PLAY_PRODUCT_ID",
+                     "PLAY_SERVICE_ACCOUNT_FILE", "play_service_account"):
+            self.assertIn(name, compose)
 
 
 class VerifierTests(unittest.TestCase):
@@ -221,6 +316,33 @@ class PostgreSQLStoreTests(unittest.TestCase):
         self.assertEqual(self.store.record_purchase(account, "other-" + uuid.uuid4().hex)["state"], "purchased")
         with self.assertRaises(ent.Conflict):
             self.store.record_purchase("acct-" + uuid.uuid4().hex, token)
+
+    def test_revocation_removes_access_and_allows_new_purchase(self):
+        account = "acct-" + uuid.uuid4().hex
+        token = "purchase-" + uuid.uuid4().hex
+        self.store.record_purchase(account, token)
+        self.assertIsNone(self.store.reverification_token(account))
+        with psycopg.connect(**self.params, autocommit=True) as admin:
+            admin.execute("UPDATE defense_entitlements SET purchase_verified_at = now() - interval '7 hours' "
+                          "WHERE account_id = %s", (account,))
+        self.assertEqual(self.store.reverification_token(account), token)
+        self.store.revoke(account, token)
+        status = self.store.status(account)
+        self.assertEqual((status["state"], status["purchaseRevoked"]), ("trial_available", True))
+        self.assertEqual(self.store.record_purchase(account, "new-" + uuid.uuid4().hex)["state"], "purchased")
+
+    def test_ping_and_schema_drift_detection(self):
+        self.store.ping()
+        for statement in ("ALTER TABLE defense_entitlements DROP CONSTRAINT defense_entitlements_purchase_token_hash_key",
+                          "DROP INDEX defense_entitlements_active_purchase_idx",
+                          "ALTER TABLE defense_entitlements DROP CONSTRAINT defense_entitlements_trial_window"):
+            with psycopg.connect(**self.params) as connection:
+                connection.execute(statement)
+                with self.assertRaises(RuntimeError):
+                    migrate.check_ready(connection)
+                connection.rollback()
+        with psycopg.connect(**self.params) as connection:
+            migrate.check_ready(connection)
 
     def test_expired_trial_cannot_be_restarted(self):
         account = "acct-" + uuid.uuid4().hex

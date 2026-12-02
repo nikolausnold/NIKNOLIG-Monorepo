@@ -50,6 +50,7 @@ services:
       HEALTH_DB_PASSWORD_FILE: /run/secrets/health_password
       DEVICE_API_DB_PASSWORD_FILE: /run/secrets/device_api_password
       APPROVE_DEVICE_API_SCHEMA: ${APPROVE_DEVICE_API_SCHEMA:-0}
+      APPROVE_ENTITLEMENTS_SCHEMA: ${APPROVE_ENTITLEMENTS_SCHEMA:-0}
     secrets: [postgres_password, health_password, device_api_password]
     networks: [database]
     depends_on:
@@ -72,13 +73,17 @@ services:
       DEVICE_API_ENABLED: ${DEVICE_API_ENABLED:-0}
       # Entitlements (Defense trial/purchase) are likewise opt-in; purchases also need PLAY_* settings.
       ENTITLEMENTS_ENABLED: ${ENTITLEMENTS_ENABLED:-0}
+      PLAY_PURCHASES_ENABLED: ${PLAY_PURCHASES_ENABLED:-0}
+      PLAY_SERVICE_ACCOUNT_FILE: /run/secrets/play_service_account
+      PLAY_PACKAGE_NAME: ${PLAY_PACKAGE_NAME:-com.niknolig.defense}
+      PLAY_PRODUCT_ID: ${PLAY_PRODUCT_ID:-}
       DEVICE_API_DB_USER: backend_device_api
       DEVICE_API_DB_PASSWORD_FILE: /run/secrets/device_api_password
       DEVICE_TOKEN_SECRET_FILE: /run/secrets/device_token_secret
       AUTH_ISSUER: ${AUTH_ISSUER:-}
       AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
       AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
-    secrets: [health_password, device_api_password, device_token_secret]
+    secrets: [health_password, device_api_password, device_token_secret, play_service_account]
     networks: [database, edge]
     depends_on:
       migrate:
@@ -125,6 +130,8 @@ secrets:
     file: ${DEVICE_API_PASSWORD_SECRET_FILE:-/dev/null}
   device_token_secret:
     file: ${DEVICE_TOKEN_SECRET_HOST_FILE:-/dev/null}
+  play_service_account:
+    file: ${PLAY_SERVICE_ACCOUNT_HOST_FILE:-/dev/null}
   tls_certificate:
     file: ${TLS_CERTIFICATE_FILE:?Set path to real certificate chain}
   tls_private_key:

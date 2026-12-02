@@ -108,6 +108,10 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
             device_store = getattr(application.state, "device_store", None)
             if device_store is not None:
                 await device_store.call_bounded(device_store.ping)
+            entitlement_store = getattr(application.state, "entitlement_store", None)
+            if entitlement_store is not None:
+                await asyncio.wait_for(
+                    run_in_threadpool(entitlement_store.ping), timeout=4.0)
         except Exception:
             _log_readiness_failure()
             return error(503, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable.")

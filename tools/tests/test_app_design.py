@@ -272,11 +272,10 @@ class AppDesignTests(unittest.TestCase):
                     self.assertIn(f"case .{state}", text)
                 self.assertIn("Das bestätigt weder KI- noch Produktfunktionen.", text)
 
-    def test_defense_preview_access_copy_is_consistent_and_noninteractive(self):
+    def test_defense_android_access_copy_matches_entitlement_rules(self):
         german = values("niknolig-defense", "strings.xml")["defense_access_notice"]
-        swift = (ROOT / "apps/ios/NIKNOLIGDefenseApp.swift").read_text()
-        for paragraph in german.split("\\n\\n"):
-            self.assertIn(f'Text("{paragraph}")', swift)
+        for phrase in ("0,75 €", "Kein Abo", "fünf", "NIKNOLIG bleibt kostenlos", "Notrufnummer"):
+            self.assertIn(phrase, german)
         english = {
             element.attrib["name"]: element.text
             for element in ET.parse(
@@ -284,12 +283,8 @@ class AppDesignTests(unittest.TestCase):
             ).getroot()
         }["defense_access_notice"]
         for phrase in (
-            "five consecutive 24-hour periods", "No payment method required",
-            "separate 48 hours of free Defense access",
-            "not be blocked solely because the trial expired or payment is missing",
-            "Neither a trial nor emergency access starts here",
-            "one-time €0.75", "No subscription",
-            "NIKNOLIG remains usable without the upgrade",
+            "five consecutive 24-hour periods", "one-time €0.75", "No subscription",
+            "NIKNOLIG remains free", "local emergency number",
         ):
             self.assertIn(phrase, english)
         layout = ET.parse(resources("niknolig-defense") / "layout/activity_main.xml")
@@ -305,6 +300,7 @@ class AppDesignTests(unittest.TestCase):
                 "@+id/assistant_button",
                 "@+id/security_dashboard_button",
                 "@+id/device_link_button",
+                "@+id/defense_access_button",
             },
             {button.get(ANDROID + "id") for button in layout.iter("Button")},
         )

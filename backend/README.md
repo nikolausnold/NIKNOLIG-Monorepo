@@ -1281,6 +1281,11 @@ otherwise they are absent. Only `niknolig-defense` tokens are accepted.
 - The one-time 0.75 € purchase is accepted only after Google Play confirms it for the package,
   `PLAY_PRODUCT_ID` and the account (`obfuscatedExternalAccountId` = `entitlements.account_hash(sub)`).
   It needs `PLAY_SERVICE_ACCOUNT_FILE` (and optionally `PLAY_PACKAGE_NAME`); without it
-  purchases return 503 and nothing is granted. Tokens are stored hashed and bound to one account.
+  purchases return 503 and nothing is granted. Tokens are bound to one account (unique hash); the raw token is kept only for re-verification.
+  `PLAY_PURCHASES_ENABLED=1` loads the service-account JSON (file may be multiline).
+- Status reads re-verify purchases older than 6 h with Google Play. Refunded/revoked/cancelled
+  purchases are revoked (`purchaseRevoked: true`, access ends); if Play is unreachable, access stays.
+- `/health/ready` probes the entitlement store and migration 003 drift; entitlement routes have
+  a slow-body deadline (408) and Caddy routes them with a 20 s response-header timeout.
 - Schema `003_defense_entitlements` is applied with `--approve-entitlements-schema`
   (or `APPROVE_ENTITLEMENTS_SCHEMA=1`) after 002.

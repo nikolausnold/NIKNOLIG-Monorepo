@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":electro-engel-core"))
     implementation(project(":support-core"))
     implementation(project(":device-link-core"))
+    implementation("com.android.billingclient:billing:7.1.1")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
@@ -73,6 +74,10 @@ require(accountAuthUrl.isEmpty() || accountAuthUrl.startsWith("https://")) {
 }
 require(!accountAuthKey.contains('"') && !accountAuthKey.contains('\\')) { "Invalid account auth key." }
 
+val playProductId = optionalSetting("niknoligDefensePlayProductId", "NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID")
+    .ifEmpty { "defense_unlock" }
+require(playProductId.matches(Regex("[a-z0-9_.]{1,100}"))) { "Invalid Play product id." }
+
 val updateVersionCode = providers.environmentVariable("NIKNOLIG_VERSION_CODE").orNull?.let {
     val code = requireNotNull(it.toIntOrNull()) { "Invalid NIKNOLIG_VERSION_CODE" }
     require(code in 2..2100000000) { "Invalid NIKNOLIG_VERSION_CODE" }
@@ -124,6 +129,7 @@ android {
         versionName = updateVersionCode?.let { "0.1.$it" } ?: "0.1.0"
         buildConfigField("String", "BACKEND_BASE_URL", "\"$backendBaseUrl\"")
         buildConfigField("boolean", "DEVICE_LINK_P0_APPROVED", deviceLinkP0Approved.toString())
+        buildConfigField("String", "PLAY_PRODUCT_ID", "\"$playProductId\"")
         buildConfigField("String", "ACCOUNT_AUTH_URL", "\"$accountAuthUrl\"")
         buildConfigField("String", "ACCOUNT_AUTH_KEY", "\"$accountAuthKey\"")
     }

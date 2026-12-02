@@ -1,0 +1,351 @@
+package com.niknolig.defense
+
+import android.app.Activity
+import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.android.billingclient.api.BillingClient
+import com.android.billingclient.api.BillingClientStateListener
+import com.android.billingclient.api.BillingFlowParams
+import com.android.billingclient.api.BillingResult
+import com.android.billingclient.api.PendingPurchasesParams
+import com.android.billingclient.api.ProductDetails
+import com.android.billingclient.api.Purchase
+import com.android.billingclient.api.PurchasesUpdatedListener
+import com.android.billingclient.api.QueryProductDetailsParams
+import com.android.billingclient.api.QueryPurchasesParams
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+
+/**
+ * Defense access: sign in, start the one-time five-day trial, buy the one-time 0.75 EUR unlock via
+ * Google Play and restore it. All decisions come from the backend entitlement API; the password
+ * and account token live only in memory.
+ */
+class EntitlementActivity : Activity(), PurchasesUpdatedListener {
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val client = EntitlementClient(BuildConfig.BACKEND_BASE_URL)
+    private var billing: BillingClient? = null
+    private var accessToken: String? = null
+    private var accountTag: String? = null
+    private var status: EntitlementStatus? = null
+    private var busy = false
+
+    private lateinit var email: EditText
+    private lateinit var password: EditText
+    private lateinit var signInButton: Button
+    private lateinit var statusView: TextView
+    private lateinit var messageView: TextView
+    private lateinit var trialButton: Button
+    private lateinit var buyButton: Button
+    private lateinit var restoreButton: Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        title = getString(R.string.entitlement_title)
+        val pad = resources.getDimensionPixelSize(R.dimen.card_padding)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        fun text(res: Int, size: Float = 16f) = TextView(this).apply {
+            setText(res)
+            textSize = size
+            setTextColor(getColor(R.color.text_primary))
+            column.addView(this)
+        }
+        text(R.string.entitlement_intro)
+        email = EditText(this).apply {
+            setHint(R.string.device_link_email)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            column.addView(this)
+        }
+        password = EditText(this).apply {
+            setHint(R.string.device_link_password)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            column.addView(this)
+        }
+        signInButton = button(column, R.string.entitlement_sign_in) { signIn() }
+        statusView = text(R.string.entitlement_status_signed_out, 18f)
+        messageView = text(R.string.entitlement_message_none, 14f)
+        trialButton = button(column, R.string.entitlement_start_trial) { startTrial() }
+        buyButton = button(column, R.string.entitlement_buy) { buy() }
+        restoreButton = button(column, R.string.entitlement_restore) { restore() }
+        setContentView(ScrollView(this).apply { addView(column) })
+        render()
+    }
+
+    private fun button(parent: LinearLayout, label: Int, action: () -> Unit) = Button(this).apply {
+        setText(label)
+        setOnClickListener { action() }
+        parent.addView(this)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        executor.shutdownNow()
+        billing?.endConnection()
+        billing = null
+        accessToken = null
+    }
+
+    private fun background(block: () -> Unit) {
+        try {
+            executor.execute(block)
+        } catch (_: RejectedExecutionException) {
+            // Activity is closing.
+        }
+    }
+
+    private fun ui(block: () -> Unit) {
+        runOnUiThread { if (!isDestroyed) block() }
+    }
+
+    private fun setBusy(value: Boolean) {
+        busy = value
+        render()
+    }
+
+    private fun message(res: Int) {
+        messageView.setText(res)
+    }
+
+    private fun render() {
+        val signedIn = accessToken != null
+        val current = status
+        signInButton.isEnabled = !busy && !signedIn
+        email.isEnabled = !signedIn
+        password.isEnabled = !signedIn
+        val purchased = current?.state == EntitlementState.PURCHASED
+        trialButton.isEnabled = !busy && current?.state == EntitlementState.TRIAL_AVAILABLE
+        trialButton.visibility = if (signedIn && !purchased) View.VISIBLE else View.GONE
+        buyButton.isEnabled = !busy && signedIn && current != null && !purchased
+        buyButton.visibility = if (signedIn && !purchased) View.VISIBLE else View.GONE
+        restoreButton.isEnabled = !busy && signedIn
+        restoreButton.visibility = if (signedIn && !purchased) View.VISIBLE else View.GONE
+        statusView.text = when (current?.state) {
+            null -> getString(
+                if (signedIn) R.string.entitlement_status_loading else R.string.entitlement_status_signed_out,
+            )
+            EntitlementState.TRIAL_AVAILABLE -> getString(R.string.entitlement_status_trial_available)
+            EntitlementState.TRIAL -> getString(
+                R.string.entitlement_status_trial, ((current?.remainingSeconds ?: 0L) + 3599L) / 3600L,
+            )
+            EntitlementState.EXPIRED -> getString(R.string.entitlement_status_expired)
+            EntitlementState.PURCHASED -> getString(R.string.entitlement_status_purchased)
+        }
+        if (current?.purchaseRevoked == true && !purchased) message(R.string.entitlement_message_revoked)
+    }
+
+    private fun failure(result: EntitlementResult) {
+        message(
+            when (result) {
+                EntitlementResult.NotConfigured -> R.string.entitlement_error_not_configured
+                EntitlementResult.Unauthorized -> R.string.entitlement_error_session
+                EntitlementResult.PurchaseNotVerified -> R.string.entitlement_error_not_verified
+                EntitlementResult.Conflict -> R.string.entitlement_error_conflict
+                EntitlementResult.RateLimited -> R.string.entitlement_error_rate_limited
+                EntitlementResult.TimedOut -> R.string.entitlement_error_timeout
+                EntitlementResult.NetworkError -> R.string.entitlement_error_offline
+                else -> R.string.entitlement_error_generic
+            },
+        )
+        if (result == EntitlementResult.Unauthorized) {
+            accessToken = null
+            accountTag = null
+            status = null
+        }
+    }
+
+    private fun applyResult(result: EntitlementResult, success: Int = R.string.entitlement_message_none) {
+        ui {
+            setBusy(false)
+            if (result is EntitlementResult.Success) {
+                status = result.status
+                message(success)
+            } else {
+                failure(result)
+            }
+            render()
+        }
+    }
+
+    private fun signIn() {
+        val mail = email.text.toString().trim()
+        val secret = password.text.toString()
+        if (mail.isEmpty() || secret.isEmpty()) {
+            message(R.string.device_link_error_credentials_missing)
+            return
+        }
+        setBusy(true)
+        background {
+            val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
+                .signIn(mail, secret)
+            if (result !is AccountSignInResult.Success) {
+                ui {
+                    setBusy(false)
+                    message(
+                        when (result) {
+                            AccountSignInResult.NotConfigured -> R.string.device_link_error_account_not_configured
+                            AccountSignInResult.InvalidCredentials -> R.string.device_link_error_credentials
+                            AccountSignInResult.TimedOut -> R.string.device_link_error_timeout
+                            AccountSignInResult.NetworkError -> R.string.device_link_error_offline
+                            else -> R.string.entitlement_error_generic
+                        },
+                    )
+                }
+                return@background
+            }
+            val tag = EntitlementParser.accountTag(result.accessToken)
+            if (tag == null) {
+                ui { setBusy(false); message(R.string.entitlement_error_generic) }
+                return@background
+            }
+            val loaded = client.status(result.accessToken)
+            ui {
+                if (loaded is EntitlementResult.Success) {
+                    accessToken = result.accessToken
+                    accountTag = tag
+                    password.text.clear()
+                }
+            }
+            applyResult(loaded)
+        }
+    }
+
+    private fun startTrial() {
+        val token = accessToken ?: return
+        setBusy(true)
+        background { applyResult(client.startTrial(token), R.string.entitlement_message_trial_started) }
+    }
+
+    private fun restore() {
+        setBusy(true)
+        message(R.string.entitlement_message_restoring)
+        withBilling { billingClient ->
+            billingClient.queryPurchasesAsync(
+                QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build(),
+            ) { result, purchases ->
+                if (result.responseCode != BillingClient.BillingResponseCode.OK) {
+                    ui { setBusy(false); message(R.string.entitlement_error_billing) }
+                } else if (purchases.none { it.isOurs() }) {
+                    refreshStatus(R.string.entitlement_message_nothing_to_restore)
+                } else {
+                    handlePurchases(purchases)
+                }
+            }
+        }
+    }
+
+    private fun refreshStatus(success: Int) {
+        val token = accessToken ?: return ui { setBusy(false) }
+        background { applyResult(client.status(token), success) }
+    }
+
+    private fun buy() {
+        val tag = accountTag ?: return
+        setBusy(true)
+        withBilling { billingClient ->
+            val query = QueryProductDetailsParams.newBuilder().setProductList(
+                listOf(
+                    QueryProductDetailsParams.Product.newBuilder()
+                        .setProductId(BuildConfig.PLAY_PRODUCT_ID)
+                        .setProductType(BillingClient.ProductType.INAPP)
+                        .build(),
+                ),
+            ).build()
+            billingClient.queryProductDetailsAsync(query) { result, details ->
+                val product: ProductDetails? = details.firstOrNull()
+                if (result.responseCode != BillingClient.BillingResponseCode.OK || product == null) {
+                    ui { setBusy(false); message(R.string.entitlement_error_billing) }
+                    return@queryProductDetailsAsync
+                }
+                ui {
+                    val flow = BillingFlowParams.newBuilder()
+                        .setProductDetailsParamsList(
+                            listOf(
+                                BillingFlowParams.ProductDetailsParams.newBuilder()
+                                    .setProductDetails(product)
+                                    .build(),
+                            ),
+                        )
+                        .setObfuscatedAccountId(tag)
+                        .build()
+                    val launched = billingClient.launchBillingFlow(this, flow)
+                    if (launched.responseCode != BillingClient.BillingResponseCode.OK) {
+                        setBusy(false)
+                        message(R.string.entitlement_error_billing)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onPurchasesUpdated(result: BillingResult, purchases: MutableList<Purchase>?) {
+        when (result.responseCode) {
+            BillingClient.BillingResponseCode.OK -> handlePurchases(purchases.orEmpty())
+            BillingClient.BillingResponseCode.USER_CANCELED -> ui {
+                setBusy(false)
+                message(R.string.entitlement_message_cancelled)
+            }
+            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> restore()
+            else -> ui { setBusy(false); message(R.string.entitlement_error_billing) }
+        }
+    }
+
+    private fun Purchase.isOurs() = products.contains(BuildConfig.PLAY_PRODUCT_ID)
+
+    private fun handlePurchases(purchases: List<Purchase>) {
+        val ours = purchases.filter { it.isOurs() }
+        val paid = ours.firstOrNull { it.purchaseState == Purchase.PurchaseState.PURCHASED }
+        val token = accessToken
+        if (paid == null || token == null) {
+            ui {
+                setBusy(false)
+                message(
+                    if (ours.any { it.purchaseState == Purchase.PurchaseState.PENDING }) {
+                        R.string.entitlement_message_pending
+                    } else {
+                        R.string.entitlement_message_nothing_to_restore
+                    },
+                )
+            }
+            return
+        }
+        background {
+            applyResult(
+                client.redeemPurchase(token, BuildConfig.PLAY_PRODUCT_ID, paid.purchaseToken),
+                R.string.entitlement_message_purchased,
+            )
+        }
+    }
+
+    private fun withBilling(block: (BillingClient) -> Unit) {
+        val existing = billing
+        if (existing != null && existing.isReady) return block(existing)
+        val created = existing ?: BillingClient.newBuilder(this)
+            .setListener(this)
+            .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
+            .build()
+        billing = created
+        created.startConnection(object : BillingClientStateListener {
+            override fun onBillingSetupFinished(result: BillingResult) {
+                if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                    block(created)
+                } else {
+                    ui { setBusy(false); message(R.string.entitlement_error_billing) }
+                }
+            }
+
+            override fun onBillingServiceDisconnected() = Unit
+        })
+    }
+}
