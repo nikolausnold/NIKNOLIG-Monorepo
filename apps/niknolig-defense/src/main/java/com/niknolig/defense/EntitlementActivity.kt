@@ -20,6 +20,7 @@ import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
+import java.security.MessageDigest
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -38,6 +39,11 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
     private var status: EntitlementStatus? = null
     private var busy = false
     private var pendingPurchase = false
+    private val purchaseSyncLock = Any()
+    private val syncingPurchases = mutableSetOf<String>()
+    private val purchaseSyncPreferences by lazy {
+        getSharedPreferences("entitlement_purchase_sync", MODE_PRIVATE)
+    }
 
     private lateinit var email: EditText
     private lateinit var password: EditText
@@ -250,7 +256,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
                 ui { pendingPurchase = false; render() }
                 refreshStatus(R.string.entitlement_message_nothing_to_restore)
             } else {
-                handlePurchases(purchases)
+                handlePurchases(purchases, explicitRestore = true)
             }
         }
     }
@@ -378,7 +384,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
 
     private fun Purchase.isOurs() = products.contains(BuildConfig.PLAY_PRODUCT_ID)
 
-    private fun handlePurchases(purchases: List<Purchase>) {
+    private fun handlePurchases(purchases: List<Purchase>, explicitRestore: Boolean = false) {
         val ours = purchases.filter { it.isOurs() }
         val paid = ours.firstOrNull { it.purchaseState == Purchase.PurchaseState.PURCHASED }
         val token = accessToken
@@ -391,14 +397,45 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
             }
             return
         }
+        val tag = accountTag
+        val fingerprint = purchaseFingerprint(paid.purchaseToken)
+        val syncKey = tag?.let { "$it:$fingerprint" }
+        if (tag != null && syncKey != null) {
+            val alreadySynced = purchaseSyncPreferences.getBoolean(syncKey, false)
+            val shouldSync = synchronized(purchaseSyncLock) {
+                if (syncKey in syncingPurchases || (!explicitRestore && alreadySynced)) {
+                    false
+                } else {
+                    syncingPurchases.add(syncKey)
+                    true
+                }
+            }
+            if (!shouldSync) {
+                ui { pendingPurchase = false; render() }
+                if (!explicitRestore && alreadySynced) {
+                    refreshStatus(R.string.entitlement_message_purchased)
+                }
+                return
+            }
+        }
         ui { pendingPurchase = false }
         background {
-            applyResult(
-                client.redeemPurchase(token, BuildConfig.PLAY_PRODUCT_ID, paid.purchaseToken),
-                R.string.entitlement_message_purchased,
-            )
+            val result = try {
+                client.redeemPurchase(token, BuildConfig.PLAY_PRODUCT_ID, paid.purchaseToken).also {
+                    if (it is EntitlementResult.Success && syncKey != null) {
+                        purchaseSyncPreferences.edit().putBoolean(syncKey, true).commit()
+                    }
+                }
+            } finally {
+                if (syncKey != null) synchronized(purchaseSyncLock) { syncingPurchases.remove(syncKey) }
+            }
+            applyResult(result, R.string.entitlement_message_purchased)
         }
     }
+
+    private fun purchaseFingerprint(token: String): String =
+        MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun withBilling(silent: Boolean = false, block: (BillingClient) -> Unit) {
         val existing = billing

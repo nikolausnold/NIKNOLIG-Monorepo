@@ -87,8 +87,37 @@ class DeviceStoreUnitTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertLess(time.monotonic() - started_at, 0.5)
         self.assertTrue(closed.is_set())
-        self.assertTrue(finished.is_set())
+        self.assertTrue(await asyncio.to_thread(finished.wait, 1))
         connection.close.assert_called_once()
+
+    async def test_cancellation_does_not_wait_for_connection_establishment(self):
+        started = threading.Event()
+        continue_connecting = threading.Event()
+        closed = threading.Event()
+        connection = Mock()
+        connection.close.side_effect = closed.set
+
+        def connect():
+            started.set()
+            continue_connecting.wait(2)
+            return connection
+
+        store = device_store.DeviceStore(connect, SECRET)
+
+        def query():
+            with store._tx():
+                pass
+
+        task = asyncio.create_task(store.call_bounded(query))
+        self.assertTrue(await asyncio.to_thread(started.wait, 1))
+        started_at = time.monotonic()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        self.assertLess(time.monotonic() - started_at, 0.5)
+        continue_connecting.set()
+        self.assertTrue(await asyncio.to_thread(closed.wait, 1))
 
     def test_grant_revocation_locks_parent_link_before_grant_update(self):
         link_id, grant_id, device_id, peer_id = (uuid.uuid4() for _ in range(4))

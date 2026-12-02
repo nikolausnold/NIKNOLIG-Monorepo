@@ -70,6 +70,11 @@ class _ConnectionLease:
                 connection.close()
 
 
+def _consume_task_exception(task):
+    if not task.cancelled():
+        task.exception()
+
+
 def _device_view(row, prefix=""):
     return {
         "id": str(row[prefix + "id"]),
@@ -115,9 +120,7 @@ class DeviceStore:
             raise
         except asyncio.CancelledError:
             lease.close()
-            with suppress(Exception):
-                await asyncio.wait_for(
-                    asyncio.shield(task), timeout=DB_CALL_CLEANUP_SECONDS)
+            task.add_done_callback(_consume_task_exception)
             raise
 
     @staticmethod
