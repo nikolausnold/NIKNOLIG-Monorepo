@@ -33,6 +33,10 @@
             android:label="@string/device_link_heading"
             android:exported="false" />
         <activity
+            android:name=".EntitlementActivity"
+            android:label="@string/entitlement_title"
+            android:exported="false" />
+        <activity
             android:name=".SupportActivity"
             android:exported="false" />
     </application>

@@ -179,6 +179,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_small"
                 android:text="@string/device_link_button" />
+
+            <Button
+                android:id="@+id/defense_access_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_small"
+                android:text="@string/entitlement_button" />
         </LinearLayout>
 
         <LinearLayout
