@@ -113,6 +113,12 @@ class DeviceStore:
                 await asyncio.wait_for(
                     asyncio.shield(task), timeout=DB_CALL_CLEANUP_SECONDS)
             raise
+        except asyncio.CancelledError:
+            lease.close()
+            with suppress(Exception):
+                await asyncio.wait_for(
+                    asyncio.shield(task), timeout=DB_CALL_CLEANUP_SECONDS)
+            raise
 
     @staticmethod
     def _event(cur, device_id, kind, *, source=None, link_id=None, detail=None):

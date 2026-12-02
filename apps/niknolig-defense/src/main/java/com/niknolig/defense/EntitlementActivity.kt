@@ -138,7 +138,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
         buyButton.isEnabled = !busy && signedIn && current != null && !purchased && !pendingPurchase
         buyButton.visibility = if (signedIn && !purchased) View.VISIBLE else View.GONE
         restoreButton.isEnabled = !busy && signedIn
-        restoreButton.visibility = if (signedIn && !purchased) View.VISIBLE else View.GONE
+        restoreButton.visibility = if (signedIn) View.VISIBLE else View.GONE
         statusView.text = when (current?.state) {
             null -> getString(
                 if (signedIn) R.string.entitlement_status_loading else R.string.entitlement_status_signed_out,
@@ -247,6 +247,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
             if (purchases == null) {
                 ui { setBusy(false); message(R.string.entitlement_error_billing) }
             } else if (purchases.isEmpty()) {
+                ui { pendingPurchase = false; render() }
                 refreshStatus(R.string.entitlement_message_nothing_to_restore)
             } else {
                 handlePurchases(purchases)
@@ -256,10 +257,13 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
 
     // Quietly syncs outstanding Play purchases: blocks Buy while one is pending and redeems a paid one.
     private fun reconcile() {
-        if (status?.state == EntitlementState.PURCHASED) return
         withBilling(silent = true) { billingClient ->
             queryOurPurchases(billingClient) { purchases ->
-                if (purchases != null && purchases.isNotEmpty()) handlePurchases(purchases)
+                when {
+                    purchases == null -> Unit
+                    purchases.isNotEmpty() -> handlePurchases(purchases)
+                    else -> ui { pendingPurchase = false; render() }
+                }
             }
         }
     }

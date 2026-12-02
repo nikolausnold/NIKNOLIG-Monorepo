@@ -55,6 +55,41 @@ class DeviceStoreUnitTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(started.is_set())
         connection.close.assert_called_once()
 
+    async def test_cancellation_closes_the_active_connection(self):
+        started = threading.Event()
+        closed = threading.Event()
+        finished = threading.Event()
+        cursor = Mock()
+        cursor.execute.side_effect = lambda *_: (started.set(), closed.wait(2))
+        cursor_context = Mock()
+        cursor_context.__enter__ = Mock(return_value=cursor)
+        cursor_context.__exit__ = Mock(return_value=False)
+        connection = Mock()
+        connection.cursor.return_value = cursor_context
+        connection.__enter__ = Mock(return_value=connection)
+        connection.__exit__ = Mock(return_value=False)
+        connection.close.side_effect = closed.set
+        store = device_store.DeviceStore(lambda: connection, SECRET)
+
+        def query():
+            try:
+                with store._tx() as conn, conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+            finally:
+                finished.set()
+
+        task = asyncio.create_task(store.call_bounded(query))
+        self.assertTrue(await asyncio.to_thread(started.wait, 1))
+        started_at = time.monotonic()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        self.assertLess(time.monotonic() - started_at, 0.5)
+        self.assertTrue(closed.is_set())
+        self.assertTrue(finished.is_set())
+        connection.close.assert_called_once()
+
     def test_grant_revocation_locks_parent_link_before_grant_update(self):
         link_id, grant_id, device_id, peer_id = (uuid.uuid4() for _ in range(4))
         cursor = Mock()
