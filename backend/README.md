@@ -1268,3 +1268,19 @@ Restore-/Incident-Übung.
   Installationsidentität, Pairing, Widerruf und BLE sind nicht aktiviert.
   Diese Arbeiten werden nicht durch willkürliche Anbieter-, Rollen-, Daten-,
   Schlüssel- oder Transportentscheidungen vorweggenommen.
+
+## Defense entitlements (opt-in)
+
+`entitlements.py` adds `GET /v1/entitlements/defense`, `POST /v1/entitlements/defense/trial`
+and `POST /v1/entitlements/defense/purchase`. Routes exist only with
+`ENTITLEMENTS_ENABLED=1`, the device API database settings (`PGHOST`, `PGDATABASE`,
+`DEVICE_API_DB_USER`, `DEVICE_API_DB_PASSWORD_FILE`) and the `AUTH_*` Supabase settings;
+otherwise they are absent. Only `niknolig-defense` tokens are accepted.
+
+- The five-day trial starts once per account on the database clock and is never restarted.
+- The one-time 0.75 € purchase is accepted only after Google Play confirms it for the package,
+  `PLAY_PRODUCT_ID` and the account (`obfuscatedExternalAccountId` = `entitlements.account_hash(sub)`).
+  It needs `PLAY_SERVICE_ACCOUNT_FILE` (and optionally `PLAY_PACKAGE_NAME`); without it
+  purchases return 503 and nothing is granted. Tokens are stored hashed and bound to one account.
+- Schema `003_defense_entitlements` is applied with `--approve-entitlements-schema`
+  (or `APPROVE_ENTITLEMENTS_SCHEMA=1`) after 002.

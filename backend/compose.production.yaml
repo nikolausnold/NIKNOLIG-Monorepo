@@ -70,6 +70,8 @@ services:
       PGPASSWORD_FILE: /run/secrets/health_password
       # Device API stays disabled (routes absent) unless explicitly enabled with real secrets.
       DEVICE_API_ENABLED: ${DEVICE_API_ENABLED:-0}
+      # Entitlements (Defense trial/purchase) are likewise opt-in; purchases also need PLAY_* settings.
+      ENTITLEMENTS_ENABLED: ${ENTITLEMENTS_ENABLED:-0}
       DEVICE_API_DB_USER: backend_device_api
       DEVICE_API_DB_PASSWORD_FILE: /run/secrets/device_api_password
       DEVICE_TOKEN_SECRET_FILE: /run/secrets/device_token_secret
