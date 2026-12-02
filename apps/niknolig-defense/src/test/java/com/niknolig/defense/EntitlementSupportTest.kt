@@ -42,4 +42,41 @@ class EntitlementSupportTest {
         assertEquals(false, PriceCheck.isExpected(990_000L, "EUR"))
         assertEquals(false, PriceCheck.isExpected(750_000L, "USD"))
     }
+
+    @Test
+    fun asynchronousStatusCompletionCannotReleaseAnActivePurchase() {
+        val lock = PurchaseFlowLock()
+        val lease = lock.acquire()!!
+
+        assertEquals(true, lock.preserveBusy(false))
+        assertEquals(true, lock.isHeld())
+        assertNull(lock.acquire())
+        assertEquals(true, lock.release(lease))
+        assertEquals(false, lock.preserveBusy(false))
+    }
+
+    @Test
+    fun stalePurchaseCompletionCannotReleaseAnotherFlow() {
+        val lock = PurchaseFlowLock()
+        val previous = lock.acquire()!!
+        assertEquals(true, lock.release(previous))
+
+        val current = lock.acquire()!!
+        assertEquals(false, lock.release(previous))
+        assertEquals(true, lock.isHeld())
+        assertEquals(true, lock.release(current))
+        assertEquals(false, lock.isHeld())
+    }
+
+    @Test
+    fun deferredPurchaseRetriesAreQueuedAndDeduplicated() {
+        val retries = PurchaseRetryQueue<String>()
+        retries.add("purchase", "pending")
+        retries.add("purchase", "purchased")
+        retries.add("other", "other-purchase")
+
+        assertEquals("purchased", retries.removeNext())
+        assertEquals("other-purchase", retries.removeNext())
+        assertNull(retries.removeNext())
+    }
 }

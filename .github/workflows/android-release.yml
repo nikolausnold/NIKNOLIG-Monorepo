@@ -136,10 +136,19 @@ jobs:
 
       - name: Validate Defense sign-in configuration
         env:
-          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL || vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
-          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          DEFENSE_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL }}
+          DEFENSE_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ (vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL != '' || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY != '') && vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL || vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ (vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL != '' || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY != '') && secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
         run: |
           set -euo pipefail
+          # URL and key must come from the same Supabase project: either both Defense-specific or both shared.
+          if [[ -n "${DEFENSE_URL//[[:space:]]/}" || -n "${DEFENSE_KEY//[[:space:]]/}" ]]; then
+            if [[ -z "${DEFENSE_URL//[[:space:]]/}" || -z "${DEFENSE_KEY//[[:space:]]/}" ]]; then
+              echo "::error::NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY must be set together; mixing with the shared NIKNOLIG_PRODUCTION_AUTH_* project is not allowed."
+              exit 1
+            fi
+          fi
           for name in NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY; do
             if [[ -z "${!name//[[:space:]]/}" ]]; then
               echo "::error::Missing Defense sign-in configuration. Set NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL (variable) and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY (publishable key secret), or the shared NIKNOLIG_PRODUCTION_AUTH_* values, in the android-release Environment."
@@ -287,8 +296,8 @@ jobs:
           NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED: ${{ vars.NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED }}
           NIKNOLIG_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
           NIKNOLIG_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
-          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL || vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
-          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ (vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL != '' || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY != '') && vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL || vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ (vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL != '' || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY != '') && secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
           NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID: ${{ vars.NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID }}
           NIKNOLIG_RELEASE_STORE_PASSWORD: ${{ secrets.NIKNOLIG_RELEASE_STORE_PASSWORD }}
           NIKNOLIG_RELEASE_KEY_ALIAS: niknolig

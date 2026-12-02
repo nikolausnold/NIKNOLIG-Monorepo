@@ -144,13 +144,31 @@ async def probe(check, *, health_login=False):
         connection = await psycopg.AsyncConnection.connect(dsn, autocommit=True, **kwargs)
         await check(connection)
 
+    released = None
+
+    async def release():
+        nonlocal released
+        if connection is not None and connection is not released:
+            released = connection
+            # Closing libpq locally never waits for a remote rollback or cancellation.
+            with suppress(Exception):
+                await connection.close()
+
+    async def cleanup():
+        await release()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await release()
+
     task = asyncio.create_task(run())
     try:
         await asyncio.wait_for(asyncio.shield(task), timeout=READINESS_TIMEOUT)
     finally:
-        if connection is not None:
-            # Closing libpq locally never waits for a remote rollback or cancellation.
-            await connection.close()
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        cleanup_task = asyncio.create_task(cleanup())
+
+        def consume_cleanup_exception(completed):
+            if not completed.cancelled():
+                completed.exception()
+
+        cleanup_task.add_done_callback(consume_cleanup_exception)
+        await asyncio.shield(cleanup_task)
