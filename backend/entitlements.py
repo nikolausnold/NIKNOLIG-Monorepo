@@ -1,0 +1,328 @@
+"""Defense entitlements: server-side five-day trial and one-time Play purchase.
+
+Fail closed: routes exist only with complete operator configuration. The trial can
+be started once per authenticated Defense account; a purchase is accepted only
+after Google Play confirms it for this package, product and account.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import threading
+import time
+from urllib import error as urlerror
+from urllib import request as urlrequest
+from urllib.parse import quote
+from uuid import uuid4
+
+import jwt
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from starlette.concurrency import run_in_threadpool
+
+from authentication import AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken
+
+HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+DEFENSE_AREA = "niknolig-defense"
+DEFAULT_PACKAGE = "com.niknolig.defense"
+MAX_BODY = 4096
+TRIAL_SECONDS = 5 * 24 * 3600
+PLAY_SCOPE = "https://www.googleapis.com/auth/androidpublisher"
+TOKEN_URI = "https://oauth2.googleapis.com/token"
+PLAY_API = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
+
+
+class PurchaseUnavailable(Exception):
+    pass
+
+
+class PurchaseRejected(Exception):
+    pass
+
+
+class Conflict(Exception):
+    pass
+
+
+def account_hash(account_id: str) -> str:
+    """Opaque account tag the app sets as the billing obfuscated account id."""
+    return hashlib.sha256(account_id.encode("utf-8")).hexdigest()
+
+
+def token_hash(purchase_token: str) -> bytes:
+    return hashlib.sha256(purchase_token.encode("utf-8")).digest()
+
+
+def entitlement_status(row, now):
+    """Pure state machine; `now` and the row times come from the database clock."""
+    if row is not None and row["purchased_at"] is not None:
+        return {"state": "purchased", "priceEuro": "0.75", "trialDays": 5}
+    if row is None or row["trial_started_at"] is None:
+        return {"state": "trial_available", "priceEuro": "0.75", "trialDays": 5}
+    remaining = int((row["trial_ends_at"] - now).total_seconds())
+    if remaining > 0:
+        return {"state": "trial", "priceEuro": "0.75", "trialDays": 5,
+                "trialEndsAt": row["trial_ends_at"].isoformat(),
+                "remainingSeconds": min(remaining, TRIAL_SECONDS)}
+    return {"state": "expired", "priceEuro": "0.75", "trialDays": 5,
+            "trialEndsAt": row["trial_ends_at"].isoformat(), "remainingSeconds": 0}
+
+
+class EntitlementStore:
+    def __init__(self, connect):
+        self._connect = connect
+
+    def _read(self, connection, account_id):
+        row = connection.execute(
+            "SELECT trial_started_at, trial_ends_at, purchased_at, now() AS now "
+            "FROM defense_entitlements WHERE account_id = %s", (account_id,)).fetchone()
+        if row is None:
+            return None, connection.execute("SELECT now()").fetchone()[0]
+        return {"trial_started_at": row[0], "trial_ends_at": row[1], "purchased_at": row[2]}, row[3]
+
+    def status(self, account_id):
+        with self._connect() as connection:
+            row, now = self._read(connection, account_id)
+            return entitlement_status(row, now)
+
+    def start_trial(self, account_id):
+        with self._connect() as connection:
+            with connection.transaction():
+                connection.execute(
+                    "INSERT INTO defense_entitlements "
+                    "(account_id, trial_started_at, trial_ends_at) "
+                    "VALUES (%s, now(), now() + interval '5 days') "
+                    "ON CONFLICT (account_id) DO UPDATE SET "
+                    "trial_started_at = now(), trial_ends_at = now() + interval '5 days' "
+                    "WHERE defense_entitlements.trial_started_at IS NULL", (account_id,))
+                row, now = self._read(connection, account_id)
+            return entitlement_status(row, now)
+
+    def record_purchase(self, account_id, purchase_token):
+        import psycopg
+        digest = token_hash(purchase_token)
+        try:
+            with self._connect() as connection:
+                with connection.transaction():
+                    connection.execute(
+                        "INSERT INTO defense_entitlements "
+                        "(account_id, purchase_token_hash, purchased_at) VALUES (%s, %s, now()) "
+                        "ON CONFLICT (account_id) DO UPDATE SET "
+                        "purchase_token_hash = EXCLUDED.purchase_token_hash, purchased_at = now() "
+                        "WHERE defense_entitlements.purchased_at IS NULL", (account_id, digest))
+                    row, now = self._read(connection, account_id)
+                return entitlement_status(row, now)
+        except psycopg.errors.UniqueViolation:
+            raise Conflict from None
+
+
+class PlayPurchaseVerifier:
+    """Verifies and acknowledges one-time products via the Google Play Developer API."""
+
+    def __init__(self, service_account: dict, package_name: str, product_id: str):
+        for key in ("client_email", "private_key"):
+            if not isinstance(service_account.get(key), str) or not service_account[key]:
+                raise ValueError("Incomplete Play service account")
+        if not package_name or not product_id:
+            raise ValueError("Play package and product are required")
+        self._email = service_account["client_email"]
+        self._key = service_account["private_key"]
+        self.package_name = package_name
+        self.product_id = product_id
+        self._lock = threading.Lock()
+        self._access = None
+        self._expires = 0.0
+
+    def _access_token(self):
+        with self._lock:
+            if self._access and time.time() < self._expires - 60:
+                return self._access
+            now = int(time.time())
+            assertion = jwt.encode(
+                {"iss": self._email, "scope": PLAY_SCOPE, "aud": TOKEN_URI,
+                 "iat": now, "exp": now + 3600}, self._key, algorithm="RS256")
+            body = ("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer"
+                    f"&assertion={assertion}").encode()
+            payload = self._call(urlrequest.Request(
+                TOKEN_URI, data=body, method="POST",
+                headers={"Content-Type": "application/x-www-form-urlencoded"}))
+            self._access = payload["access_token"]
+            self._expires = time.time() + int(payload.get("expires_in", 300))
+            return self._access
+
+    @staticmethod
+    def _call(req):
+        try:
+            with urlrequest.urlopen(req, timeout=5) as response:  # noqa: S310 fixed https URLs
+                raw = response.read(65536)
+        except urlerror.HTTPError as exc:
+            if exc.code in (400, 404, 410):
+                raise PurchaseRejected from None
+            raise PurchaseUnavailable from None
+        except (urlerror.URLError, OSError, TimeoutError):
+            raise PurchaseUnavailable from None
+        try:
+            return json.loads(raw) if raw else {}
+        except ValueError:
+            raise PurchaseUnavailable from None
+
+    def _request(self, suffix, method="GET", body=None):
+        url = (f"{PLAY_API}/{quote(self.package_name, safe='')}/purchases/products/"
+               f"{quote(self.product_id, safe='')}/tokens/{suffix}")
+        return urlrequest.Request(
+            url, method=method, data=body,
+            headers={"Authorization": f"Bearer {self._access_token()}",
+                     "Content-Type": "application/json"})
+
+    def verify(self, purchase_token: str, account_id: str) -> None:
+        url_token = quote(purchase_token, safe="")
+        data = self._call(self._request(url_token))
+        if (data.get("purchaseState") != 0 or data.get("refundableQuantity") == 0
+                or data.get("obfuscatedExternalAccountId") != account_hash(account_id)):
+            raise PurchaseRejected
+        if data.get("acknowledgementState") != 1:
+            self._call(self._request(f"{url_token}:acknowledge", "POST", b"{}"))
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class PurchaseBody(Strict):
+    productId: StrictStr = Field(min_length=1, max_length=128)
+    purchaseToken: StrictStr = Field(min_length=16, max_length=2048)
+
+
+def _fail(status, code, message):
+    return JSONResponse(
+        status_code=status, headers=HEADERS,
+        content={"error": {"code": code, "message": message, "requestId": str(uuid4())}})
+
+
+def install(application: FastAPI, *, store, authenticate_principal, verifier=None,
+            product_id=None):
+    from device_security import SlidingWindowLimiter
+    read_limit = SlidingWindowLimiter(120, 60)
+    write_limit = SlidingWindowLimiter(10, 3600)
+    router = APIRouter()
+
+    @application.exception_handler(RequestValidationError)
+    async def invalid_request(request, exception):
+        return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
+
+    async def account(request: Request):
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not token or len(token) > 16_384:
+            return None, _fail(401, "UNAUTHENTICATED", "Authentication failed.")
+        try:
+            principal, area = await run_in_threadpool(authenticate_principal, token)
+        except (InvalidAccessToken, AppAreaMismatch):
+            return None, _fail(401, "UNAUTHENTICATED", "Authentication failed.")
+        except AuthenticationUnavailable:
+            return None, _fail(503, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable.")
+        if area != DEFENSE_AREA:
+            return None, _fail(403, "FORBIDDEN", "Operation is not permitted.")
+        return principal, None
+
+    async def guarded(request, limiter, work):
+        principal, failure = await account(request)
+        if failure is not None:
+            return failure
+        if not limiter.allow(principal):
+            return _fail(429, "RATE_LIMITED", "Too many requests.")
+        try:
+            body = await run_in_threadpool(work, principal)
+        except Conflict:
+            return _fail(409, "CONFLICT", "Operation conflicts with current state.")
+        except PurchaseRejected:
+            return _fail(402, "PURCHASE_NOT_VERIFIED", "The purchase could not be verified.")
+        except (PurchaseUnavailable, OSError, TimeoutError):
+            return _fail(503, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable.")
+        except Exception:
+            return _fail(503, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable.")
+        return JSONResponse(body, headers=HEADERS)
+
+    @router.get("/v1/entitlements/defense")
+    async def get_status(request: Request):
+        return await guarded(request, read_limit, store.status)
+
+    @router.post("/v1/entitlements/defense/trial")
+    async def start_trial(request: Request):
+        return await guarded(request, write_limit, store.start_trial)
+
+    @router.post("/v1/entitlements/defense/purchase")
+    async def purchase(body: PurchaseBody, request: Request):
+        if verifier is None or body.productId != product_id:
+            if verifier is None:
+                return _fail(503, "SERVICE_UNAVAILABLE", "Purchases are not available.")
+            return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
+
+        def work(principal):
+            verifier.verify(body.purchaseToken, principal)
+            return store.record_purchase(principal, body.purchaseToken)
+
+        return await guarded(request, write_limit, work)
+
+    @application.middleware("http")
+    async def body_guard(request, call_next):
+        if request.url.path.startswith("/v1/entitlements"):
+            length = request.headers.get("content-length", "0")
+            if (request.headers.get("transfer-encoding") or not length.isascii()
+                    or not length.isdigit() or len(length) > 8):
+                return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
+            if int(length) > MAX_BODY:
+                return _fail(413, "PAYLOAD_TOO_LARGE", "Request body is too large.")
+            if (int(length) and request.headers.get("content-type", "")
+                    .split(";")[0].strip().lower() != "application/json"):
+                return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
+        return await call_next(request)
+
+    application.include_router(router)
+
+
+def install_from_environment(application: FastAPI, environ=None):
+    """Enable the entitlement API only with complete, valid operator configuration."""
+    env = os.environ if environ is None else environ
+    if env.get("ENTITLEMENTS_ENABLED") != "1":
+        return False
+    import database
+    import psycopg
+    from authentication import AuthenticationConfigurationError
+    from device_api import principal_authenticator_from_env
+
+    try:
+        password_file = env["DEVICE_API_DB_PASSWORD_FILE"]
+        database.read_secret(password_file)
+        authenticate = principal_authenticator_from_env(env)
+        host, dbname, user = env["PGHOST"], env["PGDATABASE"], env["DEVICE_API_DB_USER"]
+        port = int(env.get("PGPORT") or 5432)
+        if not 1 <= port <= 65535:
+            raise ValueError("invalid PGPORT")
+        verifier = product_id = None
+        account_file = env.get("PLAY_SERVICE_ACCOUNT_FILE")
+        if account_file:
+            product_id = env["PLAY_PRODUCT_ID"].strip()
+            verifier = PlayPurchaseVerifier(
+                json.loads(database.read_secret(account_file)),
+                env.get("PLAY_PACKAGE_NAME", DEFAULT_PACKAGE).strip(), product_id)
+    except (KeyError, ValueError, OSError, AuthenticationConfigurationError):
+        try:
+            sys.stderr.write('{"event":"entitlements_disabled_invalid_configuration"}\n')
+        except (OSError, ValueError):
+            pass
+        return False
+
+    def connect():
+        return psycopg.connect(
+            host=host, port=port, dbname=dbname, user=user,
+            password=database.read_secret(password_file), connect_timeout=3,
+            options="-c statement_timeout=3000 -c lock_timeout=2000")
+
+    install(application, store=EntitlementStore(connect),
+            authenticate_principal=authenticate, verifier=verifier, product_id=product_id)
+    return True

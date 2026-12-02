@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException
 from ai_support import SupportService, error_response
 import database
 import device_api
+import entitlements
 from migrate import check_health_ready_async
 from support_http import (
     MAX_SUPPORT_BODY_BYTES, SUPPORT_READ_TIMEOUT_SECONDS,
@@ -163,6 +164,7 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
         return JSONResponse(body, status_code=status, headers=HEADERS)
 
     device_api.install_from_environment(application)
+    entitlements.install_from_environment(application)
     return application
 
 

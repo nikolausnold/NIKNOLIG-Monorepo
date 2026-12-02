@@ -14,6 +14,8 @@ MIGRATIONS = Path(__file__).resolve().parent / "migrations"
 BASELINE = "000_health_runtime"
 CONTRACT = "001_initial_contract"
 DEVICE_API = "002_device_api"
+ENTITLEMENTS = "003_defense_entitlements"
+ENTITLEMENT_TABLES = ("defense_entitlements",)
 DEVICE_API_ROLE = "backend_device_api"
 DEVICE_API_TABLES = (
     "device_installations", "device_links", "device_challenges", "device_sessions",
@@ -247,7 +249,9 @@ def _records(connection):
 def _check_records(records):
     baseline = [(BASELINE, checksum(BASELINE))]
     contract = baseline + [(CONTRACT, checksum(CONTRACT))]
-    if records not in (baseline, contract, contract + [(DEVICE_API, checksum(DEVICE_API))]):
+    device = contract + [(DEVICE_API, checksum(DEVICE_API))]
+    if records not in (baseline, contract, device,
+                       device + [(ENTITLEMENTS, checksum(ENTITLEMENTS))]):
         raise RuntimeError("Unknown, incomplete or changed migration history")
 
 
@@ -382,7 +386,7 @@ def _readiness_checks():
     records = yield "SELECT version, checksum FROM public.backend_schema_migrations ORDER BY version"
     _check_records(records)
     yield from _constraint_checks(LEDGER_CONSTRAINTS, "Migration ledger invariants have drifted")
-    yield from _contract_checks(len(records) >= 2, len(records) == 3)
+    yield from _contract_checks(len(records) >= 2, len(records) >= 3)
 
 
 def _run_checks(connection, checks):
@@ -574,7 +578,7 @@ def _device_api_effective_privilege_checks(*, require_complete=True):
         table: {"select", "insert", "update", "delete"} & {
             word.strip().lower() for word in DEVICE_API_PRIVILEGES.get(table, "SELECT, INSERT, UPDATE").split(",")
         }
-        for table in DEVICE_API_TABLES
+        for table in DEVICE_API_TABLES + ENTITLEMENT_TABLES
     }
     for (name, kind, can_select, can_insert, can_update, can_delete,
          can_admin, extra_column_privilege) in rows:
@@ -622,7 +626,10 @@ def _configure_device_api_role(connection, secret_path):
     connection.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
         sql.Identifier(name), role))
     connection.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role))
-    for table in DEVICE_API_TABLES:
+    present = {row[0] for row in connection.execute(
+        "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace "
+        "AND relname = ANY(%s)", (list(ENTITLEMENT_TABLES),)).fetchall()}
+    for table in DEVICE_API_TABLES + tuple(t for t in ENTITLEMENT_TABLES if t in present):
         connection.execute(sql.SQL("REVOKE ALL ON public.{} FROM {}").format(
             sql.Identifier(table), role))
         privileges = DEVICE_API_PRIVILEGES.get(table, "SELECT, INSERT, UPDATE")
@@ -632,7 +639,8 @@ def _configure_device_api_role(connection, secret_path):
 
 
 def migrate(connection, *, approve_contract=False, health_secret_path=None,
-            approve_device_api=False, device_api_secret_path=None):
+            approve_device_api=False, device_api_secret_path=None,
+            approve_entitlements=False):
     with connection.transaction():
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
         connection.execute(migration_text(BASELINE))
@@ -655,9 +663,15 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
             if len(records) == 2:
                 _apply_script(connection, DEVICE_API)
                 records = _records(connection)
+        if approve_entitlements:
+            if len(records) < 3:
+                raise RuntimeError("Entitlement schema requires the approved device API schema")
+            if len(records) == 3:
+                _apply_script(connection, ENTITLEMENTS)
+                records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)
-        if len(records) == 3:
+        if len(records) >= 3:
             _configure_device_api_role(connection, device_api_secret_path)
 
 
@@ -675,6 +689,10 @@ def main():
         "--approve-device-api-schema", action="store_true",
         help="Apply 002 (device pairing/session API) after 001; requires release approval",
     )
+    parser.add_argument(
+        "--approve-entitlements-schema", action="store_true",
+        help="Apply 003 (Defense trial/purchase entitlements) after 002",
+    )
     args = parser.parse_args()
     try:
         with database.connect() as connection:
@@ -684,6 +702,8 @@ def main():
                 health_secret_path=os.environ.get("HEALTH_DB_PASSWORD_FILE"),
                 approve_device_api=args.approve_device_api_schema
                 or os.environ.get("APPROVE_DEVICE_API_SCHEMA") == "1",
+                approve_entitlements=args.approve_entitlements_schema
+                or os.environ.get("APPROVE_ENTITLEMENTS_SCHEMA") == "1",
                 device_api_secret_path=_nonempty_file(os.environ.get("DEVICE_API_DB_PASSWORD_FILE")),
             )
     except Exception:
