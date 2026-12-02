@@ -164,9 +164,9 @@ Staging-Smoke-Test.
 4. Test mit zwei echten Android-Geräten und Smart-TV-Hardware, soweit vorgesehen.
 5. Staging-Deployment mit echten Secrets, danach Produktivfreigabe.
 
-## Zwei-Geräte-Hardwaretest (NICHT durchgeführt)
+## Zwei-Geräte-Hardwaretest (NICHT durchgeführt, kein Mergeblocker)
 
-Status: **offen**. Kein Test mit zwei realen Android-Geräten wurde ausgeführt; `DEVICE_LINK_P0_APPROVED`
+Status: **offen, dokumentierte Restlücke**; er ist ausdrücklich keine Freigabe- oder Mergevoraussetzung (siehe Abschnitt 11). Kein Test mit zwei realen Android-Geräten wurde ausgeführt; `DEVICE_LINK_P0_APPROVED`
 bleibt bis zur schriftlichen SecurityChain-P0-Freigabe geschlossen. Ergebnisse unten erst nach
 tatsächlicher Durchführung eintragen (Datum, Gerät, Android-Version, Build-SHA).
 
@@ -237,3 +237,25 @@ Variablen `NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED=true` und `NIKNOLIG_PRODUCTION_A
 `NIKNOLIG_PRODUCTION_AUTH_KEY` (veröffentlichbarer Supabase-Key). Fehlt eine Angabe bei geöffnetem Gate, bricht der
 Build ab. NIKNOLIG Defense erhält weder Gate noch Auth-Werte und bleibt geschlossen. Nach Anmeldung registriert die App
 das Gerät automatisch; Status, Verbindungen und Freigaben zeigen ausschließlich Serverdaten.
+
+## 11. Automatisierte Zwei-Client-Absicherung und Wiederverbindung
+
+`backend/tests/test_device_e2e.py` (läuft in `backend-contracts.yml` mit PostgreSQL-Service) startet den echten
+ASGI-Server auf einem TCP-Port und betreibt zwei unabhängige HTTP-Clients (eigene Verbindung, eigener Ed25519-Schlüssel,
+eigener Sitzungszustand, App-Bereiche `niknolig` und `niknolig-defense`). Abgedeckt: Registrierung, Challenge-Sitzung,
+Kopplung mit gegenseitig bestätigtem Abgleichscode, Freigabe, Statusabruf, Widerruf von Freigabe und Verbindung,
+Fremdzugriff, Bereichsregel sowie **Wiederverbindung**: Serverneustart ohne neue Kopplung, abgelaufenes Access-Token
+(rotierender Refresh), verlorene/widerrufene Sitzung (neue Challenge, Verbindung bleibt), Wiederverwendung eines
+Refresh-Tokens (Sitzung widerrufen, Client erholt sich). Nur die Supabase-JWT-Prüfung ist durch einen deterministischen
+Verifier ersetzt (eigene Tests in `test_authentication.py`).
+
+Android (NIKNOLIG): `DeviceLinkService` erneuert Sitzungen automatisch (Refresh, danach neue Challenge). Neu versucht
+`DeviceLinkActivity` bei vorübergehenden Fehlern (Netzwerk, Timeout, 408/429/5xx) die Synchronisierung mit
+exponentiellem Backoff (2 s bis 60 s), solange der Bildschirm sichtbar ist (`ReconnectBackoff`, JVM-getestet).
+NIKNOLIG Defense wurde nicht verändert.
+
+**Dokumentierte Restlücke:** Eine physische Zwei-Geräte-Validierung (Android Keystore-Ed25519 auf realer Hardware, NSD in
+realen WLANs) wurde nicht durchgeführt und ist **kein Mergeblocker**. Der Android-Client selbst ist nur über JVM-Tests und
+den Python-Zwei-Client-Test am echten Backend-Protokoll abgesichert; ein Lauf des Kotlin-Clients gegen ein Backend
+(`device-staging.yml`) bleibt manuell. Produktive Aktivierung erfordert weiterhin die Variablen/Secrets aus Abschnitt 10
+im Environment `android-release`; deren Vorhandensein konnte hier nicht geprüft werden (keine Berechtigung).
