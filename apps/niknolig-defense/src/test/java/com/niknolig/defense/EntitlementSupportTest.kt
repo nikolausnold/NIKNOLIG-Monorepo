@@ -49,12 +49,14 @@ class EntitlementSupportTest {
         var busy = true
 
         assertEquals(true, lock.tryAcquire())
-        busy = false
+        busy = lock.preserveBusy(false)
 
-        assertEquals(false, busy)
+        assertEquals(true, busy)
         assertEquals(true, lock.isHeld())
         assertEquals(false, lock.tryAcquire())
         lock.release()
+        busy = lock.preserveBusy(false)
+        assertEquals(false, busy)
         assertEquals(true, lock.tryAcquire())
     }
 }

@@ -125,7 +125,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
     }
 
     private fun setBusy(value: Boolean) {
-        busy = value
+        busy = purchaseFlowLock.preserveBusy(value)
         render()
     }
 
@@ -544,4 +544,7 @@ internal class PurchaseFlowLock {
 
     @Synchronized
     fun isHeld() = held
+
+    @Synchronized
+    fun preserveBusy(requested: Boolean): Boolean = requested || held
 }

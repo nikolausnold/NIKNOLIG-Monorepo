@@ -565,6 +565,24 @@ class EntitlementPingBoundedTests(unittest.IsolatedAsyncioTestCase):
         finish_connect.set()
         self.assertTrue(await asyncio.to_thread(connection.closed.wait, 1))
 
+    async def test_timeout_closes_a_connection_that_arrives_late(self):
+        connection = self.Connection()
+        connecting = threading.Event()
+        finish_connect = threading.Event()
+
+        def connect():
+            connecting.set()
+            finish_connect.wait(timeout=2)
+            return connection
+
+        store = ent.EntitlementStore(connect)
+        ping = asyncio.create_task(store.ping_bounded())
+        self.assertTrue(await asyncio.to_thread(connecting.wait, 1))
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(ping, timeout=0.05)
+        finish_connect.set()
+        self.assertTrue(await asyncio.to_thread(connection.closed.wait, 1))
+
 
 if __name__ == "__main__":
     unittest.main()
