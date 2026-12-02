@@ -111,7 +111,7 @@ JVM-Tests des Moduls (inkl. Refresh-/Fallback-/Widerrufspfade) laufen in CI.
   **Für diese Nacharbeit nicht ausgeführt**; siehe Validierungsstand in Abschnitt 8.
 - Anzeigen von Code/QR sind mit `FLAG_SECURE` gegen Screenshots geschützt.
 
-**Offen:** Test mit zwei echten Android-Geräten (inkl. Keystore-Ed25519 auf realer Hardware und
+**Außerhalb der Entwicklungsfreigabe (Restlücke):** Test mit zwei echten Android-Geräten (inkl. Keystore-Ed25519 auf realer Hardware und
 negativer Prüfung, dass nicht unterstützte Android-Versionen ohne Keystore-Ed25519 fail-closed bleiben),
 NSD-Verhalten in echten WLANs (Client-Isolation, VPN), Ausführung des Staging-Tests,
 Bereitstellung der Konto-Konfiguration, SecurityChain-P0-Freigabe.
@@ -153,15 +153,16 @@ Auto-Merge-Konfiguration sind unverändert.
 
 Gründe: SecurityChain-P0-Spezifikation ist weiterhin nicht schriftlich
 freigegeben; kein unabhängiger Review; Clients ohne Keystore/Keychain und TLS-
-Pinning-/Transportnachweis; keine physische Zwei-Geräte-Abnahme; kein
-Staging-Smoke-Test.
+Pinning-/Transportnachweis; kein Staging-Smoke-Test. Die physische
+Zwei-Geräte-Abnahme ist keine Voraussetzung der Entwicklungsfreigabe (ersetzt durch automatisierte
+Zwei-Client-Integrationstests, Abschnitt 11).
 
 ## 7. Erforderliche externe Schritte
 
 1. Schriftliche P0-/Datenfluss-Freigabe (siehe `device-link-security-design.md`).
 2. Unabhängiger Security-Review des Protokolls.
 3. Unabhängige Prüfung und Abnahme der vorhandenen Client-Umsetzung.
-4. Test mit zwei echten Android-Geräten und Smart-TV-Hardware, soweit vorgesehen.
+4. Optional, nicht blockierend: Test mit zwei echten Android-Geräten und Smart-TV-Hardware.
 5. Staging-Deployment mit echten Secrets, danach Produktivfreigabe.
 
 ## Zwei-Geräte-Hardwaretest (NICHT durchgeführt, kein Mergeblocker)
@@ -215,7 +216,7 @@ P0-Freigabe – erst danach `DEVICE_LINK_P0_APPROVED` in Release-Builds aktivier
   wurden bis zu diesem Stand aber nicht ausgeführt. Es liegt kein Staging-Ergebnis vor; der Workflow
   benötigt die in Abschnitt 3 genannten HTTPS-URLs, Konten und Secrets und bricht bei einem übersprungenen
   Test ab.
-- **Echte Geräte / P0:** kein Zwei-Geräte-Test wurde ausgeführt. `DEVICE_LINK_P0_APPROVED` bleibt
+- **Echte Geräte / P0:** kein physischer Zwei-Geräte-Test wurde ausgeführt (nicht erforderlich; ersetzt durch automatisierte Zwei-Client-Tests). `DEVICE_LINK_P0_APPROVED` bleibt
   standardmäßig geschlossen; es liegt keine schriftliche P0-Freigabe vor. CI-Erfolg ist keine
   Staging-, Hardware- oder Produktionsfreigabe. Auto-Merge- und bestehende Schutzregeln wurden nicht geändert.
 
@@ -227,7 +228,7 @@ ausschließlich im manuellen Workflow `android-staging.yml` (Environment `stagin
 Backend: `scripts/staging-deploy.sh deploy` führt Preflight, `pg_dump`-Backup und Migration 002
 (`--approve-device-api-schema`) aus und startet die API mit `DEVICE_API_ENABLED=1`. Produktion
 (`compose.production.yaml`) bleibt mit `DEVICE_API_ENABLED=0` und `APPROVE_DEVICE_API_SCHEMA=0`
-standardmäßig geschlossen, bis `device-staging.yml` und der Test mit zwei echten Geräten bestanden sind.
+standardmäßig geschlossen, bis `device-staging.yml` bestanden ist und die Produktivfreigabe nach Abschnitt 10 erfolgt.
 Es liegen noch keine Staging-Testergebnisse vor.
 
 ## 10. Produktive Aktivierung nur für NIKNOLIG

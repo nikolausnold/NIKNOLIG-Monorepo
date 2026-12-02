@@ -257,7 +257,7 @@ class TwoClientEndToEnd(unittest.TestCase):
         self.addCleanup(second_app.close)
         second_app.register()
         offer = self.app.request("POST", "/v1/pairings").json()
-        self.assertGreaterEqual(second_app.request("POST", "/v1/pairings/claim", {"code": offer["code"]}).status_code, 400)
+        self.assertEqual(second_app.request("POST", "/v1/pairings/claim", {"code": offer["code"]}).status_code, 404)
 
 
 if __name__ == "__main__":
