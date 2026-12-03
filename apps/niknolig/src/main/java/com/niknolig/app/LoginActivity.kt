@@ -44,6 +44,7 @@ class LoginActivity : Activity() {
             textSize = 24f
         }
         email = EditText(this).apply {
+            id = R.id.login_email
             setHint(R.string.assistant_signin_email)
             setSingleLine()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
@@ -53,6 +54,7 @@ class LoginActivity : Activity() {
             setHintTextColor(getColor(R.color.text_secondary))
         }
         password = PasswordField(this, R.string.assistant_signin_password) {
+            it.id = R.id.login_password
             it.setTextColor(primary)
             it.setHintTextColor(getColor(R.color.text_secondary))
             it.imeOptions = EditorInfo.IME_ACTION_DONE
@@ -61,11 +63,13 @@ class LoginActivity : Activity() {
             }
         }
         submit = Button(this).apply {
+            id = R.id.login_submit
             setText(R.string.assistant_signin_confirm)
             setOnClickListener { submit() }
         }
         progress = ProgressBar(this).apply { isIndeterminate = true }
         status = TextView(this).apply {
+            id = R.id.login_status
             setTextColor(getColor(R.color.text_secondary))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
