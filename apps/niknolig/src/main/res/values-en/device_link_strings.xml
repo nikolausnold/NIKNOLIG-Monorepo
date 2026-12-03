@@ -83,5 +83,7 @@
     <string name="system_status_backend_error">Limited: backend is not responding correctly</string>
     <string name="warning_backend_error">Warning: the backend is reachable but does not respond as expected. Sign-in, AI and device link may be limited.</string>
     <string name="account_sign_out_button">Sign out</string>
-    <string name="account_signed_out">Signed out. The sign-in token was removed from memory.</string>
+    <string name="account_signed_out">Signed out. The session was ended on this device and on the server.</string>
+    <string name="login_restoring">Restoring session …</string>
+    <string name="login_session_expired">Your session has expired. Please sign in again.</string>
 </resources>

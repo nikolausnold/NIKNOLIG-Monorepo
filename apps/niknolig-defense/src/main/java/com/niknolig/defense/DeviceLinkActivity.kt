@@ -270,7 +270,7 @@ class DeviceLinkActivity : Activity() {
                 }
             }
             AppAreaClaim.require(token, DeviceLinkProfile.APP_AREA, System.currentTimeMillis() / 1000)
-            AccountSession.set(token)
+            AccountSession.establish(applicationContext, result as AccountSignInResult.Success)
             svc.register(token, DeviceLinkProfile.APP_AREA, store.installationId(), deviceName())
             onUi {
                 passwordInput.setText("")

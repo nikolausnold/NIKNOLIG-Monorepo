@@ -146,7 +146,7 @@ class AssistantActivity : Activity() {
                 analyzeButton.isEnabled = true
                 refineButton.isEnabled = true
                 if (outcome is AnalysisOutcome.Failure && outcome.reason == AnalysisFailure.AUTH_REQUIRED) {
-                    AccountSession.set(null)
+                    AccountSession.expire()
                 }
                 requestStatus.text = when (outcome) {
                     is AnalysisOutcome.Success -> buildString {
@@ -187,14 +187,13 @@ class AssistantActivity : Activity() {
                     val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
                         .signIn(address, secret)
                     if (result is AccountSignInResult.Success) {
-                        AccountSession.set(result.accessToken)
+                        AccountSession.establish(applicationContext, result)
                         // Best effort: a failed registration stays visible as "device not registered" in the status.
                         runCatching { DeviceRegistration.ensureRegistered(applicationContext, result.accessToken) }
                     }
                     runOnUiThread {
                         if (isFinishing) return@runOnUiThread
                         if (result is AccountSignInResult.Success) {
-                            AccountSession.set(result.accessToken)
                             onSignedIn()
                         } else {
                             requestStatus.text = getString(result.messageResource())

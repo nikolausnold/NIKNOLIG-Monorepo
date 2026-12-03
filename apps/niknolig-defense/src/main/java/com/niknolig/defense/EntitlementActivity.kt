@@ -234,7 +234,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
                 }
                 return@background
             }
-            AccountSession.set(result.accessToken)
+            AccountSession.establish(applicationContext, result)
             // Best effort: a failed registration stays visible as "device not registered" in the status.
             runCatching { DeviceRegistration.ensureRegistered(applicationContext, result.accessToken) }
             val tag = EntitlementParser.accountTag(result.accessToken)

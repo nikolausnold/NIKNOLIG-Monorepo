@@ -4,18 +4,6 @@ import android.content.Context
 import org.elektroengel.core.AssistantTask
 import org.elektroengel.core.TaskList
 
-/** Supabase access token kept in memory only; it is never written to disk. */
-internal object AccountSession {
-    @Volatile
-    private var accessToken: String? = null
-
-    fun token(): String? = accessToken
-
-    fun set(token: String?) {
-        accessToken = token
-    }
-}
-
 internal enum class SystemLevel { OPERATIONAL, NOT_CONFIGURED, BACKEND_UNREACHABLE, BACKEND_ERROR, DEVICE_NOT_REGISTERED }
 
 /** Measured operating state; nothing here is assumed or simulated. */
