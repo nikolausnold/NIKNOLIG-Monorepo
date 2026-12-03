@@ -17,6 +17,7 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 import javax.crypto.Cipher
+import javax.net.ssl.SSLException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -216,13 +217,21 @@ internal sealed class AccountSignInResult {
     data class Success(val accessToken: String) : AccountSignInResult()
     data object NotConfigured : AccountSignInResult()
     data object InvalidCredentials : AccountSignInResult()
+    data object EmailNotConfirmed : AccountSignInResult()
+    data object RateLimited : AccountSignInResult()
+    data object ServerError : AccountSignInResult()
+    data object TlsError : AccountSignInResult()
     data object TimedOut : AccountSignInResult()
     data object NetworkError : AccountSignInResult()
     data object Failed : AccountSignInResult()
 }
 
 /** Supabase password sign-in. The password and token are used once and never persisted. */
-internal class AccountSignIn(private val authUrl: String, private val publicKey: String) {
+internal class AccountSignIn(
+    private val authUrl: String,
+    private val publicKey: String,
+    private val openConnection: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
+) {
     fun signIn(email: String, password: String): AccountSignInResult {
         val origin = authUrl.trim().trimEnd('/')
         if (!origin.startsWith("https://", ignoreCase = true) || publicKey.isBlank()) {
@@ -230,7 +239,7 @@ internal class AccountSignIn(private val authUrl: String, private val publicKey:
         }
         var connection: HttpsURLConnection? = null
         return try {
-            connection = URL("$origin/auth/v1/token?grant_type=password").openConnection() as HttpsURLConnection
+            connection = openConnection(URL("$origin/auth/v1/token?grant_type=password"))
             connection.connectTimeout = TIMEOUT_MILLIS
             connection.readTimeout = TIMEOUT_MILLIS
             connection.requestMethod = "POST"
@@ -242,17 +251,28 @@ internal class AccountSignIn(private val authUrl: String, private val publicKey:
             connection.outputStream.use {
                 it.write(Json.encode(mapOf("email" to email, "password" to password)).toByteArray(Charsets.UTF_8))
             }
+            // Only a transport failure without any HTTP response is "offline"; every answer maps to its own result.
             when (connection.responseCode) {
                 200 -> {
                     val text = connection.inputStream.use { readBounded(it) }
                     val token = Json.decodeObject(text)["access_token"] as? String
                     if (token.isNullOrBlank()) AccountSignInResult.Failed else AccountSignInResult.Success(token)
                 }
-                400, 401, 403, 422 -> AccountSignInResult.InvalidCredentials
+                400, 401, 403, 422 -> {
+                    val code = runCatching {
+                        Json.decodeObject(connection.errorStream?.use { readBounded(it) }.orEmpty())["error_code"] as? String
+                    }.getOrNull()
+                    if (code == "email_not_confirmed") AccountSignInResult.EmailNotConfirmed
+                    else AccountSignInResult.InvalidCredentials
+                }
+                429 -> AccountSignInResult.RateLimited
+                in 500..599 -> AccountSignInResult.ServerError
                 else -> AccountSignInResult.Failed
             }
         } catch (_: SocketTimeoutException) {
             AccountSignInResult.TimedOut
+        } catch (_: SSLException) {
+            AccountSignInResult.TlsError
         } catch (_: IOException) {
             AccountSignInResult.NetworkError
         } catch (_: IllegalArgumentException) {

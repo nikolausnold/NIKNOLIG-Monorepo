@@ -71,4 +71,15 @@
     <string name="device_link_error_area_missing">Your account is not enabled for this app (app_area claim missing). Contact support.</string>
     <string name="device_link_error_area_mismatch">Your account belongs to the other app. Sign in with the matching account.</string>
     <string name="device_link_error_token_expired">The sign-in token has expired. Please sign in again.</string>
+    <string name="password_show">Show password</string>
+    <string name="password_hide">Hide password</string>
+    <string name="account_signin_success">Signed in.</string>
+    <string name="account_error_email_unconfirmed">The email address is not confirmed yet. Please confirm it using the link in your inbox.</string>
+    <string name="account_error_server">The sign-in service answered with a server error. Please try again later.</string>
+    <string name="account_error_tls">The secure connection to the sign-in service could not be established (check TLS certificate or device clock).</string>
+    <string name="status_backend_error">Backend: responds with an error (HTTP %1$d)</string>
+    <string name="status_backend_invalid">Backend: unexpected response</string>
+    <string name="status_backend_timeout">Backend: timed out</string>
+    <string name="system_status_backend_error">Limited: backend is not responding correctly</string>
+    <string name="warning_backend_error">Warning: the backend is reachable but does not respond as expected. Sign-in, AI and device link may be limited.</string>
 </resources>

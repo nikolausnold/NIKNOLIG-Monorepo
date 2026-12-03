@@ -231,15 +231,13 @@ class SecurityDashboardActivity : Activity() {
             hint = getString(R.string.assistant_signin_email)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
         }
-        val password = EditText(this).apply {
-            hint = getString(R.string.assistant_signin_password)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
+        val passwordField = PasswordField(this, R.string.assistant_signin_password)
+        val password = passwordField.input
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 16, 48, 0)
             addView(email)
-            addView(password)
+            addView(passwordField)
         }
         AlertDialog.Builder(this)
             .setTitle(R.string.assistant_signin_title)
@@ -252,26 +250,23 @@ class SecurityDashboardActivity : Activity() {
                 Thread({
                     val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
                         .signIn(address, secret)
+                    if (result is AccountSignInResult.Success) {
+                        AccountSession.set(result.accessToken)
+                        // Best effort: a failed registration stays visible as "device not registered" in the status.
+                        runCatching { DeviceRegistration.ensureRegistered(applicationContext, result.accessToken) }
+                    }
                     runOnUiThread {
                         if (isFinishing || isDestroyed) return@runOnUiThread
                         if (result is AccountSignInResult.Success) {
                             AccountSession.set(result.accessToken)
                             onSignedIn()
                         } else {
-                            aiAdviceView.setText(
-                                when (result) {
-                                    AccountSignInResult.InvalidCredentials -> R.string.assistant_signin_invalid
-                                    AccountSignInResult.NotConfigured -> R.string.assistant_signin_not_configured
-                                    AccountSignInResult.TimedOut, AccountSignInResult.NetworkError ->
-                                        R.string.assistant_analysis_error_unavailable
-                                    else -> R.string.assistant_signin_failed
-                                },
-                            )
+                            aiAdviceView.setText(result.messageResource())
                         }
                     }
                 }, "security-sign-in").start()
             }
-            .show()
+            .showSecure()
     }
 
     private companion object {
