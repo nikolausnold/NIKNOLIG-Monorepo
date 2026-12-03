@@ -1,4 +1,4 @@
-"""Defense entitlements: server-side five-day trial and one-time Play purchase.
+"""Defense entitlements: server-side five-day trial, separate 48 h hardship access, one-time Play purchase.
 
 Fail closed: routes exist only with complete operator configuration. The trial can
 be started once per authenticated Defense account; a purchase is accepted only
@@ -34,6 +34,7 @@ DEFENSE_AREA = "niknolig-defense"
 DEFAULT_PACKAGE = "com.niknolig.defense"
 MAX_BODY = 4096
 TRIAL_SECONDS = 5 * 24 * 3600
+HARDSHIP_SECONDS = 48 * 3600
 REVERIFY_SECONDS = 6 * 3600
 PLAY_SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
@@ -74,8 +75,20 @@ def entitlement_status(row, now):
     if remaining > 0:
         return {"state": "trial", **base, "trialEndsAt": row["trial_ends_at"].isoformat(),
                 "remainingSeconds": min(remaining, TRIAL_SECONDS)}
+    # The hardship window is separate from the trial and can be used once per account.
+    base["hardshipHours"] = 48
+    hardship_ends = row.get("hardship_ends_at")
+    if hardship_ends is None:
+        return {"state": "expired", **base, "trialEndsAt": row["trial_ends_at"].isoformat(),
+                "remainingSeconds": 0, "hardshipAvailable": True}
+    hardship_remaining = int((hardship_ends - now).total_seconds())
+    if hardship_remaining > 0:
+        return {"state": "hardship", **base, "trialEndsAt": row["trial_ends_at"].isoformat(),
+                "hardshipEndsAt": hardship_ends.isoformat(),
+                "remainingSeconds": min(hardship_remaining, HARDSHIP_SECONDS)}
     return {"state": "expired", **base, "trialEndsAt": row["trial_ends_at"].isoformat(),
-            "remainingSeconds": 0}
+            "remainingSeconds": 0, "hardshipAvailable": False,
+            "hardshipEndsAt": hardship_ends.isoformat()}
 
 
 class EntitlementStore:
@@ -89,7 +102,20 @@ class EntitlementStore:
         if row is None:
             return None, connection.execute("SELECT now()").fetchone()[0]
         return ({"trial_started_at": row[0], "trial_ends_at": row[1],
-                 "purchased_at": row[2], "revoked_at": row[3]}, row[4])
+                 "purchased_at": row[2], "revoked_at": row[3],
+                 "hardship_ends_at": self._hardship_ends(connection, account_id)}, row[4])
+
+    @staticmethod
+    def _hardship_ends(connection, account_id):
+        import psycopg
+        try:
+            with connection.transaction():  # savepoint: an older schema without 005 must not abort the read
+                row = connection.execute(
+                    "SELECT ends_at FROM defense_hardship_access WHERE account_id = %s",
+                    (account_id,)).fetchone()
+        except psycopg.errors.UndefinedTable:
+            return None
+        return row[0] if row else None
 
     def ping(self, lease=None):
         with self._connect() as connection:
@@ -153,6 +179,27 @@ class EntitlementStore:
                     "WHERE defense_entitlements.trial_started_at IS NULL", (account_id,))
                 row, now = self._read(connection, account_id)
             return entitlement_status(row, now)
+
+    def start_hardship(self, account_id):
+        """Single-use 48 h window; only after the trial has ended and without a purchase."""
+        import psycopg
+        try:
+            with self._connect() as connection:
+                with connection.transaction():
+                    row, now = self._read(connection, account_id)
+                    status = entitlement_status(row, now)
+                    if status["state"] == "hardship":
+                        return status
+                    if not status.get("hardshipAvailable"):
+                        raise Conflict
+                    connection.execute(
+                        "INSERT INTO defense_hardship_access (account_id, started_at, ends_at) "
+                        "VALUES (%s, now(), now() + interval '48 hours') ON CONFLICT DO NOTHING",
+                        (account_id,))
+                    row, now = self._read(connection, account_id)
+                return entitlement_status(row, now)
+        except psycopg.errors.UndefinedTable:
+            raise PurchaseUnavailable from None
 
     def record_purchase(self, account_id, purchase_token):
         import psycopg
@@ -337,6 +384,10 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
     @router.post("/v1/entitlements/defense/trial")
     async def start_trial(request: Request):
         return await guarded(request, write_limit, store.start_trial)
+
+    @router.post("/v1/entitlements/defense/hardship")
+    async def start_hardship(request: Request):
+        return await guarded(request, write_limit, store.start_hardship)
 
     @router.post("/v1/entitlements/defense/purchase")
     async def purchase(body: PurchaseBody, request: Request):

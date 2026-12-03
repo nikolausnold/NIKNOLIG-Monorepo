@@ -161,12 +161,37 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/assistant_task_status"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_small"
-            android:text="@string/assistant_task_status"
+            android:accessibilityLiveRegion="polite"
+            android:text="@string/assistant_task_empty"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
+
+        <LinearLayout
+            android:id="@+id/assistant_task_list"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+        <EditText
+            android:id="@+id/assistant_task_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_small"
+            android:hint="@string/assistant_task_input_hint"
+            android:inputType="text"
+            android:maxLength="120"
+            android:textColor="@color/text_primary"
+            android:textColorHint="@color/text_secondary" />
+
+        <Button
+            android:id="@+id/assistant_task_add_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/assistant_task_add_button" />
         </LinearLayout>
 
         <LinearLayout
@@ -190,7 +215,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_small"
-            android:text="@string/assistant_device_status_unknown"
+            android:id="@+id/assistant_device_status"
+            android:accessibilityLiveRegion="polite"
+            android:text="@string/status_checking"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
         </LinearLayout>
@@ -216,7 +243,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_small"
-            android:text="@string/assistant_warning_status"
+            android:id="@+id/assistant_warning_status"
+            android:accessibilityLiveRegion="polite"
+            android:text="@string/status_checking"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
         </LinearLayout>

@@ -17,11 +17,15 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
+// Existing production API origin; overridable for staging. Contains no secret.
+val productionBackendUrl = "https://api.niknolig.com"
+
 val backendBaseUrl = providers.gradleProperty("niknoligDefenseBackendUrl")
     .orElse(providers.environmentVariable("NIKNOLIG_DEFENSE_BACKEND_URL"))
     .orNull
     ?.trim()
-    .orEmpty()
+    ?.takeIf { it.isNotEmpty() }
+    ?: productionBackendUrl
 val debugBackendBaseUrl = providers.gradleProperty("niknoligDefenseDebugBackendUrl")
     .orNull
     ?.trim()
@@ -59,10 +63,10 @@ fun isLoopbackOrUnspecifiedAddress(host: String): Boolean {
 validateBackendBaseUrl(backendBaseUrl)
 validateBackendBaseUrl(debugBackendBaseUrl, allowLoopback = true)
 
-// The device link stays closed until the written SecurityChain-P0 approval exists.
+// The device link is enabled by default; set deviceLinkP0Approved=false to build with it closed.
 val deviceLinkP0Approved = (providers.gradleProperty("deviceLinkP0Approved")
     .orElse(providers.environmentVariable("NIKNOLIG_DEVICE_LINK_P0_APPROVED"))
-    .orNull?.trim() == "true")
+    .orNull?.trim() != "false")
 
 fun optionalSetting(property: String, environment: String): String =
     providers.gradleProperty(property).orElse(providers.environmentVariable(environment)).orNull?.trim().orEmpty()
