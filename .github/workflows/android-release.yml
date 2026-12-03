@@ -134,27 +134,25 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Validate Defense sign-in configuration
+      - name: Validate separate Supabase projects
         env:
+          NIKNOLIG_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_KEY: ${{ secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
           DEFENSE_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL }}
           DEFENSE_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY }}
-          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ (vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL != '' || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY != '') && vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL || vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
-          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ (vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL != '' || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY != '') && secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
         run: |
           set -euo pipefail
-          # URL and key must come from the same Supabase project: either both Defense-specific or both shared.
-          if [[ -n "${DEFENSE_URL//[[:space:]]/}" || -n "${DEFENSE_KEY//[[:space:]]/}" ]]; then
-            if [[ -z "${DEFENSE_URL//[[:space:]]/}" || -z "${DEFENSE_KEY//[[:space:]]/}" ]]; then
-              echo "::error::NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY must be set together; mixing with the shared NIKNOLIG_PRODUCTION_AUTH_* project is not allowed."
-              exit 1
-            fi
-          fi
-          for name in NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY; do
+          # Each app signs in against its own Supabase project; the shared-project fallback is gone.
+          for name in NIKNOLIG_URL NIKNOLIG_KEY DEFENSE_URL DEFENSE_KEY; do
             if [[ -z "${!name//[[:space:]]/}" ]]; then
-              echo "::error::Missing Defense sign-in configuration. Set NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL (variable) and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY (publishable key secret), or the shared NIKNOLIG_PRODUCTION_AUTH_* values, in the android-release Environment."
+              echo "::error::Missing sign-in configuration ($name). Set NIKNOLIG_PRODUCTION_AUTH_URL/_KEY and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL/_KEY (variable/secret) in the android-release Environment."
               exit 1
             fi
           done
+          if [[ "${NIKNOLIG_URL%/}" == "${DEFENSE_URL%/}" || "$NIKNOLIG_KEY" == "$DEFENSE_KEY" ]]; then
+            echo "::error::NIKNOLIG and NIKNOLIG Defense must use separate Supabase projects (URL and key must differ)."
+            exit 1
+          fi
 
       - name: Validate approved production backend URLs
         env:
@@ -290,14 +288,13 @@ jobs:
         env:
           NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
           NIKNOLIG_DEFENSE_BACKEND_URL: ${{ vars.NIKNOLIG_DEFENSE_BACKEND_URL }}
-          # Only the NIKNOLIG app opens its device link, and only when the owner sets these android-release
-          # Environment values. NIKNOLIG Defense gets no device-link gate (it stays closed) but its own
-          # sign-in values, which the trial/purchase screen needs.
+          # Each app gets its own Supabase project (validated above). The device link is
+          # enabled by default in both apps; NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED=false closes it for NIKNOLIG.
           NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED: ${{ vars.NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED }}
           NIKNOLIG_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
           NIKNOLIG_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
-          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ (vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL != '' || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY != '') && vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL || vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
-          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ (vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL != '' || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY != '') && secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY }}
           NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID: ${{ vars.NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID }}
           NIKNOLIG_RELEASE_STORE_PASSWORD: ${{ secrets.NIKNOLIG_RELEASE_STORE_PASSWORD }}
           NIKNOLIG_RELEASE_KEY_ALIAS: niknolig

@@ -16,7 +16,7 @@ internal object AccountSession {
     }
 }
 
-internal enum class SystemLevel { OPERATIONAL, NOT_CONFIGURED, BACKEND_UNREACHABLE, DEVICE_NOT_REGISTERED }
+internal enum class SystemLevel { OPERATIONAL, NOT_CONFIGURED, BACKEND_UNREACHABLE, BACKEND_ERROR, DEVICE_NOT_REGISTERED }
 
 /** Measured operating state; nothing here is assumed or simulated. */
 internal data class SystemState(
@@ -27,6 +27,8 @@ internal data class SystemState(
 ) {
     fun level(): SystemLevel = when {
         backend is BackendHealthResult.NotConfigured || !accountConfigured -> SystemLevel.NOT_CONFIGURED
+        backend is BackendHealthResult.HttpError || backend is BackendHealthResult.InvalidResponse ->
+            SystemLevel.BACKEND_ERROR
         backend !is BackendHealthResult.Ready -> SystemLevel.BACKEND_UNREACHABLE
         !deviceRegistered -> SystemLevel.DEVICE_NOT_REGISTERED
         else -> SystemLevel.OPERATIONAL
@@ -63,20 +65,26 @@ internal class AssistantTaskStore(context: Context) {
 
 internal fun SystemState.statusText(context: Context): String = listOf(
     when (backend) {
-        is BackendHealthResult.Ready -> R.string.status_backend_ok
-        is BackendHealthResult.NotConfigured -> R.string.status_backend_not_configured
-        else -> R.string.status_backend_down
+        is BackendHealthResult.Ready -> context.getString(R.string.status_backend_ok)
+        is BackendHealthResult.NotConfigured -> context.getString(R.string.status_backend_not_configured)
+        is BackendHealthResult.HttpError -> context.getString(R.string.status_backend_error, backend.statusCode)
+        is BackendHealthResult.InvalidResponse -> context.getString(R.string.status_backend_invalid)
+        is BackendHealthResult.TimedOut -> context.getString(R.string.status_backend_timeout)
+        is BackendHealthResult.NetworkError -> context.getString(R.string.status_backend_down)
     },
-    if (!accountConfigured) R.string.status_account_not_configured
-    else if (signedIn) R.string.status_account_signed_in else R.string.status_account_signed_out,
-    if (deviceRegistered) R.string.status_device_registered else R.string.status_device_unregistered,
-).joinToString("\n") { context.getString(it) }
+    context.getString(
+        if (!accountConfigured) R.string.status_account_not_configured
+        else if (signedIn) R.string.status_account_signed_in else R.string.status_account_signed_out,
+    ),
+    context.getString(if (deviceRegistered) R.string.status_device_registered else R.string.status_device_unregistered),
+).joinToString("\n")
 
 internal fun SystemState.warningText(context: Context): String = context.getString(
     when (level()) {
         SystemLevel.OPERATIONAL -> R.string.warning_none
         SystemLevel.NOT_CONFIGURED -> R.string.warning_not_configured
         SystemLevel.BACKEND_UNREACHABLE -> R.string.warning_backend
+        SystemLevel.BACKEND_ERROR -> R.string.warning_backend_error
         SystemLevel.DEVICE_NOT_REGISTERED -> R.string.warning_device
     },
 )
@@ -86,6 +94,7 @@ internal fun SystemState.headline(context: Context): String = context.getString(
         SystemLevel.OPERATIONAL -> R.string.system_status_operational
         SystemLevel.NOT_CONFIGURED -> R.string.system_status_not_configured
         SystemLevel.BACKEND_UNREACHABLE -> R.string.system_status_backend_unreachable
+        SystemLevel.BACKEND_ERROR -> R.string.system_status_backend_error
         SystemLevel.DEVICE_NOT_REGISTERED -> R.string.system_status_device_missing
     },
 )
