@@ -973,7 +973,9 @@ class TestAppInstalledLauncherTests(unittest.TestCase):
             ) as start_activity,
         ):
             with self.assertRaisesRegex(RuntimeError, "stop after launch"):
-                android_emulator_smoke.test_app(Path("app.apk"), "NIKNOLIG", None, None, "niknolig")
+                android_emulator_smoke.test_app(
+                    Path("app.apk"), "NIKNOLIG", None, unittest.mock.Mock(), "niknolig"
+                )
 
         install_apk.assert_called_once_with(Path("app.apk"), package)
         verify_package_installed.assert_called_once_with(package)
