@@ -120,6 +120,11 @@
     <string name="security_clear_events_title">Protokoll löschen?</string>
     <string name="security_clear_events_confirmation">Alle lokal gespeicherten Diagnoseereignisse dieser App werden gelöscht.</string>
     <string name="security_clear_events_action">Löschen</string>
+    <string name="security_ai_heading">KI-HANDLUNGSEMPFEHLUNG</string>
+    <string name="security_ai_not_requested">Führe zuerst die lokale Prüfung aus. Danach kann die KI die Ergebnisse erklären und Handlungsempfehlungen geben. Dabei werden nur die angezeigten Geräteinformationen und Ergebnisse an das NIKNOLIG-Backend gesendet.</string>
+    <string name="security_ai_button">Ergebnisse mit KI erklären</string>
+    <string name="security_ai_loading">KI-Empfehlung wird vom Backend geladen …</string>
+    <string name="security_ai_disclaimer">KI-generierte Empfehlung auf Basis der lokalen Prüfung. Sie kann Fehler enthalten und ist kein geprüftes Sicherheitsergebnis.</string>
     <string name="security_dashboard_close">Zurück zu NIKNOLIG Defense</string>
     <string name="entitlement_title">Defense-Zugang</string>
     <string name="entitlement_button">Defense-Zugang: Test und Freischaltung</string>
