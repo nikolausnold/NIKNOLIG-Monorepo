@@ -3,8 +3,11 @@ package com.niknolig.defense
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.text.InputType
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import java.text.DateFormat
@@ -12,6 +15,8 @@ import java.util.Date
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import org.elektroengel.core.AnalysisFailure
+import org.niknolig.devicelink.HttpsTransport
 
 class SecurityDashboardActivity : Activity() {
     private lateinit var factsView: TextView
@@ -19,6 +24,11 @@ class SecurityDashboardActivity : Activity() {
     private lateinit var eventsView: TextView
     private lateinit var scanButton: Button
     private lateinit var progress: ProgressBar
+    private lateinit var aiButton: Button
+    private lateinit var aiProgress: ProgressBar
+    private lateinit var aiAdviceView: TextView
+    private var lastResult: Pair<SecurityFacts, List<SecurityFinding>>? = null
+    private var aiGeneration = 0
     private lateinit var eventStore: SecurityEventStore
     private var scanTask: Future<*>? = null
     private var scanGeneration = 0
@@ -35,6 +45,10 @@ class SecurityDashboardActivity : Activity() {
         scanButton = findViewById(R.id.security_scan_button)
         progress = findViewById(R.id.security_scan_progress)
         eventStore = SecurityEventStore(this)
+        aiButton = findViewById(R.id.security_ai_button)
+        aiProgress = findViewById(R.id.security_ai_progress)
+        aiAdviceView = findViewById(R.id.security_ai_advice)
+        aiButton.setOnClickListener { requestAiAdvice() }
 
         findViewById<Button>(R.id.security_clear_events_button).setOnClickListener {
             AlertDialog.Builder(this)
@@ -93,6 +107,7 @@ class SecurityDashboardActivity : Activity() {
     }
 
     override fun onDestroy() {
+        aiGeneration++
         scanTask?.cancel(true)
         super.onDestroy()
     }
@@ -147,6 +162,8 @@ class SecurityDashboardActivity : Activity() {
                             R.string.security_unknown
                         }),
                     )
+                    lastResult = facts to findings
+                    aiButton.isEnabled = true
                     findingsView.text = if (findings.isEmpty()) {
                         getString(R.string.security_no_findings)
                     } else {
@@ -159,6 +176,102 @@ class SecurityDashboardActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun requestAiAdvice() {
+        val (facts, findings) = lastResult ?: return
+        if (AccountSession.token() == null) {
+            if (BuildConfig.ACCOUNT_AUTH_URL.isBlank() || BuildConfig.ACCOUNT_AUTH_KEY.isBlank()) {
+                aiAdviceView.setText(R.string.assistant_signin_not_configured)
+            } else {
+                aiAdviceView.setText(R.string.assistant_signin_required)
+                showSignIn { requestAiAdvice() }
+            }
+            return
+        }
+        val generation = ++aiGeneration
+        aiButton.isEnabled = false
+        aiProgress.visibility = View.VISIBLE
+        aiAdviceView.setText(R.string.security_ai_loading)
+        Thread({
+            val outcome = runCatching {
+                SecurityAiAnalysis(
+                    HttpsTransport(BuildConfig.BACKEND_BASE_URL),
+                    DeviceLinkProfile.APP_AREA,
+                ) { AccountSession.token() }.analyze(facts, findings)
+            }.getOrElse { SecurityAiOutcome.Failure(AnalysisFailure.PROVIDER_UNAVAILABLE) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != aiGeneration) return@runOnUiThread
+                aiProgress.visibility = View.GONE
+                aiButton.isEnabled = true
+                if (outcome is SecurityAiOutcome.Failure && outcome.reason == AnalysisFailure.AUTH_REQUIRED) {
+                    AccountSession.set(null)
+                }
+                aiAdviceView.text = when (outcome) {
+                    is SecurityAiOutcome.Success ->
+                        outcome.advice + "\n\n" + getString(R.string.security_ai_disclaimer)
+                    is SecurityAiOutcome.Failure -> getString(failureMessage(outcome.reason))
+                }
+            }
+        }, "security-ai-analysis").start()
+    }
+
+    private fun failureMessage(failure: AnalysisFailure): Int = when (failure) {
+        AnalysisFailure.EMPTY_INPUT, AnalysisFailure.INVALID_INPUT -> R.string.assistant_analysis_error_invalid
+        AnalysisFailure.AI_DISABLED -> R.string.assistant_analysis_error_ai_disabled
+        AnalysisFailure.AUTH_REQUIRED -> R.string.assistant_analysis_error_auth
+        AnalysisFailure.FORBIDDEN -> R.string.assistant_analysis_error_forbidden
+        AnalysisFailure.RATE_LIMITED -> R.string.assistant_analysis_error_rate_limited
+        AnalysisFailure.TIMEOUT -> R.string.assistant_analysis_error_timeout
+        AnalysisFailure.PROVIDER_UNAVAILABLE -> R.string.assistant_analysis_error_unavailable
+    }
+
+    private fun showSignIn(onSignedIn: () -> Unit) {
+        val email = EditText(this).apply {
+            hint = getString(R.string.assistant_signin_email)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        val password = EditText(this).apply {
+            hint = getString(R.string.assistant_signin_password)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 16, 48, 0)
+            addView(email)
+            addView(password)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.assistant_signin_title)
+            .setView(form)
+            .setNegativeButton(R.string.assistant_signin_cancel, null)
+            .setPositiveButton(R.string.assistant_signin_confirm) { _, _ ->
+                val address = email.text.toString().trim()
+                val secret = password.text.toString()
+                aiAdviceView.setText(R.string.assistant_signin_running)
+                Thread({
+                    val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
+                        .signIn(address, secret)
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        if (result is AccountSignInResult.Success) {
+                            AccountSession.set(result.accessToken)
+                            onSignedIn()
+                        } else {
+                            aiAdviceView.setText(
+                                when (result) {
+                                    AccountSignInResult.InvalidCredentials -> R.string.assistant_signin_invalid
+                                    AccountSignInResult.NotConfigured -> R.string.assistant_signin_not_configured
+                                    AccountSignInResult.TimedOut, AccountSignInResult.NetworkError ->
+                                        R.string.assistant_analysis_error_unavailable
+                                    else -> R.string.assistant_signin_failed
+                                },
+                            )
+                        }
+                    }
+                }, "security-sign-in").start()
+            }
+            .show()
     }
 
     private companion object {
