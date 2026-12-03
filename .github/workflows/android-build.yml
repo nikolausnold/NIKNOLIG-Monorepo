@@ -190,6 +190,10 @@ jobs:
             if ./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug \
               -PniknoligDebugBackendUrl=https://127.0.0.1:18443 \
               -PniknoligDefenseDebugBackendUrl=https://127.0.0.1:18443 \
+              -PniknoligAccountAuthUrl=https://localhost:18444 \
+              -PniknoligAccountAuthKey=ci-public-key \
+              -PniknoligDefenseAccountAuthUrl=https://localhost:18444 \
+              -PniknoligDefenseAccountAuthKey=ci-public-key \
               --no-daemon "${refresh[@]}" >"$log" 2>&1; then
               cat "$log"
               break
@@ -249,6 +253,7 @@ jobs:
       - name: Install both apps and exercise Android 17 flows
         run: |
           adb reverse tcp:18443 tcp:18443
+          adb reverse tcp:18444 tcp:18444
           python3 tools/android_emulator_smoke.py
       - name: Preserve Android 17 emulator diagnostics
         if: always()

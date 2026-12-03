@@ -3,7 +3,6 @@ package com.niknolig.app
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
@@ -11,6 +10,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_main)
 
         findViewById<Button>(R.id.support_contact_button).setOnClickListener {
@@ -30,21 +30,30 @@ class MainActivity : Activity() {
         }
 
         findViewById<Button>(R.id.sign_out_button).setOnClickListener {
-            AccountSession.set(null)
-            it.visibility = View.GONE
-            Toast.makeText(this, R.string.account_signed_out, Toast.LENGTH_SHORT).show()
-            refreshStatus()
+            it.isEnabled = false
+            Thread({
+                AccountSession.end(applicationContext)
+                runOnUiThread {
+                    Toast.makeText(this, R.string.account_signed_out, Toast.LENGTH_SHORT).show()
+                    openLogin()
+                }
+            }, "account-sign-out").start()
         }
     }
 
     override fun onResume() {
         super.onResume()
+        if (!requireAccountSession()) return
+        // Every feature behind this screen requires a signed-in session.
         refreshStatus()
     }
 
+    private fun openLogin() {
+        startActivity(Intent(this, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK))
+        finish()
+    }
+
     private fun refreshStatus() {
-        findViewById<Button>(R.id.sign_out_button).visibility =
-            if (AccountSession.token() != null) View.VISIBLE else View.GONE
         Thread({
             val state = SystemState.probe(applicationContext)
             val diagnosis = DeviceLinkProfile.statusReport(applicationContext)?.second

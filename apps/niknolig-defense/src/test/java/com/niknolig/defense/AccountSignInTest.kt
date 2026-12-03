@@ -23,7 +23,7 @@ class AccountSignInTest {
         var fake: FakeConnection? = null
         val result = signIn { FakeConnection(it, 200, """{"access_token":"jwt-token","refresh_token":"r"}""").also { c -> fake = c } }
 
-        assertEquals(AccountSignInResult.Success("jwt-token"), result)
+        assertEquals(AccountSignInResult.Success("jwt-token", "r"), result)
         assertEquals("https://project.example.test/auth/v1/token?grant_type=password", fake!!.url.toString())
         assertEquals("POST", fake!!.requestMethod)
         assertEquals("public-key", fake!!.getRequestProperty("apikey"))
@@ -45,6 +45,37 @@ class AccountSignInTest {
         assertEquals(AccountSignInResult.TimedOut, signIn { FakeConnection(it, 0, "", SocketTimeoutException()) })
         assertEquals(AccountSignInResult.TlsError, signIn { FakeConnection(it, 0, "", SSLHandshakeException("x")) })
         assertEquals(AccountSignInResult.NetworkError, signIn { FakeConnection(it, 0, "", IOException("x")) })
+    }
+
+    @Test
+    fun refreshUsesTheRefreshGrantAndTreatsARejectedTokenAsSignedOut() {
+        var fake: FakeConnection? = null
+        val ok = AccountSignIn("https://project.example.test", "public-key") {
+            FakeConnection(it, 200, """{"access_token":"new","refresh_token":"rotated"}""").also { c -> fake = c }
+        }.refresh("old")
+
+        assertEquals(AccountSignInResult.Success("new", "rotated"), ok)
+        assertEquals("https://project.example.test/auth/v1/token?grant_type=refresh_token", fake!!.url.toString())
+        assertTrue(fake!!.sent.toString(Charsets.UTF_8).contains("old"))
+        assertEquals(AccountSignInResult.InvalidCredentials, AccountSignIn("https://p.test", "k") {
+            FakeConnection(it, 400, """{"error_code":"refresh_token_not_found"}""")
+        }.refresh("old"))
+        assertEquals(AccountSignInResult.NetworkError, AccountSignIn("https://p.test", "k") {
+            FakeConnection(it, 0, "", IOException("x"))
+        }.refresh("old"))
+    }
+
+    @Test
+    fun signOutRevokesTheLocalSessionWithTheBearerToken() {
+        var fake: FakeConnection? = null
+        val revoked = AccountSignIn("https://project.example.test", "public-key") {
+            FakeConnection(it, 204, "").also { c -> fake = c }
+        }.signOut("jwt-token")
+
+        assertTrue(revoked)
+        assertEquals("https://project.example.test/auth/v1/logout?scope=local", fake!!.url.toString())
+        assertEquals("Bearer jwt-token", fake!!.getRequestProperty("Authorization"))
+        assertEquals(false, AccountSignIn("https://p.test", "k") { FakeConnection(it, 0, "", IOException("x")) }.signOut("t"))
     }
 
     @Test

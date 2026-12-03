@@ -83,5 +83,7 @@
     <string name="system_status_backend_error">Eingeschränkt: Backend antwortet nicht fehlerfrei</string>
     <string name="warning_backend_error">Warnung: Das Backend ist erreichbar, antwortet aber nicht wie erwartet. Anmeldung, KI und Geräteverbindung können eingeschränkt sein.</string>
     <string name="account_sign_out_button">Abmelden</string>
-    <string name="account_signed_out">Abgemeldet. Das Anmeldetoken wurde aus dem Speicher entfernt.</string>
+    <string name="account_signed_out">Abgemeldet. Die Sitzung wurde auf diesem Gerät gelöscht.</string>
+    <string name="login_restoring">Sitzung wird wiederhergestellt …</string>
+    <string name="login_session_expired">Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.</string>
 </resources>

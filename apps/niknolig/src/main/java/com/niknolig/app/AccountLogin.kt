@@ -35,6 +35,7 @@ internal class PasswordField(
             style(this)
         }
         toggle.apply {
+            id = R.id.login_password_toggle
             background = null
             setOnClickListener { setRevealed(!visibleText) }
         }

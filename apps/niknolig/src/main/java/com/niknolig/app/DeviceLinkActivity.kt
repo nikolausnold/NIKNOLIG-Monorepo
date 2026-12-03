@@ -76,6 +76,7 @@ class DeviceLinkActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         store = PrefsLinkStateStore(this, DeviceLinkProfile.STATE_KEY_ALIAS)
         // Pairing codes and QR codes must not end up in screenshots or the recents thumbnail.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
@@ -102,6 +103,7 @@ class DeviceLinkActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (!requireAccountSession()) return
         started = true
         lifecycleGeneration++
         refresh()
@@ -265,18 +267,21 @@ class DeviceLinkActivity : Activity() {
             return
         }
         setStatus(R.string.device_link_status_registering)
+        val attempt = AccountSession.beginAuthentication()
         background {
             val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY).signIn(email, password)
-            val token = when (result) {
-                is AccountSignInResult.Success -> result.accessToken
+            val signedIn = when (result) {
+                is AccountSignInResult.Success -> result
                 else -> {
                     setStatus(result.messageResource())
                     return@background
                 }
             }
-            AppAreaClaim.require(token, DeviceLinkProfile.APP_AREA, System.currentTimeMillis() / 1000)
-            AccountSession.set(token)
-            svc.register(token, DeviceLinkProfile.APP_AREA, store.installationId(), deviceName())
+            if (!AccountSession.establish(applicationContext, signedIn, attempt)) {
+                setStatus(R.string.device_link_error_generic)
+                return@background
+            }
+            svc.register(signedIn.accessToken, DeviceLinkProfile.APP_AREA, store.installationId(), deviceName())
             onUi {
                 passwordInput.setText("")
                 recoveryBox.visibility =

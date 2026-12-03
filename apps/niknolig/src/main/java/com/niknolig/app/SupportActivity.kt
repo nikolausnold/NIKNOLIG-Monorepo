@@ -34,6 +34,7 @@ class SupportActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_support)
 
         backendStatus = savedInstanceState?.getInt("backendStatus")?.takeIf { it != 0 }
@@ -42,6 +43,7 @@ class SupportActivity : Activity() {
             SupportEscalationQueue(AndroidSupportTicketStore(this)).apply {
                 migrateLegacyPayloads(payloadCipher)
             }
+
         }.getOrNull()
         checkButton = findViewById(R.id.support_check_ai)
         questionInput = findViewById(R.id.support_question)
@@ -85,6 +87,11 @@ class SupportActivity : Activity() {
             }
         }
         refreshQueueState()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!requireAccountSession()) return
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

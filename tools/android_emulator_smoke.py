@@ -1,3 +1,5 @@
+import base64
+import json
 import re
 import socket
 import ssl
@@ -6,12 +8,17 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
 ANDROID_HOME = Path(__import__("os").environ["ANDROID_HOME"])
 ADB = str(ANDROID_HOME / "platform-tools" / "adb")
 ANDROID_BUILD_TOOLS = ANDROID_HOME / "build-tools"
+FIXTURES = Path(__file__).parent / "emulator-fixtures"
+AUTH_PORT = 18444
+TEST_EMAIL = "tester@example.test"
+TEST_PASSWORD = "CIpassword1"
 NETWORK_ERROR_TEXT = (
     "Backend konnte nicht sicher erreicht werden",
     "The backend could not be reached securely",
@@ -397,6 +404,68 @@ class HttpsProbeServer:
         self.thread.join(timeout=2)
 
 
+class AccountProbeServer:
+    """Account server on localhost with the Supabase password/refresh/logout contract; counts what the apps do."""
+
+    def __init__(self, certificate, private_key):
+        outer = self
+        self.app_area = "niknolig"
+        self.grants = []
+        self.logouts = 0
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                if self.path.startswith("/auth/v1/logout"):
+                    outer.logouts += 1
+                    self.send_response(204)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                grant = self.path.partition("grant_type=")[2]
+                payload = json.loads(body or b"{}")
+                outer.grants.append(grant)
+                if grant == "password" and payload.get("password") != TEST_PASSWORD:
+                    return self._json(400, {"error_code": "invalid_credentials"})
+                if grant == "refresh_token" and payload.get("refresh_token") != "ci-refresh-token":
+                    return self._json(400, {"error_code": "refresh_token_not_found"})
+                if grant not in ("password", "refresh_token"):
+                    return self._json(400, {"error_code": "bad_grant"})
+                self._json(200, {"access_token": outer.fake_jwt(), "refresh_token": "ci-refresh-token"})
+
+            def _json(self, status, payload):
+                data = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, private_key)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", AUTH_PORT), Handler)
+        self.httpd.socket = context.wrap_socket(self.httpd.socket, server_side=True)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    def fake_jwt(self):
+        def part(value):
+            return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+        claims = {"exp": int(time.time()) + 3600, "app_metadata": {"app_area": self.app_area}}
+        return f"{part({'alg': 'none'})}.{part(claims)}.signature"
+
+    def start(self):
+        self.thread.start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=2)
+
+
 # /sdcard is a FUSE mount that can drop (ENOTCONN) while vold remounts storage
 # after boot; /data/local/tmp is shell-writable and unaffected.
 DUMP_PATH = "/data/local/tmp/window.xml"
@@ -540,6 +609,51 @@ def wait_for_input_text(resource_id, expected, timeout=15):
     raise AssertionError(f"Expected {resource_id} to contain {expected!r}")
 
 
+def wait_for_node(resource_id, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        node = visible_node(resource_id)
+        if node is not None:
+            return node
+        time.sleep(0.5)
+    raise AssertionError(f"Control {resource_id} did not appear")
+
+
+def type_into(resource_id, value):
+    tap(resource_id)
+    adb("shell", "input", "text", value)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+
+def sign_in(package, accounts):
+    wait_for_node("login_submit")
+    wait_for_node("login_password")
+    if wait_for_node("login_password")[2].get("password") != "true":
+        raise AssertionError(f"{package} password is not masked by default")
+    type_into("login_email", TEST_EMAIL)
+    type_into("login_password", "wrong-password")
+    tap("login_password_toggle")
+    if wait_for_node("login_password")[2].get("password") == "true":
+        raise AssertionError(f"{package} password was not revealed by the toggle")
+    tap("login_password_toggle")
+    if wait_for_node("login_password")[2].get("password") != "true":
+        raise AssertionError(f"{package} password was not hidden again")
+    tap("login_submit")
+    wait_for_text("E-Mail oder Passwort", "Email or password", timeout=20)
+    if visible_node("assistant_button") is not None:
+        raise AssertionError(f"{package} unlocked features with wrong credentials")
+    tap("login_password")
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    for _ in range(len("wrong-password")):
+        adb("shell", "input", "keyevent", "KEYCODE_DEL")
+    adb("shell", "input", "text", TEST_PASSWORD)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap("login_submit")
+    wait_for_node("assistant_button", timeout=30)
+    if "password" not in accounts.grants:
+        raise AssertionError(f"{package} never asked the account server to sign in")
+
+
 def has_resumed_activity(activity_state, package):
     return re.search(
         rf"(?m)^\s*(?:mResumedActivity|topResumedActivity)\s*[:=]\s*"
@@ -591,7 +705,8 @@ def wake_and_unlock_device(attempts=10):
     raise AssertionError("Android keyguard remained visible after dismiss request")
 
 
-def test_app(apk, brand, server):
+def test_app(apk, brand, server, accounts, app_area):
+    accounts.app_area = app_area
     package, main_activity = resolve_apk_launch_target(apk)
     print(
         f"Testing {apk}: applicationId={package}, launcherActivity={main_activity}",
@@ -612,6 +727,7 @@ def test_app(apk, brand, server):
     start_activity(package, main_activity, recover=lambda: install_apk(apk, package))
     wait_for_resumed_activity(package)
     wait_for_text(brand)
+    sign_in(package, accounts)
 
     tap("assistant_button")
     tap_until_text(
@@ -643,8 +759,11 @@ def test_app(apk, brand, server):
 
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     adb("shell", "am", "force-stop", package)
+    refreshes = accounts.grants.count("refresh_token")
     start_activity(package, main_activity)
-    wait_for_text(brand)
+    wait_for_node("assistant_button", timeout=30)
+    if accounts.grants.count("refresh_token") <= refreshes:
+        raise AssertionError(f"{package} did not restore the stored session")
     tap("learning_profile_button")
     wait_for_input_text("session_summary_input", "CIemulatorcheck")
 
@@ -658,6 +777,21 @@ def test_app(apk, brand, server):
         time.sleep(0.1)
     if server.connections <= previous_connections:
         raise AssertionError(f"{package} did not reach the local HTTPS test endpoint")
+
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    logouts = accounts.logouts
+    tap("sign_out_button")
+    wait_for_node("login_submit")
+    deadline = time.monotonic() + 10
+    while accounts.logouts == logouts and time.monotonic() < deadline:
+        time.sleep(0.2)
+    if accounts.logouts == logouts:
+        raise AssertionError(f"{package} did not revoke the session on sign-out")
+    adb("shell", "am", "force-stop", package)
+    start_activity(package, main_activity)
+    wait_for_node("login_submit")
+    if visible_node("assistant_button") is not None:
+        raise AssertionError(f"{package} restored a session after sign-out")
 
     activity_state = adb("shell", "dumpsys", "activity", "activities")
     if not has_resumed_activity(activity_state, package):
@@ -691,6 +825,8 @@ def main():
         )
         server = HttpsProbeServer(certificate, private_key)
         server.start()
+        accounts = AccountProbeServer(FIXTURES / "auth-probe.crt", FIXTURES / "auth-probe.key")
+        accounts.start()
         try:
             niknolig_apk = next(
                 Path("apps/niknolig/build/outputs/apk/debug").glob("*.apk")
@@ -699,6 +835,8 @@ def main():
                 niknolig_apk,
                 "NIKNOLIG",
                 server,
+                accounts,
+                "niknolig",
             )
             defense_apk = next(
                 Path("apps/niknolig-defense/build/outputs/apk/debug").glob("*.apk")
@@ -707,8 +845,11 @@ def main():
                 defense_apk,
                 "NIKNOLIG Defense",
                 server,
+                accounts,
+                "niknolig-defense",
             )
         finally:
+            accounts.close()
             server.close()
 
 

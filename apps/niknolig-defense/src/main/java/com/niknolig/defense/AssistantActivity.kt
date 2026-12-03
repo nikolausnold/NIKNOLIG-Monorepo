@@ -34,6 +34,7 @@ class AssistantActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_assistant)
 
         findViewById<Button>(R.id.assistant_close_button).setOnClickListener { finish() }
@@ -97,6 +98,7 @@ class AssistantActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!requireAccountSession()) return
         Thread({
             val state = SystemState.probe(applicationContext)
             runOnUiThread {
@@ -146,7 +148,7 @@ class AssistantActivity : Activity() {
                 analyzeButton.isEnabled = true
                 refineButton.isEnabled = true
                 if (outcome is AnalysisOutcome.Failure && outcome.reason == AnalysisFailure.AUTH_REQUIRED) {
-                    AccountSession.set(null)
+                    AccountSession.expire()
                 }
                 requestStatus.text = when (outcome) {
                     is AnalysisOutcome.Success -> buildString {
@@ -183,18 +185,24 @@ class AssistantActivity : Activity() {
                 val address = email.text.toString().trim()
                 val secret = password.text.toString()
                 requestStatus.text = getString(R.string.assistant_signin_running)
+                val attemptId = AccountSession.beginAuthentication()
                 Thread({
-                    val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
+                    val attempt = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
                         .signIn(address, secret)
+                    val result = if (attempt is AccountSignInResult.Success &&
+                        !AccountSession.establish(applicationContext, attempt, attemptId)
+                    ) {
+                        AccountSignInResult.Failed
+                    } else {
+                        attempt
+                    }
                     if (result is AccountSignInResult.Success) {
-                        AccountSession.set(result.accessToken)
                         // Best effort: a failed registration stays visible as "device not registered" in the status.
                         runCatching { DeviceRegistration.ensureRegistered(applicationContext, result.accessToken) }
                     }
                     runOnUiThread {
                         if (isFinishing) return@runOnUiThread
                         if (result is AccountSignInResult.Success) {
-                            AccountSession.set(result.accessToken)
                             onSignedIn()
                         } else {
                             requestStatus.text = getString(result.messageResource())
