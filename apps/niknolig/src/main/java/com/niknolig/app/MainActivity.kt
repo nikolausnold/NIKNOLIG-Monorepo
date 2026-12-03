@@ -43,12 +43,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (isFinishing || isDestroyed) return
+        if (!requireAccountSession()) return
         // Every feature behind this screen requires a signed-in session.
-        if (AccountSession.token() == null) {
-            openLogin()
-            return
-        }
         refreshStatus()
     }
 

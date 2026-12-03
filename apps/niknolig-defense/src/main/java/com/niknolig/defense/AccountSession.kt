@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Base64
 import org.niknolig.devicelink.AppAreaClaim
+import org.niknolig.devicelink.Json
 
 /** Persists only the refresh token, AES-GCM sealed under a non-exportable Keystore key private to this app. */
 internal class RefreshTokenStore(context: Context, alias: String) {
@@ -124,12 +125,22 @@ internal object AccountSession {
         }
     }
 
-    private fun isValidSessionToken(token: String): Boolean = runCatching {
-        AppAreaClaim.require(token, DeviceLinkProfile.APP_AREA, System.currentTimeMillis() / 1000)
-    }.isSuccess
+    private fun isValidSessionToken(token: String): Boolean {
+        return runCatching {
+            val payload = token.split('.').getOrNull(1) ?: error("Missing JWT payload")
+            val claims = Json.decodeObject(
+                String(Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8),
+            )
+            val expiresAt = (claims["exp"] as? Number)?.toLong() ?: error("Missing JWT expiry")
+            if (expiresAt <= System.currentTimeMillis() / 1000) error("Expired JWT")
+            AppAreaClaim.require(token, DeviceLinkProfile.APP_AREA, System.currentTimeMillis() / 1000)
+            true
+        }.getOrDefault(false)
+    }
 }
 
 internal fun Activity.requireAccountSession(): Boolean {
+    if (isFinishing || isDestroyed) return false
     if (AccountSession.token() != null) return true
     startActivity(
         Intent(this, LoginActivity::class.java)

@@ -105,6 +105,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
 
     override fun onResume() {
         super.onResume()
+        if (!requireAccountSession()) return
         // Reopening the screen must not bypass an outstanding payment.
         if (accessToken != null && !busy) reconcile()
     }

@@ -103,7 +103,7 @@ class DeviceLinkActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (isFinishing || isDestroyed) return
+        if (!requireAccountSession()) return
         started = true
         lifecycleGeneration++
         refresh()

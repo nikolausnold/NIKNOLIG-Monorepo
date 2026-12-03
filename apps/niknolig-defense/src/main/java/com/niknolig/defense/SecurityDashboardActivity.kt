@@ -86,7 +86,7 @@ class SecurityDashboardActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (isFinishing || isDestroyed) return
+        if (!requireAccountSession()) return
         isStarted = true
         if (!isClearingEvents) {
             showEvents(eventStore.events())

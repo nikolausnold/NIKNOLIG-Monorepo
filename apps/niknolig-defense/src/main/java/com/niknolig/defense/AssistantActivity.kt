@@ -98,7 +98,7 @@ class AssistantActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (isFinishing || isDestroyed) return
+        if (!requireAccountSession()) return
         Thread({
             val state = SystemState.probe(applicationContext)
             runOnUiThread {
