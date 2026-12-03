@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.util.Base64
+import java.util.concurrent.CountDownLatch
 import org.niknolig.devicelink.AppAreaClaim
 import org.niknolig.devicelink.Json
 
@@ -40,7 +41,15 @@ internal object AccountSession {
 
     private val lock = Any()
     private var generation = 0L
+    private var logoutGeneration = 0L
     private var accessToken: String? = null
+    private var restoreOperation: RestoreOperation? = null
+
+    private class RestoreOperation(val attempt: Long, val logoutGeneration: Long) {
+        val completed = CountDownLatch(1)
+        var started = false
+        var result: AccountSignInResult = AccountSignInResult.Failed
+    }
 
     fun token(): String? = synchronized(lock) {
         accessToken?.takeIf(::isValidSessionToken) ?: run {
@@ -57,10 +66,22 @@ internal object AccountSession {
 
     fun beginAuthentication(): Long = synchronized(lock) { ++generation }
 
+    fun beginRestore(): Long = synchronized(lock) {
+        restoreOperation?.takeIf { it.attempt == generation }?.let { return@synchronized it.attempt }
+        val attempt = ++generation
+        restoreOperation = RestoreOperation(attempt, logoutGeneration)
+        attempt
+    }
+
     /** Keeps the token for this process and stores the refresh token so the next start stays signed in. */
-    fun establish(context: Context, result: AccountSignInResult.Success, attempt: Long): Boolean {
+    fun establish(
+        context: Context,
+        result: AccountSignInResult.Success,
+        attempt: Long,
+        revokeOnRejection: Boolean = true,
+    ): Boolean {
         if (!isValidSessionToken(result.accessToken)) {
-            signIn().signOut(result.accessToken)
+            if (revokeOnRejection) signIn().signOut(result.accessToken)
             return false
         }
         val published = synchronized(lock) {
@@ -73,7 +94,7 @@ internal object AccountSession {
                 true
             }
         }
-        if (!published) signIn().signOut(result.accessToken)
+        if (!published && revokeOnRejection) signIn().signOut(result.accessToken)
         return published
     }
 
@@ -82,6 +103,38 @@ internal object AccountSession {
      * ends the stored session; transport and server failures keep it so a later start can retry.
      */
     fun restore(context: Context, attempt: Long): AccountSignInResult {
+        val operation = synchronized(lock) {
+            restoreOperation?.takeIf { it.attempt == attempt && attempt == generation }
+                ?: return AccountSignInResult.Failed
+        }
+        val runRestore = synchronized(lock) {
+            if (operation.started) false else {
+                operation.started = true
+                true
+            }
+        }
+        if (!runRestore) {
+            return try {
+                operation.completed.await()
+                operation.result
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                AccountSignInResult.Failed
+            }
+        }
+
+        val result = runCatching { restoreOnce(context, operation) }
+            .getOrDefault(AccountSignInResult.Failed)
+        operation.result = result
+        synchronized(lock) {
+            if (restoreOperation === operation) restoreOperation = null
+        }
+        operation.completed.countDown()
+        return result
+    }
+
+    private fun restoreOnce(context: Context, operation: RestoreOperation): AccountSignInResult {
+        val attempt = operation.attempt
         if (synchronized(lock) { attempt != generation }) return AccountSignInResult.Failed
         token()?.let { return AccountSignInResult.Success(it) }
         val store = RefreshTokenStore(context, KEY_ALIAS)
@@ -89,7 +142,13 @@ internal object AccountSession {
         val result = signIn().refresh(stored)
         when (result) {
             is AccountSignInResult.Success -> {
-                if (!establish(context, result, attempt)) {
+                if (!establish(context, result, attempt, revokeOnRejection = false)) {
+                    if (synchronized(lock) {
+                            attempt == generation || logoutGeneration != operation.logoutGeneration
+                        }
+                    ) {
+                        signIn().signOut(result.accessToken)
+                    }
                     clearIfCurrent(context, attempt)
                     return AccountSignInResult.Failed
                 }
@@ -104,6 +163,7 @@ internal object AccountSession {
     fun end(context: Context) {
         val previous = synchronized(lock) {
             generation++
+            logoutGeneration++
             accessToken.also {
                 accessToken = null
                 RefreshTokenStore(context, KEY_ALIAS).clear()

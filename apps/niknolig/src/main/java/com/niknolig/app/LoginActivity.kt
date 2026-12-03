@@ -100,7 +100,7 @@ class LoginActivity : Activity() {
     private fun restoreSession() {
         setBusy(true)
         status.setText(R.string.login_restoring)
-        val attemptId = AccountSession.beginAuthentication()
+        val attemptId = AccountSession.beginRestore()
         Thread({
             val result = AccountSession.restore(applicationContext, attemptId)
             runOnUiThread {
