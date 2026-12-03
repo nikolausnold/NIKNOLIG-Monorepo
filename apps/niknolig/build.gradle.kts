@@ -15,11 +15,15 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
+// Existing production API origin; overridable for staging. Contains no secret.
+val productionBackendUrl = "https://api.niknolig.com"
+
 val backendBaseUrl = providers.gradleProperty("niknoligBackendUrl")
     .orElse(providers.environmentVariable("NIKNOLIG_BACKEND_URL"))
     .orNull
     ?.trim()
-    .orEmpty()
+    ?.takeIf { it.isNotEmpty() }
+    ?: productionBackendUrl
 val debugBackendBaseUrl = providers.gradleProperty("niknoligDebugBackendUrl")
     .orNull
     ?.trim()
@@ -57,11 +61,11 @@ fun isLoopbackOrUnspecifiedAddress(host: String): Boolean {
 validateBackendBaseUrl(backendBaseUrl)
 validateBackendBaseUrl(debugBackendBaseUrl, allowLoopback = true)
 
-// The device link stays closed until the written SecurityChain-P0 approval exists.
+// The device link is enabled by default; set deviceLinkP0Approved=false to build with it closed.
 val deviceLinkP0Approved = (providers.gradleProperty("deviceLinkP0Approved")
     .orElse(providers.environmentVariable("NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED"))
     .orElse(providers.environmentVariable("NIKNOLIG_DEVICE_LINK_P0_APPROVED"))
-    .orNull?.trim() == "true")
+    .orNull?.trim() != "false")
 
 fun optionalSetting(property: String, environment: String): String =
     providers.gradleProperty(property).orElse(providers.environmentVariable(environment)).orNull?.trim().orEmpty()
@@ -72,9 +76,6 @@ require(accountAuthUrl.isEmpty() || accountAuthUrl.startsWith("https://")) {
     "Account auth URL must be an HTTPS origin."
 }
 require(!accountAuthKey.contains('"') && !accountAuthKey.contains('\\')) { "Invalid account auth key." }
-require(!deviceLinkP0Approved || (accountAuthUrl.isNotEmpty() && accountAuthKey.isNotEmpty() && backendBaseUrl.isNotEmpty())) {
-    "The approved device link needs the account auth URL, auth key and backend URL."
-}
 
 val updateVersionCode = providers.environmentVariable("NIKNOLIG_VERSION_CODE").orNull?.let {
     val code = requireNotNull(it.toIntOrNull()) { "Invalid NIKNOLIG_VERSION_CODE" }

@@ -11,7 +11,8 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from ai_support import SupportService, error_response
+from ai_support import error_response
+import ai_runtime
 import database
 import device_api
 import entitlements
@@ -63,7 +64,8 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
         redirect_slashes=False,
     )
     probe = readiness_probe if readiness_probe is not None else database.probe
-    support = support_service if support_service is not None else SupportService()
+    support = (support_service if support_service is not None
+               else ai_runtime.service_from_environment(os.environ))
 
     @application.middleware("http")
     async def no_store(request, call_next):

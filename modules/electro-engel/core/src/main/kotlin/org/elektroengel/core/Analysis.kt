@@ -20,6 +20,9 @@ enum class AnalysisFailure {
     EMPTY_INPUT,
     INVALID_INPUT,
     AI_DISABLED,
+    AUTH_REQUIRED,
+    FORBIDDEN,
+    RATE_LIMITED,
     PROVIDER_UNAVAILABLE,
     TIMEOUT,
 }

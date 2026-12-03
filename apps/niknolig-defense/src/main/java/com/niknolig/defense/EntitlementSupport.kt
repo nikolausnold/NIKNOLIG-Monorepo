@@ -9,12 +9,13 @@ import java.util.Base64
 import javax.net.ssl.HttpsURLConnection
 import org.niknolig.devicelink.Json
 
-internal enum class EntitlementState { TRIAL_AVAILABLE, TRIAL, EXPIRED, PURCHASED }
+internal enum class EntitlementState { TRIAL_AVAILABLE, TRIAL, HARDSHIP, EXPIRED, PURCHASED }
 
 internal data class EntitlementStatus(
     val state: EntitlementState,
     val remainingSeconds: Long,
     val purchaseRevoked: Boolean,
+    val hardshipAvailable: Boolean = false,
 )
 
 internal sealed class EntitlementResult {
@@ -35,12 +36,16 @@ internal object EntitlementParser {
         val state = when (body["state"]) {
             "trial_available" -> EntitlementState.TRIAL_AVAILABLE
             "trial" -> EntitlementState.TRIAL
+            "hardship" -> EntitlementState.HARDSHIP
             "expired" -> EntitlementState.EXPIRED
             "purchased" -> EntitlementState.PURCHASED
             else -> return null
         }
         val remaining = (body["remainingSeconds"] as? Number)?.toLong() ?: 0L
-        return EntitlementStatus(state, remaining.coerceAtLeast(0L), body["purchaseRevoked"] == true)
+        return EntitlementStatus(
+            state, remaining.coerceAtLeast(0L), body["purchaseRevoked"] == true,
+            hardshipAvailable = state == EntitlementState.EXPIRED && body["hardshipAvailable"] == true,
+        )
     }
 
     /**
@@ -64,6 +69,8 @@ internal class EntitlementClient(private val baseUrl: String) {
     fun status(token: String) = call("GET", "/v1/entitlements/defense", token, null)
 
     fun startTrial(token: String) = call("POST", "/v1/entitlements/defense/trial", token, "{}")
+
+    fun startHardship(token: String) = call("POST", "/v1/entitlements/defense/hardship", token, "{}")
 
     fun redeemPurchase(token: String, productId: String, purchaseToken: String) = call(
         "POST", "/v1/entitlements/defense/purchase", token,

@@ -1,5 +1,33 @@
 # NIKNOLIG Mobile Backend Connection Status
 
+## Aktualisierung „produktive Fertigstellung“
+
+**Implementiert (Code, automatisiert getestet):**
+
+- Beide Apps verwenden standardmäßig die bestehende Produktions-API `https://api.niknolig.com`
+  (überschreibbar über `NIKNOLIG_BACKEND_URL` / `NIKNOLIG_DEFENSE_BACKEND_URL`); die Geräteverbindung ist
+  standardmäßig im Build aktiv (`deviceLinkP0Approved=false` schließt sie).
+- Elektro-Engel sendet Analysen authentifiziert (Supabase-Token nur im Arbeitsspeicher) an `POST /v1/ai/support`
+  (`feature=electro-engel`). Das Backend verdrahtet Cloudflare Workers AI über `backend/ai_runtime.py`
+  und bleibt ohne Zugangsdaten fail-closed (`AI_DISABLED`); die App meldet das ausdrücklich. Lokale Aufgabenliste,
+  Geräte-/Warnstatus sind reale Betriebszustände (Backend-Health, Konto-Konfiguration, Geräteregistrierung).
+- Die Hauptbildschirme zeigen den gemessenen Systemstatus statt eines Vorschauhinweises.
+- Defense: fünf Tage kostenlos, danach optional einmalig 0,75 € (Play, kein Abo) und ein getrennter, einmaliger
+  48-Stunden-Härtefallzugang (`POST /v1/entitlements/defense/hardship`, Migration `005_defense_hardship_access`).
+
+**Nicht nachgewiesen / externe Voraussetzungen (nicht im Quellcode):**
+
+- Deployment des Backends mit `DEVICE_API_ENABLED=1`, `ENTITLEMENTS_ENABLED=1`, `AI_ENABLED=1`, Freigabe der
+  Migrationen (`APPROVE_*_SCHEMA`) und DB-/Geräte-Token-Geheimnissen.
+- Supabase: `AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_AUDIENCE` (Backend) sowie je App Auth-URL und öffentlicher Schlüssel
+  (`NIKNOLIG_*ACCOUNT_AUTH_URL/KEY`, Build); `app_metadata.app_area` je Konto (`tools/provision_app_area.py`).
+- Cloudflare: `CLOUDFLARE_ACCOUNT_ID` und Workers-AI-Token-Datei.
+- Google Play: Service-Account, `PLAY_PRODUCT_ID`, aktives Produkt zu 0,75 €.
+- Signing-Secrets für Release-Builds.
+- Es wurde kein Test gegen das Live-System `api.niknolig.com` und kein Test auf zwei physischen Geräten ausgeführt.
+
+---
+
 **Prüfdatum:** 2026-10-22  
 **Status: TEILWEISE IMPLEMENTIERT, PRODUKTIONSVERBINDUNG BLOCKIERT** – Beide
 Android-Apps enthalten jetzt getrennte HTTPS-Clients für `GET /health/ready`.

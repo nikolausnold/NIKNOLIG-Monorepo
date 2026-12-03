@@ -16,6 +16,7 @@ CONTRACT = "001_initial_contract"
 DEVICE_API = "002_device_api"
 ENTITLEMENTS = "003_defense_entitlements"
 ENTITLEMENTS_REVOCATION = "004_defense_entitlements_revocation"
+HARDSHIP_ACCESS = "005_defense_hardship_access"
 # Checksum of 003 as first released in #230 (it already contained the 004 columns); #232 slimmed
 # 003 and moved those columns into 004. Databases that applied the first release keep working.
 LEGACY_ENTITLEMENTS_CHECKSUM = "4304c1b8411980a1416815bf6e6e691ddecee20b90bada22368235bf64ae133f"
@@ -28,7 +29,24 @@ ALTER TABLE defense_entitlements
             AND (purchase_verified_at IS NULL) = (purchased_at IS NULL)
             AND (purchase_token IS NULL OR purchased_at IS NOT NULL));
 """
-ENTITLEMENT_TABLES = ("defense_entitlements",)
+ENTITLEMENT_TABLES = ("defense_entitlements", "defense_hardship_access")
+HARDSHIP_COLUMNS = {
+    ("defense_hardship_access", "account_id"): ("text", "NO", "NO"),
+    ("defense_hardship_access", "started_at"): ("timestamptz", "NO", "NO"),
+    ("defense_hardship_access", "ends_at"): ("timestamptz", "NO", "NO"),
+}
+HARDSHIP_CONSTRAINTS = {
+    ("defense_hardship_access", "defense_hardship_access_pkey"): ("p", "PRIMARY KEY (account_id)"),
+    ("defense_hardship_access", "defense_hardship_access_account_id_check"):
+        ("c", "CHECK (length(account_id) >= 1 AND length(account_id) <= 256)"),
+    ("defense_hardship_access", "defense_hardship_access_window"):
+        ("c", "CHECK (ends_at = (started_at + '48:00:00'::interval))"),
+}
+HARDSHIP_INDEXES = {
+    "defense_hardship_access_pkey":
+        "CREATE UNIQUE INDEX defense_hardship_access_pkey ON public.defense_hardship_access "
+        "USING btree (account_id)",
+}
 ENTITLEMENT_COLUMNS = {
     ("defense_entitlements", "account_id"): ("text", "NO", "NO"),
     ("defense_entitlements", "trial_started_at"): ("timestamptz", "YES", "NO"),
@@ -95,6 +113,7 @@ DEVICE_API_TABLES = (
 )
 # Audit and token history are append-only for the API login; only challenges are pruned.
 DEVICE_API_PRIVILEGES = {
+    "defense_hardship_access": "SELECT, INSERT",
     "device_events": "SELECT, INSERT",
     "device_refresh_history": "SELECT, INSERT",
     "device_challenges": "SELECT, INSERT, UPDATE, DELETE",
@@ -324,16 +343,18 @@ def _check_records(records):
     revocation = (ENTITLEMENTS_REVOCATION, checksum(ENTITLEMENTS_REVOCATION))
     entitlements = device + [(ENTITLEMENTS, checksum(ENTITLEMENTS))]
     legacy = device + [(ENTITLEMENTS, LEGACY_ENTITLEMENTS_CHECKSUM)]
+    hardship = (HARDSHIP_ACCESS, checksum(HARDSHIP_ACCESS))
     if records not in (baseline, contract, device, entitlements, entitlements + [revocation],
-                       legacy, legacy + [revocation]):
+                       entitlements + [revocation, hardship],
+                       legacy, legacy + [revocation], legacy + [revocation, hardship]):
         raise RuntimeError("Unknown, incomplete or changed migration history")
 
 
 def _entitlement_version(records):
-    """3: final 003; 4: 003+004; 'legacy': first-release 003 that already holds the 004 columns."""
+    """3: final 003; 4: 003+004; 5: 003-005; 'legacy': first-release 003 that already holds the 004 columns."""
     if len(records) == 4 and records[3][1] == LEGACY_ENTITLEMENTS_CHECKSUM:
         return "legacy"
-    return {4: 3, 5: 4}.get(len(records), 0)
+    return {4: 3, 5: 4, 6: 5}.get(len(records), 0)
 
 
 def _constraint_checks(expected, message):
@@ -412,6 +433,7 @@ def _entitlement_schema_checks(version=None):
     variants = {
         "legacy": (ENTITLEMENT_COLUMNS, ENTITLEMENT_CONSTRAINTS_LEGACY, ENTITLEMENT_INDEXES),
         4: (ENTITLEMENT_COLUMNS, ENTITLEMENT_CONSTRAINTS, ENTITLEMENT_INDEXES),
+        5: (ENTITLEMENT_COLUMNS, ENTITLEMENT_CONSTRAINTS, ENTITLEMENT_INDEXES),
         3: (ENTITLEMENT_COLUMNS_V3, ENTITLEMENT_CONSTRAINTS_V3, ENTITLEMENT_INDEXES_V3),
     }
     accepted = [variants[version]] if version is not None else [variants[4], variants["legacy"]]
@@ -454,6 +476,43 @@ def _entitlement_schema_checks(version=None):
                       if valid and ready and immediate and method == "btree"}
     if not any(actual_indexes == v[2] for v in accepted):
         raise RuntimeError("Required entitlement indexes have drifted")
+    # Without a ledger version (runtime login) the hardship table is optional until 005 is applied.
+    yield from _hardship_schema_checks(required=version == 5)
+
+
+def _hardship_schema_checks(required):
+    exists = yield "SELECT to_regclass('public.defense_hardship_access') IS NOT NULL"
+    if exists != [(True,)]:
+        if required:
+            raise RuntimeError("Required hardship access table has drifted")
+        return
+    columns = yield (
+        "SELECT c.relname, a.attname, t.typname, CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
+        "CASE WHEN a.attidentity = 'a' THEN 'YES' ELSE 'NO' END "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "JOIN pg_attribute a ON a.attrelid = c.oid JOIN pg_type t ON t.oid = a.atttypid "
+        "WHERE n.nspname = 'public' AND c.relname = 'defense_hardship_access' "
+        "AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped"
+    )
+    if {(t, c): (u, n, i) for t, c, u, n, i in columns} != HARDSHIP_COLUMNS:
+        raise RuntimeError("Required hardship access columns have drifted")
+    constraints = yield (
+        "SELECT r.relname, c.conname, c.contype, pg_get_constraintdef(c.oid, true) "
+        "FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid "
+        "JOIN pg_namespace n ON n.oid = r.relnamespace "
+        "WHERE n.nspname = 'public' AND r.relname = 'defense_hardship_access' "
+        "AND c.convalidated AND NOT c.condeferrable AND NOT c.condeferred"
+    )
+    if {(t, n): (k, d) for t, n, k, d in constraints} != HARDSHIP_CONSTRAINTS:
+        raise RuntimeError("Required hardship access constraints have drifted")
+    indexes = yield (
+        "SELECT idx.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+        "JOIN pg_class idx ON idx.oid = i.indexrelid JOIN pg_class tab ON tab.oid = i.indrelid "
+        "JOIN pg_namespace n ON n.oid = tab.relnamespace WHERE n.nspname = 'public' "
+        "AND tab.relname = 'defense_hardship_access' AND i.indisvalid AND i.indisready AND i.indimmediate"
+    )
+    if dict(indexes) != HARDSHIP_INDEXES:
+        raise RuntimeError("Required hardship access indexes have drifted")
 
 
 def _device_api_schema_checks():
@@ -820,6 +879,9 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
                 else:
                     _apply_script(connection, ENTITLEMENTS_REVOCATION)
                 records = _records(connection)
+            if len(records) == 5:
+                _apply_script(connection, HARDSHIP_ACCESS)
+                records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)
         if len(records) >= 3:
@@ -842,7 +904,7 @@ def main():
     )
     parser.add_argument(
         "--approve-entitlements-schema", action="store_true",
-        help="Apply 003 and 004 (Defense trial/purchase entitlements, revocation) after 002",
+        help="Apply 003-005 (Defense trial/purchase entitlements, revocation, hardship access) after 002",
     )
     args = parser.parse_args()
     try:

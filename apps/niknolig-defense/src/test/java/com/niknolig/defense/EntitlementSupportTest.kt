@@ -19,6 +19,16 @@ class EntitlementSupportTest {
     }
 
     @Test
+    fun parsesHardshipWindowAndOffersItOnlyAfterTheTrialExpired() {
+        val active = EntitlementParser.parse("""{"state":"hardship","remainingSeconds":3600,"hardshipAvailable":true}""")!!
+        assertEquals(EntitlementState.HARDSHIP, active.state)
+        assertEquals(false, active.hardshipAvailable)
+        val offer = EntitlementParser.parse("""{"state":"expired","hardshipAvailable":true}""")!!
+        assertEquals(true, offer.hardshipAvailable)
+        assertEquals(false, EntitlementParser.parse("""{"state":"expired","hardshipAvailable":false}""")!!.hardshipAvailable)
+    }
+
+    @Test
     fun rejectsUnknownOrMalformedResponses() {
         assertNull(EntitlementParser.parse("""{"state":"free_forever"}"""))
         assertNull(EntitlementParser.parse("not json"))

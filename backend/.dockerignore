@@ -8,6 +8,7 @@
 !deployment.py
 !healthcheck.py
 !ai_support.py
+!ai_runtime.py
 !support_http.py
 !workers_ai.py
 !migrations/

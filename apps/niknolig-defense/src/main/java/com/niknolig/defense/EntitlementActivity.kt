@@ -54,6 +54,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
     private lateinit var statusView: TextView
     private lateinit var messageView: TextView
     private lateinit var trialButton: Button
+    private lateinit var hardshipButton: Button
     private lateinit var buyButton: Button
     private lateinit var restoreButton: Button
 
@@ -88,6 +89,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
         statusView = text(R.string.entitlement_status_signed_out, 18f)
         messageView = text(R.string.entitlement_message_none, 14f)
         trialButton = button(column, R.string.entitlement_start_trial) { startTrial() }
+        hardshipButton = button(column, R.string.entitlement_start_hardship) { startHardship() }
         buyButton = button(column, R.string.entitlement_buy) { buy() }
         restoreButton = button(column, R.string.entitlement_restore) { restore() }
         setContentView(ScrollView(this).apply { addView(column) })
@@ -144,6 +146,9 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
         val purchased = current?.state == EntitlementState.PURCHASED
         trialButton.isEnabled = !busy && current?.state == EntitlementState.TRIAL_AVAILABLE
         trialButton.visibility = if (signedIn && !purchased) View.VISIBLE else View.GONE
+        hardshipButton.isEnabled = !busy && current?.hardshipAvailable == true
+        hardshipButton.visibility =
+            if (signedIn && !purchased && current?.hardshipAvailable == true) View.VISIBLE else View.GONE
         buyButton.isEnabled = !busy && !purchaseFlowLock.isHeld() &&
             signedIn && current != null && !purchased && !pendingPurchase
         buyButton.visibility = if (signedIn && !purchased) View.VISIBLE else View.GONE
@@ -157,7 +162,13 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
             EntitlementState.TRIAL -> getString(
                 R.string.entitlement_status_trial, ((current?.remainingSeconds ?: 0L) + 3599L) / 3600L,
             )
-            EntitlementState.EXPIRED -> getString(R.string.entitlement_status_expired)
+            EntitlementState.HARDSHIP -> getString(
+                R.string.entitlement_status_hardship, ((current?.remainingSeconds ?: 0L) + 3599L) / 3600L,
+            )
+            EntitlementState.EXPIRED -> getString(
+                if (current?.hardshipAvailable == true) R.string.entitlement_status_expired_hardship
+                else R.string.entitlement_status_expired,
+            )
             EntitlementState.PURCHASED -> getString(R.string.entitlement_status_purchased)
         }
         if (pendingPurchase && !purchased) {
@@ -253,6 +264,29 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
         val token = accessToken ?: return
         setBusy(true)
         background { applyResult(client.startTrial(token), R.string.entitlement_message_trial_started) }
+    }
+
+    private fun startHardship() {
+        val token = accessToken ?: return
+        setBusy(true)
+        background {
+            val result = client.startHardship(token)
+            if (result is EntitlementResult.Conflict) {
+                ui {
+                    setBusy(false)
+                    message(R.string.entitlement_error_hardship_unavailable)
+                    render()
+                }
+                reconcileSilently(token)
+            } else {
+                applyResult(result, R.string.entitlement_message_hardship_started)
+            }
+        }
+    }
+
+    private fun reconcileSilently(token: String) {
+        val refreshed = client.status(token)
+        if (refreshed is EntitlementResult.Success) ui { status = refreshed.status; render() }
     }
 
     private fun restore(onComplete: (() -> Unit)? = null) {

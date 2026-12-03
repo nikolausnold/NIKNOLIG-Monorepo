@@ -52,7 +52,7 @@ https://{$BACKEND_HOSTNAME} {
 			}
 		}
 	}
-	@entitlements path /v1/entitlements/defense /v1/entitlements/defense/trial /v1/entitlements/defense/purchase
+	@entitlements path /v1/entitlements/defense /v1/entitlements/defense/trial /v1/entitlements/defense/hardship /v1/entitlements/defense/purchase
 	handle @entitlements {
 		reverse_proxy api:8000 {
 			transport http {

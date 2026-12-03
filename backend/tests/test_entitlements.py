@@ -37,6 +37,15 @@ class MemoryStore:
             row.update(trial_started_at=NOW, trial_ends_at=NOW + timedelta(days=5))
         return self.status(account)
 
+    def start_hardship(self, account):
+        row = self.rows.get(account)
+        if row and self.status(account)["state"] == "hardship":
+            return self.status(account)
+        if not row or not self.status(account).get("hardshipAvailable"):
+            raise ent.Conflict
+        row["hardship_ends_at"] = NOW + timedelta(hours=48)
+        return self.status(account)
+
     def reverification_token(self, account):
         row = self.rows.get(account)
         if row and row["purchased_at"] and not row.get("revoked_at") and self.stale:
@@ -105,6 +114,17 @@ class StatusTests(unittest.TestCase):
         row["purchased_at"] = NOW
         self.assertEqual(ent.entitlement_status(row, NOW + timedelta(days=9))["state"], "purchased")
 
+    def test_hardship_is_a_separate_single_48_hour_window(self):
+        trial_end = NOW + timedelta(days=5)
+        row = {"trial_started_at": NOW, "trial_ends_at": trial_end, "purchased_at": None}
+        self.assertTrue(ent.entitlement_status(row, trial_end)["hardshipAvailable"])
+        started = trial_end + timedelta(hours=1)
+        row["hardship_ends_at"] = started + timedelta(hours=48)
+        status = ent.entitlement_status(row, started + timedelta(hours=47))
+        self.assertEqual((status["state"], status["remainingSeconds"]), ("hardship", 3600))
+        status = ent.entitlement_status(row, started + timedelta(hours=48))
+        self.assertEqual((status["state"], status["hardshipAvailable"]), ("expired", False))
+
 
 class RouteTests(unittest.TestCase):
     def test_requires_defense_authentication(self):
@@ -120,6 +140,18 @@ class RouteTests(unittest.TestCase):
         again = c.post("/v1/entitlements/defense/trial", headers=auth()).json()
         self.assertEqual(again["trialEndsAt"], first["trialEndsAt"])
         self.assertEqual(c.get("/v1/entitlements/defense", headers=auth("defense2")).json()["state"], "trial_available")
+
+    def test_hardship_route_needs_ended_trial_and_defense_account(self):
+        store = MemoryStore()
+        c = client(store=store)
+        self.assertEqual(c.post("/v1/entitlements/defense/hardship").status_code, 401)
+        self.assertEqual(c.post("/v1/entitlements/defense/hardship", headers=auth("free")).status_code, 403)
+        self.assertEqual(c.post("/v1/entitlements/defense/hardship", headers=auth()).status_code, 409)
+        store.rows["user-1"] = {"trial_started_at": NOW - timedelta(days=6),
+                                "trial_ends_at": NOW - timedelta(days=1), "purchased_at": None}
+        self.assertTrue(c.get("/v1/entitlements/defense", headers=auth()).json()["hardshipAvailable"])
+        started = c.post("/v1/entitlements/defense/hardship", headers=auth()).json()
+        self.assertEqual((started["state"], started["remainingSeconds"]), ("hardship", 48 * 3600))
 
     def test_purchase_requires_verifier_and_matching_product(self):
         self.assertEqual(client().post("/v1/entitlements/defense/purchase", headers=auth(), json=PURCHASE).status_code, 503)
@@ -304,7 +336,7 @@ class PostgreSQLStoreTests(unittest.TestCase):
     def test_migration_history_and_readiness(self):
         with psycopg.connect(**self.params) as connection:
             versions = [r[0] for r in connection.execute("SELECT version FROM backend_schema_migrations ORDER BY version")]
-            self.assertEqual(versions[-1], "004_defense_entitlements_revocation")
+            self.assertEqual(versions[-1], "005_defense_hardship_access")
             migrate.check_ready(connection)
 
     def test_trial_is_single_use_and_purchase_is_bound_to_one_account(self):
@@ -346,6 +378,36 @@ class PostgreSQLStoreTests(unittest.TestCase):
         with psycopg.connect(**self.params) as connection:
             migrate.check_ready(connection)
 
+    def test_hardship_requires_expired_trial_and_is_single_use(self):
+        account = "acct-" + uuid.uuid4().hex
+        with self.assertRaises(ent.Conflict):
+            self.store.start_hardship(account)
+        self.store.start_trial(account)
+        with self.assertRaises(ent.Conflict):
+            self.store.start_hardship(account)
+        with psycopg.connect(**self.params, autocommit=True) as admin:
+            admin.execute("UPDATE defense_entitlements SET trial_started_at = now() - interval '6 days', "
+                          "trial_ends_at = now() - interval '1 day' WHERE account_id = %s", (account,))
+        first = self.store.start_hardship(account)
+        self.assertEqual(first["state"], "hardship")
+        self.assertEqual(self.store.start_hardship(account)["hardshipEndsAt"], first["hardshipEndsAt"])
+        with psycopg.connect(**self.params, autocommit=True) as admin:
+            admin.execute("UPDATE defense_hardship_access SET started_at = now() - interval '49 hours', "
+                          "ends_at = now() - interval '1 hour' WHERE account_id = %s", (account,))
+        self.assertEqual(self.store.status(account)["state"], "expired")
+        with self.assertRaises(ent.Conflict):
+            self.store.start_hardship(account)
+
+    def test_api_login_cannot_extend_or_delete_hardship_windows(self):
+        import psycopg.errors
+        account = "acct-" + uuid.uuid4().hex
+        self.store.start_trial(account)
+        with self.store._connect() as connection:
+            for statement in ("UPDATE defense_hardship_access SET ends_at = ends_at", "DELETE FROM defense_hardship_access"):
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                    connection.execute(statement)
+                connection.rollback()
+
     def test_expired_trial_cannot_be_restarted(self):
         account = "acct-" + uuid.uuid4().hex
         self.store.start_trial(account)
@@ -379,7 +441,7 @@ class PostgreSQLStoreTests(unittest.TestCase):
                 migrate.check_ready(connection)
                 versions = [r[0] for r in connection.execute(
                     "SELECT version FROM backend_schema_migrations ORDER BY version")]
-                self.assertEqual(versions[-2:], [migrate.ENTITLEMENTS, migrate.ENTITLEMENTS_REVOCATION])
+                self.assertEqual(versions[-3:], [migrate.ENTITLEMENTS, migrate.ENTITLEMENTS_REVOCATION, migrate.HARDSHIP_ACCESS])
                 row = connection.execute(
                     "SELECT purchase_token, purchase_verified_at = purchased_at, revoked_at "
                     "FROM defense_entitlements WHERE account_id = 'old'").fetchone()
@@ -427,8 +489,9 @@ class PostgreSQLStoreTests(unittest.TestCase):
                 migrate.migrate(connection, approve_entitlements=True)
                 migrate.check_ready(connection)
                 self.assertEqual(
-                    migrate._records(connection)[-1],
-                    (migrate.ENTITLEMENTS_REVOCATION, migrate.checksum(migrate.ENTITLEMENTS_REVOCATION)))
+                    migrate._records(connection)[-2:],
+                    [(migrate.ENTITLEMENTS_REVOCATION, migrate.checksum(migrate.ENTITLEMENTS_REVOCATION)),
+                     (migrate.HARDSHIP_ACCESS, migrate.checksum(migrate.HARDSHIP_ACCESS))])
                 self.assertEqual(connection.execute(
                     "SELECT count(*) FROM defense_entitlements").fetchone()[0], 1)
             store = ent.EntitlementStore(lambda: psycopg.connect(**params))
