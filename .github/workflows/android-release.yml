@@ -162,11 +162,10 @@ jobs:
           NIKNOLIG_DEFENSE_BACKEND_URL: ${{ vars.NIKNOLIG_DEFENSE_BACKEND_URL }}
         run: |
           set -euo pipefail
-          # Empty values fall back to the existing production origin https://api.niknolig.com (see build.gradle.kts).
           for name in NIKNOLIG_BACKEND_URL NIKNOLIG_DEFENSE_BACKEND_URL; do
             value="${!name}"
-            if [[ -n "${value//[[:space:]]/}" && "${value}" != https://* ]]; then
-              echo "::error::$name must be an HTTPS origin."
+            if [[ -z "${value//[[:space:]]/}" ]]; then
+              echo "::error::Missing $name. Add its explicitly production-approved HTTPS origin as an Environment variable in Settings > Environments > android-release."
               exit 1
             fi
           done
