@@ -759,8 +759,8 @@ def test_app(apk, brand, server, accounts, app_area):
 
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     adb("shell", "am", "force-stop", package)
-    start_activity(package, main_activity)
     refreshes = accounts.grants.count("refresh_token")
+    start_activity(package, main_activity)
     wait_for_node("assistant_button", timeout=30)
     if accounts.grants.count("refresh_token") <= refreshes:
         raise AssertionError(f"{package} did not restore the stored session")
