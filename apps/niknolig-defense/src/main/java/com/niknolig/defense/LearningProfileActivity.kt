@@ -27,6 +27,7 @@ class LearningProfileActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_learning_profile)
 
         learningEnabledSwitch = findViewById(R.id.learning_enabled_switch)

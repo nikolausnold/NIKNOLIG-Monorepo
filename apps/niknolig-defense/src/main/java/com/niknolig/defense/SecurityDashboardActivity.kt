@@ -38,6 +38,7 @@ class SecurityDashboardActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_security_dashboard)
         factsView = findViewById(R.id.security_facts)
         findingsView = findViewById(R.id.security_findings)
@@ -85,6 +86,7 @@ class SecurityDashboardActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (isFinishing || isDestroyed) return
         isStarted = true
         if (!isClearingEvents) {
             showEvents(eventStore.events())
@@ -247,11 +249,18 @@ class SecurityDashboardActivity : Activity() {
                 val address = email.text.toString().trim()
                 val secret = password.text.toString()
                 aiAdviceView.setText(R.string.assistant_signin_running)
+                val attemptId = AccountSession.beginAuthentication()
                 Thread({
-                    val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
+                    val attempt = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
                         .signIn(address, secret)
+                    val result = if (attempt is AccountSignInResult.Success &&
+                        !AccountSession.establish(applicationContext, attempt, attemptId)
+                    ) {
+                        AccountSignInResult.Failed
+                    } else {
+                        attempt
+                    }
                     if (result is AccountSignInResult.Success) {
-                        AccountSession.establish(applicationContext, result)
                         // Best effort: a failed registration stays visible as "device not registered" in the status.
                         runCatching { DeviceRegistration.ensureRegistered(applicationContext, result.accessToken) }
                     }

@@ -61,6 +61,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         title = getString(R.string.entitlement_title)
         // The sign-in form and account state must not end up in screenshots or the recents thumbnail.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
@@ -224,6 +225,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
             return
         }
         setBusy(true)
+        val attempt = AccountSession.beginAuthentication()
         background {
             val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
                 .signIn(mail, secret)
@@ -234,7 +236,10 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
                 }
                 return@background
             }
-            AccountSession.establish(applicationContext, result)
+            if (!AccountSession.establish(applicationContext, result, attempt)) {
+                ui { setBusy(false); message(R.string.device_link_error_generic) }
+                return@background
+            }
             // Best effort: a failed registration stays visible as "device not registered" in the status.
             runCatching { DeviceRegistration.ensureRegistered(applicationContext, result.accessToken) }
             val tag = EntitlementParser.accountTag(result.accessToken)

@@ -34,6 +34,7 @@ class SupportActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_support)
 
         backendStatus = savedInstanceState?.getInt("backendStatus")?.takeIf { it != 0 }

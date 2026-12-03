@@ -13,7 +13,6 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
-import org.niknolig.devicelink.AppAreaClaim
 
 /** Launcher screen: restores the stored session or signs in against this app's own Supabase project. */
 class LoginActivity : Activity() {
@@ -101,10 +100,11 @@ class LoginActivity : Activity() {
     private fun restoreSession() {
         setBusy(true)
         status.setText(R.string.login_restoring)
+        val attemptId = AccountSession.beginAuthentication()
         Thread({
-            val result = AccountSession.restore(applicationContext)
+            val result = AccountSession.restore(applicationContext, attemptId)
             runOnUiThread {
-                if (isFinishing) return@runOnUiThread
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (result is AccountSignInResult.Success) {
                     openMain()
                 } else {
@@ -126,37 +126,37 @@ class LoginActivity : Activity() {
             status.setText(R.string.device_link_error_credentials_missing)
             return
         }
+        val attemptId = AccountSession.beginAuthentication()
         setBusy(true)
         status.setText(R.string.assistant_signin_running)
         Thread({
             val attempt = AccountSession.signIn().signIn(address, secret)
-            // An account of the other app (or without app_area) must not unlock this app.
-            val denial = (attempt as? AccountSignInResult.Success)?.let {
-                runCatching {
-                    AppAreaClaim.require(it.accessToken, DeviceLinkProfile.APP_AREA, System.currentTimeMillis() / 1000)
-                }.exceptionOrNull()
+            val result = if (attempt is AccountSignInResult.Success &&
+                !AccountSession.establish(applicationContext, attempt, attemptId)
+            ) {
+                AccountSignInResult.Failed
+            } else {
+                attempt
             }
-            if (denial != null) AccountSession.signIn().signOut((attempt as AccountSignInResult.Success).accessToken)
-            val result: AccountSignInResult = if (denial != null) AccountSignInResult.Failed else attempt
             if (result is AccountSignInResult.Success) {
-                AccountSession.establish(applicationContext, result)
                 // Best effort: a failed registration stays visible as "device not registered" in the status.
                 runCatching { DeviceRegistration.ensureRegistered(applicationContext, result.accessToken) }
             }
             runOnUiThread {
-                if (isFinishing) return@runOnUiThread
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (result is AccountSignInResult.Success) {
                     password.input.setText("")
                     openMain()
                 } else {
                     setBusy(false)
-                    status.setText(denial?.deviceLinkMessage() ?: result.messageResource())
+                    status.setText(result.messageResource())
                 }
             }
         }, "account-sign-in").start()
     }
 
     private fun openMain() {
+        if (isFinishing || isDestroyed) return
         startActivity(Intent(this, MainActivity::class.java))
         finish()
     }

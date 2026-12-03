@@ -1,7 +1,10 @@
 package com.niknolig.defense
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.util.Base64
+import org.niknolig.devicelink.AppAreaClaim
 
 /** Persists only the refresh token, AES-GCM sealed under a non-exportable Keystore key private to this app. */
 internal class RefreshTokenStore(context: Context, alias: String) {
@@ -34,34 +37,63 @@ internal class RefreshTokenStore(context: Context, alias: String) {
 internal object AccountSession {
     private const val KEY_ALIAS = "niknolig_defense_account_session_v1"
 
-    @Volatile
+    private val lock = Any()
+    private var generation = 0L
     private var accessToken: String? = null
 
-    fun token(): String? = accessToken
+    fun token(): String? = synchronized(lock) {
+        accessToken?.takeIf(::isValidSessionToken) ?: run {
+            accessToken = null
+            null
+        }
+    }
 
-    fun hasStoredSession(context: Context): Boolean = RefreshTokenStore(context, KEY_ALIAS).load() != null
+    fun hasStoredSession(context: Context): Boolean = synchronized(lock) {
+        RefreshTokenStore(context, KEY_ALIAS).load() != null
+    }
 
     fun signIn(): AccountSignIn = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
 
+    fun beginAuthentication(): Long = synchronized(lock) { ++generation }
+
     /** Keeps the token for this process and stores the refresh token so the next start stays signed in. */
-    fun establish(context: Context, result: AccountSignInResult.Success) {
-        accessToken = result.accessToken
-        val store = RefreshTokenStore(context, KEY_ALIAS)
-        result.refreshToken?.let { runCatching { store.save(it) } } ?: store.clear()
+    fun establish(context: Context, result: AccountSignInResult.Success, attempt: Long): Boolean {
+        if (!isValidSessionToken(result.accessToken)) {
+            signIn().signOut(result.accessToken)
+            return false
+        }
+        val published = synchronized(lock) {
+            if (attempt != generation) {
+                false
+            } else {
+                val store = RefreshTokenStore(context, KEY_ALIAS)
+                result.refreshToken?.let { runCatching { store.save(it) } } ?: store.clear()
+                accessToken = result.accessToken
+                true
+            }
+        }
+        if (!published) signIn().signOut(result.accessToken)
+        return published
     }
 
     /**
      * Restores the stored session with a blocking network call (run off the main thread). A rejected refresh token
      * ends the stored session; transport and server failures keep it so a later start can retry.
      */
-    fun restore(context: Context): AccountSignInResult {
+    fun restore(context: Context, attempt: Long): AccountSignInResult {
+        if (synchronized(lock) { attempt != generation }) return AccountSignInResult.Failed
         token()?.let { return AccountSignInResult.Success(it) }
         val store = RefreshTokenStore(context, KEY_ALIAS)
         val stored = store.load() ?: return AccountSignInResult.InvalidCredentials
         val result = signIn().refresh(stored)
         when (result) {
-            is AccountSignInResult.Success -> establish(context, result)
-            AccountSignInResult.InvalidCredentials -> store.clear()
+            is AccountSignInResult.Success -> {
+                if (!establish(context, result, attempt)) {
+                    clearIfCurrent(context, attempt)
+                    return AccountSignInResult.Failed
+                }
+            }
+            AccountSignInResult.InvalidCredentials -> clearIfCurrent(context, attempt)
             else -> Unit
         }
         return result
@@ -69,14 +101,40 @@ internal object AccountSession {
 
     /** Forgets the session locally right away; the server-side revocation is best effort (run off the main thread). */
     fun end(context: Context) {
-        val previous = accessToken
-        accessToken = null
-        RefreshTokenStore(context, KEY_ALIAS).clear()
+        val previous = synchronized(lock) {
+            generation++
+            accessToken.also {
+                accessToken = null
+                RefreshTokenStore(context, KEY_ALIAS).clear()
+            }
+        }
         if (previous != null) signIn().signOut(previous)
     }
 
     /** Drops only the in-memory token, e.g. when the backend rejected it; the refresh token can renew it. */
-    fun expire() {
+    fun expire() = synchronized(lock) {
+        generation++
         accessToken = null
     }
+
+    private fun clearIfCurrent(context: Context, attempt: Long) = synchronized(lock) {
+        if (attempt == generation) {
+            accessToken = null
+            RefreshTokenStore(context, KEY_ALIAS).clear()
+        }
+    }
+
+    private fun isValidSessionToken(token: String): Boolean = runCatching {
+        AppAreaClaim.require(token, DeviceLinkProfile.APP_AREA, System.currentTimeMillis() / 1000)
+    }.isSuccess
+}
+
+internal fun Activity.requireAccountSession(): Boolean {
+    if (AccountSession.token() != null) return true
+    startActivity(
+        Intent(this, LoginActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+    finish()
+    return false
 }

@@ -10,6 +10,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_main)
 
         findViewById<Button>(R.id.support_contact_button).setOnClickListener {
@@ -42,6 +43,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing || isDestroyed) return
         // Every feature behind this screen requires a signed-in session.
         if (AccountSession.token() == null) {
             openLogin()
