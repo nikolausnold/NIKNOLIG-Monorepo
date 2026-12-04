@@ -7,8 +7,6 @@ import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.provider.Settings
 import java.io.File
-import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.WeakHashMap
@@ -31,9 +29,6 @@ internal object AndroidSecurityDiagnostics {
         } else {
             null
         }
-        val patchAgeDays = patch?.let {
-            runCatching { ChronoUnit.DAYS.between(LocalDate.parse(it), LocalDate.now()) }.getOrNull()
-        }
         val adbEnabled = runCatching {
             Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
         }.getOrNull()
@@ -45,7 +40,6 @@ internal object AndroidSecurityDiagnostics {
             securityPatch = patch,
             secureScreenLock = secureScreenLock,
             debuggableBuild = debuggableBuild,
-            securityPatchAgeDays = patchAgeDays,
             adbEnabled = adbEnabled,
             testKeysBuild = testKeys,
             suBinaryPresent = suPresent,

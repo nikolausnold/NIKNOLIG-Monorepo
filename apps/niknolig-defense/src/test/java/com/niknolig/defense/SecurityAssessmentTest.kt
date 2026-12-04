@@ -1,5 +1,6 @@
 package com.niknolig.defense
 
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -64,7 +65,6 @@ class SecurityAssessmentTest {
             securityPatch = "2024-01-05",
             secureScreenLock = true,
             debuggableBuild = false,
-            securityPatchAgeDays = 400,
             adbEnabled = true,
             testKeysBuild = false,
             suBinaryPresent = true,
@@ -93,5 +93,25 @@ class SecurityAssessmentTest {
                 DeviceLinkProfile.statusReport(listOf(finding)),
             )
         }
+    }
+
+    @Test
+    fun considersPatchAgeByCalendarMonthsAcrossLeapYear() {
+        val facts = SecurityFacts(
+            androidRelease = "15",
+            sdkLevel = 35,
+            securityPatch = "2023-03-05",
+            secureScreenLock = true,
+            debuggableBuild = false,
+        )
+
+        assertEquals(
+            emptyList<SecurityFinding>(),
+            SecurityAssessment.findings(facts, LocalDate.parse("2024-03-05")),
+        )
+        assertEquals(
+            listOf(SecurityFinding.SECURITY_PATCH_OUTDATED),
+            SecurityAssessment.findings(facts, LocalDate.parse("2024-03-06")),
+        )
     }
 }
