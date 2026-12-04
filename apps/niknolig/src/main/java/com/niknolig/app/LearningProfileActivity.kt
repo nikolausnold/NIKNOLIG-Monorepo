@@ -27,6 +27,7 @@ class LearningProfileActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_learning_profile)
 
         learningEnabledSwitch = findViewById(R.id.learning_enabled_switch)
@@ -48,6 +49,7 @@ class LearningProfileActivity : Activity() {
                 STYLE_DETAILED -> R.id.response_style_detailed
                 else -> R.id.response_style_concise
             }
+
         )
 
         learningEnabledSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -79,6 +81,11 @@ class LearningProfileActivity : Activity() {
 
         updateResponsePreview(responseStyleGroup.checkedRadioButtonId)
         updateLearningControls()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!requireAccountSession()) return
     }
 
     private fun updateLearningControls() {
