@@ -1295,3 +1295,18 @@ otherwise they are absent. Only `niknolig-defense` tokens are accepted.
 - Google OAuth token-endpoint failures (e.g. `invalid_grant`) count as "Play unavailable", never as
   a purchase rejection, so a credential outage cannot revoke valid purchases.
 - `/health/ready` runs all probes under one 4 s deadline (container probe budget: 5 s).
+
+## Memory Engine / Elektro-Engel (`MEMORY_ENABLED=1`)
+
+- `memory_api.py` mounts `/v1/memory` (consent, remember, recall/list, update, forget, forget-all) and
+  `/v1/ai/memory-assist` (real Workers AI call with recalled memory; needs `AI_ENABLED=1`).
+- Memory is scoped to the verified JWT subject and app area (`niknolig` / `niknolig-defense`); the two
+  areas can never read each other's records. Every operation requires explicit consent
+  (`PUT /v1/memory/consent`), proven by the `X-Memory-Consent` receipt header (only its hash is stored).
+- `DELETE /v1/memory/consent` withdraws consent and erases all records in one transaction; records
+  also expire (hourly janitor). Content is AES-256-GCM encrypted at rest (`MEMORY_ENCRYPTION_KEY_FILE`,
+  32 bytes, hex or base64) with owner/id bound as AAD.
+- Schema `006_memory_engine` is applied with `--approve-memory-schema` (or `APPROVE_MEMORY_SCHEMA=1`)
+  after 005; `/health/ready` probes the store. Invalid configuration disables the feature (fail closed).
+- Status: implemented and tested locally (incl. real PostgreSQL). Not verified live; production
+  release still depends on SecurityChain-P0 approval, secrets and provider approval.

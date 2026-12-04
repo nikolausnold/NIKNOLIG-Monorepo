@@ -17,6 +17,7 @@ DEVICE_API = "002_device_api"
 ENTITLEMENTS = "003_defense_entitlements"
 ENTITLEMENTS_REVOCATION = "004_defense_entitlements_revocation"
 HARDSHIP_ACCESS = "005_defense_hardship_access"
+MEMORY_ENGINE = "006_memory_engine"
 # Checksum of 003 as first released in #230 (it already contained the 004 columns); #232 slimmed
 # 003 and moved those columns into 004. Databases that applied the first release keep working.
 LEGACY_ENTITLEMENTS_CHECKSUM = "4304c1b8411980a1416815bf6e6e691ddecee20b90bada22368235bf64ae133f"
@@ -30,6 +31,54 @@ ALTER TABLE defense_entitlements
             AND (purchase_token IS NULL OR purchased_at IS NOT NULL));
 """
 ENTITLEMENT_TABLES = ("defense_entitlements", "defense_hardship_access")
+MEMORY_TABLES = ("memory_consents", "memory_records")
+_MEMORY_APP_CHECK = "CHECK (app = ANY (ARRAY['niknolig'::text, 'niknolig-defense'::text]))"
+_MEMORY_SUBJECT_CHECK = "CHECK (length(subject) >= 1 AND length(subject) <= 128)"
+MEMORY_COLUMNS = {
+    ("memory_consents", "app"): ("text", "NO", "NO"),
+    ("memory_consents", "subject"): ("text", "NO", "NO"),
+    ("memory_consents", "receipt_hash"): ("bytea", "YES", "NO"),
+    ("memory_consents", "granted_at"): ("timestamptz", "NO", "NO"),
+    ("memory_consents", "expires_at"): ("timestamptz", "NO", "NO"),
+    ("memory_consents", "revoked_at"): ("timestamptz", "YES", "NO"),
+    ("memory_records", "id"): ("uuid", "NO", "NO"),
+    ("memory_records", "app"): ("text", "NO", "NO"),
+    ("memory_records", "subject"): ("text", "NO", "NO"),
+    ("memory_records", "kind"): ("text", "NO", "NO"),
+    ("memory_records", "content_encrypted"): ("bytea", "NO", "NO"),
+    ("memory_records", "created_at"): ("float8", "NO", "NO"),
+    ("memory_records", "updated_at"): ("float8", "NO", "NO"),
+    ("memory_records", "expires_at"): ("float8", "NO", "NO"),
+}
+MEMORY_CONSTRAINTS = {
+    ("memory_consents", "memory_consents_pkey"): ("p", "PRIMARY KEY (app, subject)"),
+    ("memory_consents", "memory_consents_app_check"): ("c", _MEMORY_APP_CHECK),
+    ("memory_consents", "memory_consents_subject_check"): ("c", _MEMORY_SUBJECT_CHECK),
+    ("memory_consents", "memory_consents_receipt_hash_check"):
+        ("c", "CHECK (receipt_hash IS NULL OR octet_length(receipt_hash) = 32)"),
+    ("memory_consents", "memory_consents_state"):
+        ("c", "CHECK ((revoked_at IS NULL) = (receipt_hash IS NOT NULL))"),
+    ("memory_consents", "memory_consents_window"): ("c", "CHECK (expires_at > granted_at)"),
+    ("memory_records", "memory_records_pkey"): ("p", "PRIMARY KEY (id)"),
+    ("memory_records", "memory_records_app_check"): ("c", _MEMORY_APP_CHECK),
+    ("memory_records", "memory_records_subject_check"): ("c", _MEMORY_SUBJECT_CHECK),
+    ("memory_records", "memory_records_kind_check"):
+        ("c", "CHECK (kind = ANY (ARRAY['preference'::text, 'fact'::text]))"),
+    ("memory_records", "memory_records_content_encrypted_check"):
+        ("c", "CHECK (octet_length(content_encrypted) >= 29 AND octet_length(content_encrypted) <= 4096)"),
+    ("memory_records", "memory_records_window"):
+        ("c", "CHECK (expires_at > created_at AND updated_at >= created_at)"),
+}
+MEMORY_INDEXES = {
+    "memory_consents_pkey":
+        "CREATE UNIQUE INDEX memory_consents_pkey ON public.memory_consents USING btree (app, subject)",
+    "memory_records_pkey":
+        "CREATE UNIQUE INDEX memory_records_pkey ON public.memory_records USING btree (id)",
+    "memory_records_owner_idx":
+        "CREATE INDEX memory_records_owner_idx ON public.memory_records USING btree (app, subject)",
+    "memory_records_expiry_idx":
+        "CREATE INDEX memory_records_expiry_idx ON public.memory_records USING btree (expires_at)",
+}
 HARDSHIP_COLUMNS = {
     ("defense_hardship_access", "account_id"): ("text", "NO", "NO"),
     ("defense_hardship_access", "started_at"): ("timestamptz", "NO", "NO"),
@@ -116,6 +165,7 @@ DEVICE_API_PRIVILEGES = {
     "defense_hardship_access": "SELECT, INSERT",
     "device_events": "SELECT, INSERT",
     "device_refresh_history": "SELECT, INSERT",
+    "memory_records": "SELECT, INSERT, UPDATE, DELETE",
     "device_challenges": "SELECT, INSERT, UPDATE, DELETE",
 }
 DEVICE_API_COLUMNS = {
@@ -344,9 +394,12 @@ def _check_records(records):
     entitlements = device + [(ENTITLEMENTS, checksum(ENTITLEMENTS))]
     legacy = device + [(ENTITLEMENTS, LEGACY_ENTITLEMENTS_CHECKSUM)]
     hardship = (HARDSHIP_ACCESS, checksum(HARDSHIP_ACCESS))
+    memory = (MEMORY_ENGINE, checksum(MEMORY_ENGINE))
     if records not in (baseline, contract, device, entitlements, entitlements + [revocation],
                        entitlements + [revocation, hardship],
-                       legacy, legacy + [revocation], legacy + [revocation, hardship]):
+                       entitlements + [revocation, hardship, memory],
+                       legacy, legacy + [revocation], legacy + [revocation, hardship],
+                       legacy + [revocation, hardship, memory]):
         raise RuntimeError("Unknown, incomplete or changed migration history")
 
 
@@ -354,7 +407,7 @@ def _entitlement_version(records):
     """3: final 003; 4: 003+004; 5: 003-005; 'legacy': first-release 003 that already holds the 004 columns."""
     if len(records) == 4 and records[3][1] == LEGACY_ENTITLEMENTS_CHECKSUM:
         return "legacy"
-    return {4: 3, 5: 4, 6: 5}.get(len(records), 0)
+    return {4: 3, 5: 4, 6: 5, 7: 5}.get(len(records), 0)
 
 
 def _constraint_checks(expected, message):
@@ -377,7 +430,7 @@ def _constraint_checks(expected, message):
         raise RuntimeError(message)
 
 
-def _contract_checks(applied, device_api_applied=False, entitlements_version=0):
+def _contract_checks(applied, device_api_applied=False, entitlements_version=0, memory_applied=False):
     rows = yield (
         "SELECT name, to_regclass('public.' || name) IS NOT NULL FROM "
         "(VALUES ('device_installations'), ('device_links')) AS objects(name)"
@@ -425,6 +478,7 @@ def _contract_checks(applied, device_api_applied=False, entitlements_version=0):
         yield from _device_api_schema_checks()
     if entitlements_version:
         yield from _entitlement_schema_checks(entitlements_version)
+    yield from _memory_schema_checks(required=memory_applied)
 
 
 def _entitlement_schema_checks(version=None):
@@ -572,6 +626,45 @@ def _device_api_schema_checks():
         raise RuntimeError("Required device API indexes have drifted")
 
 
+def _memory_schema_checks(required):
+    rows = yield (
+        "SELECT to_regclass('public.memory_consents') IS NOT NULL, "
+        "to_regclass('public.memory_records') IS NOT NULL"
+    )
+    if rows != [(True, True)]:
+        if required or rows != [(False, False)]:
+            raise RuntimeError("Required memory tables have drifted")
+        return
+    columns = yield (
+        "SELECT c.relname, a.attname, t.typname, CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
+        "CASE WHEN a.attidentity = 'a' THEN 'YES' ELSE 'NO' END "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "JOIN pg_attribute a ON a.attrelid = c.oid JOIN pg_type t ON t.oid = a.atttypid "
+        "WHERE n.nspname = 'public' AND c.relname IN ('memory_consents', 'memory_records') "
+        "AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped"
+    )
+    if {(t, c): (u, n, i) for t, c, u, n, i in columns} != MEMORY_COLUMNS:
+        raise RuntimeError("Required memory columns have drifted")
+    constraints = yield (
+        "SELECT r.relname, c.conname, c.contype, pg_get_constraintdef(c.oid, true) "
+        "FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid "
+        "JOIN pg_namespace n ON n.oid = r.relnamespace "
+        "WHERE n.nspname = 'public' AND r.relname IN ('memory_consents', 'memory_records') "
+        "AND c.convalidated AND NOT c.condeferrable AND NOT c.condeferred"
+    )
+    if {(t, n): (k, d) for t, n, k, d in constraints} != MEMORY_CONSTRAINTS:
+        raise RuntimeError("Required memory constraints have drifted")
+    indexes = yield (
+        "SELECT idx.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+        "JOIN pg_class idx ON idx.oid = i.indexrelid JOIN pg_class tab ON tab.oid = i.indrelid "
+        "JOIN pg_namespace n ON n.oid = tab.relnamespace WHERE n.nspname = 'public' "
+        "AND tab.relname IN ('memory_consents', 'memory_records') "
+        "AND i.indisvalid AND i.indisready AND i.indimmediate"
+    )
+    if dict(indexes) != MEMORY_INDEXES:
+        raise RuntimeError("Required memory indexes have drifted")
+
+
 def _readiness_checks():
     if (yield "SELECT 1") != [(1,)]:
         raise RuntimeError("Database probe failed")
@@ -579,7 +672,8 @@ def _readiness_checks():
     _check_records(records)
     yield from _constraint_checks(LEDGER_CONSTRAINTS, "Migration ledger invariants have drifted")
     entitlements_version = _entitlement_version(records)
-    yield from _contract_checks(len(records) >= 2, len(records) >= 3, entitlements_version)
+    yield from _contract_checks(len(records) >= 2, len(records) >= 3, entitlements_version,
+                                len(records) >= 7)
 
 
 def _run_checks(connection, checks):
@@ -771,7 +865,7 @@ def _device_api_effective_privilege_checks(*, require_complete=True):
         table: {"select", "insert", "update", "delete"} & {
             word.strip().lower() for word in DEVICE_API_PRIVILEGES.get(table, "SELECT, INSERT, UPDATE").split(",")
         }
-        for table in DEVICE_API_TABLES + ENTITLEMENT_TABLES
+        for table in DEVICE_API_TABLES + ENTITLEMENT_TABLES + MEMORY_TABLES
     }
     for (name, kind, can_select, can_insert, can_update, can_delete,
          can_admin, extra_column_privilege) in rows:
@@ -803,6 +897,12 @@ def check_entitlements_ready(connection):
     _run_checks(connection, _entitlement_schema_checks())
 
 
+def check_memory_ready(connection):
+    """Runtime probe for the memory API: dedicated login, role privileges, schema 006."""
+    check_device_api_ready(connection)
+    _run_checks(connection, _memory_schema_checks(required=True))
+
+
 def _configure_device_api_role(connection, secret_path):
     """Least-privilege login for the device API; refuses pre-existing privileged roles."""
     if not secret_path:
@@ -827,8 +927,8 @@ def _configure_device_api_role(connection, secret_path):
     connection.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role))
     present = {row[0] for row in connection.execute(
         "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace "
-        "AND relname = ANY(%s)", (list(ENTITLEMENT_TABLES),)).fetchall()}
-    for table in DEVICE_API_TABLES + tuple(t for t in ENTITLEMENT_TABLES if t in present):
+        "AND relname = ANY(%s)", (list(ENTITLEMENT_TABLES + MEMORY_TABLES),)).fetchall()}
+    for table in DEVICE_API_TABLES + tuple(t for t in ENTITLEMENT_TABLES + MEMORY_TABLES if t in present):
         connection.execute(sql.SQL("REVOKE ALL ON public.{} FROM {}").format(
             sql.Identifier(table), role))
         privileges = DEVICE_API_PRIVILEGES.get(table, "SELECT, INSERT, UPDATE")
@@ -839,7 +939,7 @@ def _configure_device_api_role(connection, secret_path):
 
 def migrate(connection, *, approve_contract=False, health_secret_path=None,
             approve_device_api=False, device_api_secret_path=None,
-            approve_entitlements=False):
+            approve_entitlements=False, approve_memory=False):
     with connection.transaction():
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
         connection.execute(migration_text(BASELINE))
@@ -882,6 +982,12 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
             if len(records) == 5:
                 _apply_script(connection, HARDSHIP_ACCESS)
                 records = _records(connection)
+        if approve_memory:
+            if len(records) < 6:
+                raise RuntimeError("Memory schema requires the entitlement schema (003-005)")
+            if len(records) == 6:
+                _apply_script(connection, MEMORY_ENGINE)
+                records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)
         if len(records) >= 3:
@@ -906,6 +1012,10 @@ def main():
         "--approve-entitlements-schema", action="store_true",
         help="Apply 003-005 (Defense trial/purchase entitlements, revocation, hardship access) after 002",
     )
+    parser.add_argument(
+        "--approve-memory-schema", action="store_true",
+        help="Apply 006 (consent-gated, encrypted Elektro-Engel memory) after 005; requires release approval",
+    )
     args = parser.parse_args()
     try:
         with database.connect() as connection:
@@ -917,6 +1027,8 @@ def main():
                 or os.environ.get("APPROVE_DEVICE_API_SCHEMA") == "1",
                 approve_entitlements=args.approve_entitlements_schema
                 or os.environ.get("APPROVE_ENTITLEMENTS_SCHEMA") == "1",
+                approve_memory=args.approve_memory_schema
+                or os.environ.get("APPROVE_MEMORY_SCHEMA") == "1",
                 device_api_secret_path=_nonempty_file(os.environ.get("DEVICE_API_DB_PASSWORD_FILE")),
             )
     except Exception:

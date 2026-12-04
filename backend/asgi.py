@@ -16,6 +16,7 @@ import ai_runtime
 import database
 import device_api
 import entitlements
+import memory_api
 from migrate import check_health_ready_async
 from support_http import (
     MAX_SUPPORT_BODY_BYTES, SUPPORT_READ_TIMEOUT_SECONDS,
@@ -113,6 +114,9 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
                 device_store = getattr(application.state, "device_store", None)
                 if device_store is not None:
                     await device_store.call_bounded(device_store.ping)
+                memory_store = getattr(application.state, "memory_store", None)
+                if memory_store is not None:
+                    await memory_store.ping_bounded()
                 entitlement_store = getattr(application.state, "entitlement_store", None)
                 if entitlement_store is not None:
                     ping = getattr(entitlement_store, "ping_bounded", None)
@@ -177,6 +181,7 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
 
     device_api.install_from_environment(application)
     entitlements.install_from_environment(application)
+    memory_api.install_from_environment(application, support=support)
     return application
 
 

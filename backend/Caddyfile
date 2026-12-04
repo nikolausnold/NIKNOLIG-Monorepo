@@ -61,6 +61,15 @@ https://{$BACKEND_HOSTNAME} {
 			}
 		}
 	}
+	@memory path /v1/memory /v1/memory/* /v1/ai/memory-assist
+	handle @memory {
+		reverse_proxy api:8000 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 20s
+			}
+		}
+	}
 	handle {
 		respond 404
 	}
