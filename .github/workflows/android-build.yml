@@ -30,7 +30,7 @@ jobs:
         run: |
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5; do
             refresh=()
             if (( attempt > 1 )); then refresh=(--refresh-dependencies); fi
             if ./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug --no-daemon "${refresh[@]}" >"$log" 2>&1; then
@@ -40,11 +40,11 @@ jobs:
               status=$?
               cat "$log"
             fi
-            if (( attempt == 3 )) || ! grep -Eq "(Plugin \[id: 'org\.jetbrains\.kotlin\.android', version: '[^']+'(, apply: false)?\] was not found in any of the following sources|could not resolve plugin artifact 'org\.jetbrains\.kotlin\.android:org\.jetbrains\.kotlin\.android\.gradle\.plugin:[^']+')" "$log"; then
+            if (( attempt == 5 )) || ! grep -Eq "(Plugin \[id: 'org\.jetbrains\.kotlin\.android', version: '[^']+'(, apply: false)?\] was not found in any of the following sources|could not resolve plugin artifact 'org\.jetbrains\.kotlin\.android:org\.jetbrains\.kotlin\.android\.gradle\.plugin:[^']+')" "$log"; then
               exit "$status"
             fi
-            echo "::warning::Kotlin Android plugin resolution failed; retrying Gradle ($attempt/3)."
-            sleep 10
+            echo "::warning::Kotlin Android plugin resolution failed; retrying Gradle ($attempt/5)."
+            sleep $((attempt * 20))
           done
       - name: Run unit tests
         run: ./gradlew :electro-engel-core:test :support-core:test :device-link-core:test :niknolig:testDebugUnitTest :niknolig-defense:testDebugUnitTest --no-daemon
@@ -184,7 +184,7 @@ jobs:
         run: |
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5; do
             refresh=()
             if (( attempt > 1 )); then refresh=(--refresh-dependencies); fi
             if ./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug \
@@ -201,11 +201,11 @@ jobs:
               status=$?
               cat "$log"
             fi
-            if (( attempt == 3 )) || ! grep -Eq "could not resolve plugin artifact 'org\.jetbrains\.kotlin\.android:org\.jetbrains\.kotlin\.android\.gradle\.plugin:[^']+'|Plugin \[id: 'org\.jetbrains\.kotlin\.android'" "$log"; then
+            if (( attempt == 5 )) || ! grep -Eq "could not resolve plugin artifact 'org\.jetbrains\.kotlin\.android:org\.jetbrains\.kotlin\.android\.gradle\.plugin:[^']+'|Plugin \[id: 'org\.jetbrains\.kotlin\.android'" "$log"; then
               exit "$status"
             fi
-            echo "::warning::Kotlin Android plugin resolution failed; retrying Gradle ($attempt/3)."
-            sleep 10
+            echo "::warning::Kotlin Android plugin resolution failed; retrying Gradle ($attempt/5)."
+            sleep $((attempt * 20))
           done
       - name: Start Android 17 emulator
         run: |
