@@ -27,10 +27,11 @@ class SystemUpdatesTests(unittest.TestCase):
         self.registry = json.loads(DEFAULT_REGISTRY.read_text(encoding="utf-8"))
         self.entries = validate_registry(self.registry)
 
-    def test_curated_registry_includes_the_known_ios_source(self):
+    def test_curated_registry_has_known_sources_and_onboarded_ios(self):
         self.assertTrue(DEFAULT_REGISTRY.is_absolute())
         sources = {entry["id"]: entry for entry in self.entries}
         self.assertEqual("nikolausnold/NIKNOLIG-Monorepo", sources["monorepo"]["repository"])
+        self.assertEqual("nikolausnold/-NIKNOLIG-Defense-Website", sources["niknolig-defense"]["repository"])
         self.assertEqual("3c4d6618a61604f6433639151e741371491a5f0d", sources["niknolig"]["baseline"])
         self.assertEqual("5f0f385089bc27347eacd282c13a546eb4511da2", sources["niknolig-defense"]["baseline"])
         self.assertEqual("external", sources["ios"]["kind"])
@@ -69,6 +70,7 @@ class SystemUpdatesTests(unittest.TestCase):
             lambda data: data["repositories"].pop(0),
             lambda data: data["repositories"][0].update(repository="nikolausnold/other"),
             lambda data: data["repositories"][3].update(repository="other/fake-ios"),
+            lambda data: data["repositories"][3].update(baseline="not-a-sha"),
             lambda data: data["repositories"][1].update(kind="automatic"),
         ]
         for mutation in mutations:
@@ -84,13 +86,13 @@ class SystemUpdatesTests(unittest.TestCase):
         })
         self.assertEqual(5, len(validate_registry(self.registry)))
 
-    def test_report_checks_the_registered_ios_repository_against_its_baseline(self):
+    def test_report_compares_external_repositories_including_ios(self):
         reader = MagicMock()
-        baseline = self.entries[1]["baseline"]
+        niknolig_baseline = self.entries[1]["baseline"]
         ios_baseline = self.entries[3]["baseline"]
         reader.head.side_effect = [
             ("main", HEAD),
-            ("release", baseline),
+            ("release", niknolig_baseline),
             ("main", HEAD),
             ("main", ios_baseline),
         ]

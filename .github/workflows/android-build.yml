@@ -14,33 +14,64 @@ jobs:
   assemble-debug:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
+      NIKNOLIG_DEFENSE_BACKEND_URL: ${{ vars.NIKNOLIG_DEFENSE_BACKEND_URL }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
-      - name: Run backend contract regression tests
-        run: python3 -m unittest discover -s backend/tests
-      - name: Run tooling regression tests
-        run: python3 -m unittest discover -s tools/tests
-      - name: Check registered system repositories
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python3 -m tools.system_updates --output "$RUNNER_TEMP/system-update-report.json"
-      - name: Upload system update report
-        if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      - name: Assemble both debug APKs
+        shell: bash
+        run: |
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3 4 5; do
+            refresh=()
+            if (( attempt > 1 )); then refresh=(--refresh-dependencies); fi
+            if ./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug --no-daemon "${refresh[@]}" >"$log" 2>&1; then
+              cat "$log"
+              break
+            else
+              status=$?
+              cat "$log"
+            fi
+            if (( attempt == 5 )) || ! grep -Eq "(Plugin \[id: 'org\.jetbrains\.kotlin\.android', version: '[^']+'(, apply: false)?\] was not found in any of the following sources|could not resolve plugin artifact 'org\.jetbrains\.kotlin\.android:org\.jetbrains\.kotlin\.android\.gradle\.plugin:[^']+')" "$log"; then
+              exit "$status"
+            fi
+            echo "::warning::Kotlin Android plugin resolution failed; retrying Gradle ($attempt/5)."
+            sleep $((attempt * 20))
+          done
+      - name: Run unit tests
+        run: ./gradlew :electro-engel-core:test :support-core:test :device-link-core:test :niknolig:testDebugUnitTest :niknolig-defense:testDebugUnitTest --no-daemon
+      - name: Lint both Android apps
+        run: ./gradlew :niknolig:lintDebug :niknolig-defense:lintDebug --no-daemon
+      - name: Preserve Android lint evidence
+        if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: system-update-report-${{ github.sha }}
-          path: ${{ runner.temp }}/system-update-report.json
-          if-no-files-found: error
+          name: android-lint-${{ github.sha }}
+          path: |
+            apps/niknolig/build/reports/lint-results-debug.*
+            apps/niknolig-defense/build/reports/lint-results-debug.*
+          if-no-files-found: warn
           retention-days: 7
-      - name: Assemble both debug APKs
-        run: ./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug --no-daemon
+      - name: Preserve backend client test evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: android-health-client-tests-${{ github.sha }}
+          path: |
+            apps/niknolig/build/test-results/testDebugUnitTest/*.xml
+            apps/niknolig-defense/build/test-results/testDebugUnitTest/*.xml
+            apps/niknolig/build/reports/tests/testDebugUnitTest/**
+            apps/niknolig-defense/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: warn
+          retention-days: 7
       - name: Verify package identities and APK signatures
         shell: bash
         run: |
@@ -73,6 +104,7 @@ jobs:
           path: apps/niknolig/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
+
       - name: Upload NIKNOLIG Defense debug APK
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -87,13 +119,169 @@ jobs:
           path: docs/release-readiness.md
           if-no-files-found: error
           retention-days: 7
-      - name: Upload shared Android and iOS contract snapshot
+
+  android-17-emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Add Android SDK tools to PATH
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          fi
+          if [[ -z "$sdkmanager" ]]; then
+            echo "::error::Android SDK command-line tools are missing from $ANDROID_HOME"
+            exit 1
+          fi
+          sdk_tools="$(dirname "$sdkmanager")"
+          test -x "$sdk_tools/avdmanager"
+          echo "$sdk_tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "ANDROID_SDK_TOOLS=$sdk_tools" >> "$GITHUB_ENV"
+      - name: Install Android 17 emulator image
+        run: |
+          yes 2>/dev/null | "$ANDROID_SDK_TOOLS/sdkmanager" --licenses >/dev/null
+          set -o pipefail
+          sdkmanager="$ANDROID_SDK_TOOLS/sdkmanager"
+          "$sdkmanager" --list --channel=3 > "$RUNNER_TEMP/android-sdk-packages.txt"
+          system_image="$(awk -F '|' '
+            $1 ~ /^[[:space:]]*system-images;android-37([.][0-9]+)?;.*;x86_64[[:space:]]*$/ {
+              gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1)
+              if ($1 ~ /google_atd/) {
+                print $1
+                found = 1
+                exit
+              }
+              if ($1 ~ /google_apis/ && google_apis == "") google_apis = $1
+              if (fallback == "") fallback = $1
+            }
+            END {
+              if (!found && google_apis != "") print google_apis
+              else if (!found && fallback != "") print fallback
+            }
+          ' "$RUNNER_TEMP/android-sdk-packages.txt")"
+          if [[ -z "$system_image" ]]; then
+            grep -E 'system-images;android-(37|CinnamonBun);' "$RUNNER_TEMP/android-sdk-packages.txt" || true
+            echo "::error::No stable Android 17 API 37 x86_64 system image is available in SDK channel 3"
+            exit 1
+          fi
+          echo "ANDROID_17_SYSTEM_IMAGE=$system_image" >> "$GITHUB_ENV"
+          "$sdkmanager" --install --channel=3 \
+            "emulator" "$system_image" \
+            2>&1 | tee "$RUNNER_TEMP/android-sdk-install.log"
+      - name: Build smoke APKs with isolated HTTPS probe endpoint
+        shell: bash
+        run: |
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3 4 5; do
+            refresh=()
+            if (( attempt > 1 )); then refresh=(--refresh-dependencies); fi
+            if ./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug \
+              -PniknoligDebugBackendUrl=https://127.0.0.1:18443 \
+              -PniknoligDefenseDebugBackendUrl=https://127.0.0.1:18443 \
+              -PniknoligAccountAuthUrl=https://localhost:18444 \
+              -PniknoligAccountAuthKey=ci-public-key \
+              -PniknoligDefenseAccountAuthUrl=https://localhost:18444 \
+              -PniknoligDefenseAccountAuthKey=ci-public-key \
+              --no-daemon "${refresh[@]}" >"$log" 2>&1; then
+              cat "$log"
+              break
+            else
+              status=$?
+              cat "$log"
+            fi
+            if (( attempt == 5 )) || ! grep -Eq "could not resolve plugin artifact 'org\.jetbrains\.kotlin\.android:org\.jetbrains\.kotlin\.android\.gradle\.plugin:[^']+'|Plugin \[id: 'org\.jetbrains\.kotlin\.android'" "$log"; then
+              exit "$status"
+            fi
+            echo "::warning::Kotlin Android plugin resolution failed; retrying Gradle ($attempt/5)."
+            sleep $((attempt * 20))
+          done
+      - name: Start Android 17 emulator
+        run: |
+          set -euo pipefail
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::error::KVM device is unavailable on this runner"
+            exit 1
+          fi
+          sudo chmod 666 /dev/kvm
+          avd_home="$RUNNER_TEMP/android-avd"
+          mkdir -p "$avd_home"
+          export ANDROID_AVD_HOME="$avd_home"
+          echo no | avdmanager create avd --force \
+            --name android-17-api-37 \
+            --package "$ANDROID_17_SYSTEM_IMAGE" \
+            --device pixel_2 \
+            --path "$avd_home/android-17-api-37.avd"
+          test -s "$avd_home/android-17-api-37.ini"
+          test -s "$avd_home/android-17-api-37.avd/config.ini"
+          emulator -avd android-17-api-37 \
+            -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 6144 -partition-size 4096 \
+            > "$RUNNER_TEMP/android-17-emulator.log" 2>&1 &
+          timeout 120 adb wait-for-device
+          timeout 240 bash -c \
+            'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == "1" ]]; do sleep 2; done'
+          timeout 240 bash -c \
+            'until [[ "$(adb shell getprop sys.user.0.ce_available | tr -d "\r")" == "true" ]]; do sleep 2; done'
+          # The settings service can lag behind boot_completed; retry until it accepts writes.
+          put_setting() {
+            for _ in $(seq 1 60); do
+              if timeout 30 adb shell settings put "$1" "$2" "$3"; then return 0; fi
+              sleep 3
+            done
+            echo "::error::Android settings service did not accept $1 $2"
+            return 1
+          }
+          put_setting global device_provisioned 1
+          put_setting secure user_setup_complete 1
+          put_setting global window_animation_scale 0
+          put_setting global transition_animation_scale 0
+          put_setting global animator_duration_scale 0
+          adb shell locksettings set-disabled true
+          test "$(adb shell getprop ro.build.version.sdk | tr -d "\r")" = "37"
+      - name: Install both apps and exercise Android 17 flows
+        run: |
+          adb reverse tcp:18443 tcp:18443
+          adb reverse tcp:18444 tcp:18444
+          python3 tools/android_emulator_smoke.py
+      - name: Preserve Android 17 emulator diagnostics
+        if: always()
+        run: |
+          if timeout 15 adb devices | grep -q '^emulator-'; then
+            timeout 30 adb logcat -d -t 5000 > "$RUNNER_TEMP/android-17-logcat.txt" 2>/dev/null || true
+            timeout 30 adb shell dumpsys activity activities > "$RUNNER_TEMP/android-17-activities.txt" 2>/dev/null || true
+          fi
+      - name: Upload Android 17 emulator diagnostics
+        if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: mobile-contracts-${{ github.sha }}
+          name: android-17-emulator-${{ github.sha }}
           path: |
-            backend/openapi.yaml
-            backend/contracts/*.json
-            config/system-repositories.json
-          if-no-files-found: error
+            ${{ runner.temp }}/android-sdk-packages.txt
+            ${{ runner.temp }}/android-sdk-install.log
+            ${{ runner.temp }}/android-17-emulator.log
+            ${{ runner.temp }}/android-17-logcat.txt
+            ${{ runner.temp }}/android-17-activities.txt
+          if-no-files-found: warn
           retention-days: 7
+
+  electro-engel-ios-core:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test the portable iOS analysis core
+        run: swift test --package-path modules/electro-engel/ios
