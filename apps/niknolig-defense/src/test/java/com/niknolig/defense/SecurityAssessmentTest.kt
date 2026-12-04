@@ -20,7 +20,7 @@ class SecurityAssessmentTest {
                 SecurityFinding.NO_SECURE_SCREEN_LOCK,
                 SecurityFinding.DEBUGGABLE_BUILD,
             ),
-            SecurityAssessment.findings(facts),
+            SecurityAssessment.findings(facts, LocalDate.parse("2026-10-05")),
         )
     }
 
@@ -54,7 +54,7 @@ class SecurityAssessmentTest {
             debuggableBuild = false,
         )
 
-        assertEquals(emptyList<SecurityFinding>(), SecurityAssessment.findings(facts))
+        assertEquals(emptyList<SecurityFinding>(), SecurityAssessment.findings(facts, LocalDate.parse("2026-10-05")))
     }
 
     @Test
@@ -76,7 +76,7 @@ class SecurityAssessmentTest {
                 SecurityFinding.USB_DEBUGGING_ENABLED,
                 SecurityFinding.SU_BINARY_PRESENT,
             ),
-            SecurityAssessment.findings(facts),
+            SecurityAssessment.findings(facts, LocalDate.parse("2026-10-05")),
         )
     }
 
