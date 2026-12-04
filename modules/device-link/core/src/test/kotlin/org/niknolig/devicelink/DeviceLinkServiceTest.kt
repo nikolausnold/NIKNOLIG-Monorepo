@@ -267,11 +267,16 @@ class DeviceLinkServiceTest {
 
     @Test
     fun closedGateBlocksServiceCalls() {
-        val (svc, transport) = service(registered(), open = false)
+        val (svc, transport) = service(
+            registered(),
+            TransportResponse(200, mapOf("links" to emptyList<Any>())),
+            open = false,
+        )
+        assertTrue(svc.links().isEmpty())
         try {
-            svc.links(); fail()
+            svc.createPairing(); fail()
         } catch (_: DeviceLinkBlockedException) {
         }
-        assertTrue(transport.calls.isEmpty())
+        assertEquals(Triple("GET", "/v1/links", "a1"), transport.calls.single())
     }
 }

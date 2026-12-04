@@ -46,6 +46,7 @@ class TasksActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_tasks)
         input = findViewById(R.id.task_input)
         status = findViewById(R.id.task_status)
@@ -58,6 +59,11 @@ class TasksActivity : Activity() {
         }
         findViewById<Button>(R.id.tasks_close_button).setOnClickListener { finish() }
         render(repository.list())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!requireAccountSession()) return
     }
 
     private fun addTask() {

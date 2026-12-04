@@ -33,6 +33,12 @@
     <string name="device_status_permissions_unexpected">Unerwartete Berechtigungen deklariert: %1$s</string>
     <string name="device_status_pairing_heading">KOPPLUNG</string>
     <string name="device_status_not_paired">Nicht gekoppelt</string>
+    <string name="device_status_link_state_loading">Kopplungsstatus wird abgerufen …</string>
+    <string name="device_status_link_state_unknown">Verbindungsstatus nicht verfügbar</string>
+    <plurals name="device_status_active_links">
+        <item quantity="one">%1$d aktive Kopplung</item>
+        <item quantity="other">%1$d aktive Kopplungen</item>
+    </plurals>
     <string name="device_status_pairing_blocked">Kopplung ist gesperrt, bis alle %1$d Sicherheitsfreigaben schriftlich vorliegen. Es werden keine Geräte gesucht und keine Daten übertragen.</string>
     <string name="device_status_pair_button">Kopplung: Voraussetzungen anzeigen</string>
     <string name="device_status_pairing_dialog_title">Kopplung noch gesperrt</string>

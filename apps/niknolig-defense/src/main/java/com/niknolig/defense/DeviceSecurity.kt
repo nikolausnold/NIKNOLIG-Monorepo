@@ -31,10 +31,15 @@ internal class ConnectionLog(private val persistence: TextPersistence) {
     }
 
     private fun readState(): ConnectionState {
+        val stored = persistence.read()
+        if (stored == null) {
+            historyComplete = !historyIncomplete
+            return ConnectionState(null, emptyList(), historyComplete)
+        }
         var success: Long? = null
         var storedCompleteness: Boolean? = null
         val failures = mutableListOf<ConnectionFailure>()
-        persistence.read().orEmpty().lineSequence().forEach { line ->
+        stored.lineSequence().forEach { line ->
             val parts = line.split('|')
             when (parts.getOrNull(0)) {
                 "I" -> storedCompleteness = when (parts.getOrNull(1)) {

@@ -28,12 +28,46 @@ import org.niknolig.devicelink.DeviceLinkException
 import org.niknolig.devicelink.DeviceLinkNetworkException
 import org.niknolig.devicelink.DeviceLinkNotRegisteredException
 import org.niknolig.devicelink.DeviceLinkProtocolException
+import org.niknolig.devicelink.DeviceLinkGate
+import org.niknolig.devicelink.DeviceLinkService
 import org.niknolig.devicelink.DeviceSession
 import org.niknolig.devicelink.DeviceSigner
+import org.niknolig.devicelink.HttpsTransport
 import org.niknolig.devicelink.Json
 import org.niknolig.devicelink.LinkStateStore
 
 private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+
+internal fun deviceLinkPairingGate(): PairingGate {
+    val securityGate = PairingGate.evaluate()
+    return if (BuildConfig.DEVICE_LINK_P0_APPROVED) securityGate
+    else PairingGate.Blocked(
+        ((securityGate as? PairingGate.Blocked)?.blockers.orEmpty() +
+            PairingBlocker.SECURITYCHAIN_P0_NOT_APPROVED).distinct(),
+    )
+}
+
+internal fun deviceLinkGate() = DeviceLinkGate(deviceLinkPairingGate() == PairingGate.Open)
+
+internal fun Context.activeDeviceLinkCount(): Int? = runCatching {
+    val store = PrefsLinkStateStore(applicationContext, DeviceLinkProfile.STATE_KEY_ALIAS)
+    if (store.deviceId() == null) return@runCatching 0
+    val gate = deviceLinkGate()
+    val signer = if (gate.isOpen) {
+        DeviceKeys.open(applicationContext, DeviceLinkProfile.DEVICE_KEY_ALIAS)
+    } else {
+        object : DeviceSigner {
+            override val publicKey = ByteArray(0)
+            override fun sign(message: ByteArray): ByteArray = error("Signing is disabled for status checks.")
+        }
+    }
+    DeviceLinkService(
+        gate,
+        HttpsTransport(BuildConfig.BACKEND_BASE_URL),
+        signer,
+        store,
+    ).links().count { it.state == "active" }
+}.getOrNull()
 
 /** Device identity key. Device keys must remain non-exportable in Android Keystore. */
 internal interface DeviceKey : DeviceSigner {

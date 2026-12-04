@@ -83,7 +83,8 @@ class DeviceLinkService(
         call("POST", "/v1/pairings/${segment(pairingId)}/cancel", null, 200)
     }
 
-    fun links(): List<LinkInfo> = call("GET", "/v1/links", null, 200).list("links").map {
+    /** Existing links remain inspectable while pairing is gated off; this operation is read-only. */
+    fun links(): List<LinkInfo> = call("GET", "/v1/links", null, 200, requireGate = false).list("links").map {
         LinkInfo(it.str("linkId"), it.str("state"), it.str("expiresAt"), it.obj("peer")!!.toPeer())
     }
 
@@ -135,8 +136,14 @@ class DeviceLinkService(
         }
     }
 
-    private fun call(method: String, path: String, body: Map<String, Any?>?, expected: Int): Map<String, Any?> {
-        gate.require()
+    private fun call(
+        method: String,
+        path: String,
+        body: Map<String, Any?>?,
+        expected: Int,
+        requireGate: Boolean = true,
+    ): Map<String, Any?> {
+        if (requireGate) gate.require()
         val deviceId = store.deviceId() ?: throw DeviceLinkNotRegisteredException()
         var session = store.session() ?: synchronized(sessionRenewLock) { store.session() ?: openSession(deviceId) }
         var response = transport.request(method, path, session.accessToken, body)

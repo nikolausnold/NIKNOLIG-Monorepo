@@ -40,7 +40,9 @@ class DeviceStatusActivity : Activity() {
     private val log by lazy { connectionLog() }
     private lateinit var networkStatus: TextView
     private lateinit var lastConnection: TextView
+    private lateinit var pairingState: TextView
     private lateinit var checkButton: Button
+    private var pairingRefreshGeneration = 0L
     private val logListener = {
         runOnUiThread {
             if (::lastConnection.isInitialized && !isFinishing && !isDestroyed) showLastSuccess()
@@ -54,9 +56,11 @@ class DeviceStatusActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_device_status)
         networkStatus = findViewById(R.id.device_network_status)
         lastConnection = findViewById(R.id.device_last_connection)
+        pairingState = findViewById(R.id.device_pairing_state)
         checkButton = findViewById(R.id.device_check_button)
 
         findViewById<TextView>(R.id.device_app_status).text = getString(
@@ -73,7 +77,7 @@ class DeviceStatusActivity : Activity() {
                 getString(R.string.device_status_permissions_unexpected, permissions.joinToString())
             }
 
-        val gate = PairingGate.evaluate() as? PairingGate.Blocked
+        val gate = deviceLinkPairingGate() as? PairingGate.Blocked
         findViewById<TextView>(R.id.device_pairing_gate).text =
             getString(R.string.device_status_pairing_blocked, gate?.blockers?.size ?: 0)
         findViewById<Button>(R.id.device_pair_button).setOnClickListener { showPairingBlockers(gate) }
@@ -89,10 +93,12 @@ class DeviceStatusActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!requireAccountSession()) return
         if (::lastConnection.isInitialized) {
             showLastSuccess()
             log.addListener(logListener)
             ConnectionCheckCoordinator.observe(checkObserver)
+            refreshPairingState()
         }
     }
 
@@ -113,6 +119,25 @@ class DeviceStatusActivity : Activity() {
 
     private fun checkConnection() {
         ConnectionCheckCoordinator.start(applicationContext, BuildConfig.BACKEND_BASE_URL)
+    }
+
+    private fun refreshPairingState() {
+        val generation = ++pairingRefreshGeneration
+        pairingState.setText(R.string.device_status_link_state_loading)
+        Thread({
+            val activeLinks = activeDeviceLinkCount()
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed && generation == pairingRefreshGeneration) {
+                    pairingState.setText(
+                        when {
+                            activeLinks == null -> R.string.device_status_link_state_unknown
+                            activeLinks == 0 -> R.string.device_status_not_paired
+                            else -> getQuantityString(R.plurals.device_status_active_links, activeLinks, activeLinks)
+                        },
+                    )
+                }
+            }
+        }, "device-link-status").start()
     }
 
     private fun renderCheckState(state: ConnectionCheckState) {

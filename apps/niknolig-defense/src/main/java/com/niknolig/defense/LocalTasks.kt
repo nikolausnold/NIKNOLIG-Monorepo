@@ -67,6 +67,16 @@ internal class LocalTaskRepository(
         return save(current.filterNot { it.id == id })
     }
 
+    fun replaceAll(tasks: List<Pair<String, Boolean>>): TaskResult {
+        if (tasks.size > MAX_TASKS) return TaskResult.Failure(TaskError.LIMIT_REACHED)
+        val current = list()
+        val replacement = tasks.mapIndexed { index, (rawTitle, done) ->
+            val title = validate(rawTitle) ?: return TaskResult.Failure(titleError(rawTitle))
+            LocalTask(current.getOrNull(index)?.id ?: newId(), title, done)
+        }
+        return save(replacement)
+    }
+
     private fun update(id: String, change: (LocalTask) -> LocalTask): TaskResult {
         val current = list()
         if (current.none { it.id == id }) return TaskResult.Failure(TaskError.NOT_FOUND)

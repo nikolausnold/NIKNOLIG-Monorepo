@@ -11,7 +11,6 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import org.niknolig.devicelink.AppAreaClaim
-import org.niknolig.devicelink.DeviceLinkGate
 import org.niknolig.devicelink.DeviceLinkService
 import org.niknolig.devicelink.HttpsTransport
 
@@ -89,10 +88,10 @@ internal object DeviceRegistration {
      */
     fun ensureRegistered(context: Context, token: String): Boolean {
         val backend = BuildConfig.BACKEND_BASE_URL
-        if (!BuildConfig.DEVICE_LINK_P0_APPROVED || !backend.startsWith("https://", ignoreCase = true)) return false
+        if (!deviceLinkGate().isOpen || !backend.startsWith("https://", ignoreCase = true)) return false
         val store = PrefsLinkStateStore(context, DeviceLinkProfile.STATE_KEY_ALIAS)
         val service = DeviceLinkService(
-            DeviceLinkGate(BuildConfig.DEVICE_LINK_P0_APPROVED),
+            deviceLinkGate(),
             HttpsTransport(backend),
             DeviceKeys.open(context, DeviceLinkProfile.DEVICE_KEY_ALIAS),
             store,

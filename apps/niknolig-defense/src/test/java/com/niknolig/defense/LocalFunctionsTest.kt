@@ -46,6 +46,24 @@ class LocalTaskRepositoryTest {
     }
 
     @Test
+    fun replaceAllKeepsTheRepositoryAsTheSingleTaskSource() {
+        val store = MemoryPersistence()
+        val repository = repo(store)
+        repository.add("erste")
+        val firstId = repository.list().single().id
+
+        assertTrue(repository.replaceAll(listOf("neu" to true, "weiter" to false)) is TaskResult.Success)
+        assertEquals(
+            listOf(LocalTask(firstId, "neu", true), LocalTask("id1", "weiter", false)),
+            repository.list(),
+        )
+        assertEquals(
+            TaskResult.Failure(TaskError.INVALID_CHARACTERS),
+            repository.replaceAll(listOf("un\ngueltig" to false)),
+        )
+    }
+
+    @Test
     fun rejectsInvalidTitles() {
         val repo = repo(MemoryPersistence())
         assertEquals(TaskResult.Failure(TaskError.EMPTY), repo.add("   "))
@@ -105,6 +123,16 @@ class LocalTaskRepositoryTest {
 }
 
 class ConnectionLogTest {
+    @Test
+    fun absentStorageIsACompleteEmptyHistory() {
+        ConnectionLog(MemoryPersistence()).clear()
+        val state = ConnectionLog(MemoryPersistence()).state()
+
+        assertNull(state.lastSuccessMillis)
+        assertTrue(state.failures.isEmpty())
+        assertTrue(state.historyComplete)
+    }
+
     @Test
     fun tracksLastSuccessAndBoundedFailuresWithoutNotConfigured() {
         val log = ConnectionLog(MemoryPersistence())

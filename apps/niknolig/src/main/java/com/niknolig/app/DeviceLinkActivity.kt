@@ -22,7 +22,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import org.niknolig.devicelink.AppAreaClaim
 import org.niknolig.devicelink.DeviceLinkException
-import org.niknolig.devicelink.DeviceLinkGate
 import org.niknolig.devicelink.DeviceLinkRecovery
 import org.niknolig.devicelink.DeviceLinkScopes
 import org.niknolig.devicelink.DeviceLinkService
@@ -82,8 +81,8 @@ class DeviceLinkActivity : Activity() {
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         nearby = NearbyPairing(this, DeviceLinkProfile.APP_AREA, deviceName()) { peers -> showNearby(peers) }
         val backend = BuildConfig.BACKEND_BASE_URL
-        if (BuildConfig.DEVICE_LINK_P0_APPROVED && backend.startsWith("https://", ignoreCase = true)) {
-            val gate = DeviceLinkGate(BuildConfig.DEVICE_LINK_P0_APPROVED)
+        val gate = deviceLinkGate()
+        if (gate.isOpen && backend.startsWith("https://", ignoreCase = true)) {
             val transport = HttpsTransport(backend)
             recovery = DeviceLinkRecovery(gate, transport, store)
             try {
@@ -107,7 +106,7 @@ class DeviceLinkActivity : Activity() {
         started = true
         lifecycleGeneration++
         refresh()
-        if (BuildConfig.DEVICE_LINK_P0_APPROVED && store.deviceId() != null) nearby.startDiscovery()
+        if (deviceLinkGate().isOpen && store.deviceId() != null) nearby.startDiscovery()
         pendingScanCode?.let {
             pendingScanCode = null
             claimWith(it)
@@ -642,7 +641,7 @@ class DeviceLinkActivity : Activity() {
 
     /** Returns the service only when every precondition holds; otherwise shows the reason. */
     private fun prerequisites(): DeviceLinkService? {
-        if (!BuildConfig.DEVICE_LINK_P0_APPROVED) {
+        if (!deviceLinkGate().isOpen) {
             setStatus(R.string.device_link_error_blocked)
             hideActions()
             return null

@@ -84,8 +84,7 @@ class AssistantActivity : Activity() {
             val taskStatus = findViewById<TextView>(R.id.assistant_task_status)
             when (val change = TaskList.add(tasks, taskInput.text.toString())) {
                 is TaskChange.Updated -> {
-                    updateTasks(change.tasks)
-                    taskInput.text.clear()
+                    if (updateTasks(change.tasks)) taskInput.text.clear()
                 }
                 TaskChange.Invalid -> taskStatus.text = getString(R.string.assistant_task_invalid)
                 TaskChange.LimitReached -> taskStatus.text = getString(R.string.assistant_task_limit)
@@ -107,6 +106,10 @@ class AssistantActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (!requireAccountSession()) return
+        if (::taskStore.isInitialized) {
+            tasks = taskStore.load()
+            renderTasks()
+        }
         Thread({
             val state = SystemState.probe(applicationContext)
             runOnUiThread {
@@ -221,10 +224,16 @@ class AssistantActivity : Activity() {
             .showSecure()
     }
 
-    private fun updateTasks(updated: List<AssistantTask>) {
+    private fun updateTasks(updated: List<AssistantTask>): Boolean {
+        if (!taskStore.save(updated)) {
+            tasks = taskStore.load()
+            renderTasks()
+            findViewById<TextView>(R.id.assistant_task_status).setText(R.string.task_storage_failed)
+            return false
+        }
         tasks = updated
-        taskStore.save(tasks)
         renderTasks()
+        return true
     }
 
     private fun renderTasks() {
