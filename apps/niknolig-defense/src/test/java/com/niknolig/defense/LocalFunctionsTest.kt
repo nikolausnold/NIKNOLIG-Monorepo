@@ -138,10 +138,13 @@ class ConnectionLogTest {
         assertFalse(log.record(ConnectionCode.NETWORK_ERROR, 1))
         assertFalse(log.state().historyComplete)
         store.fail = false
+        assertFalse(log.state().historyComplete)
+        assertTrue(store.value.orEmpty().lineSequence().contains("I|1"))
         assertTrue(log.record(ConnectionCode.NETWORK_ERROR, 2))
         assertFalse(log.state().historyComplete)
         assertTrue(log.clear())
         assertTrue(log.state().historyComplete)
+        assertFalse(ConnectionLog(MemoryPersistence("I|1")).state().historyComplete)
     }
 
     @Test
