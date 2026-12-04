@@ -10,7 +10,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Niknolig">
         <activity
-            android:name=".MainActivity"
+            android:name=".LoginActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -18,10 +18,18 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".MainActivity"
+            android:exported="false" />
+        <activity
             android:name=".LearningProfileActivity"
             android:exported="false" />
         <activity
             android:name=".AssistantActivity"
+            android:exported="false" />
+        <activity
+            android:name=".DeviceLinkActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:label="@string/device_link_heading"
             android:exported="false" />
         <activity
             android:name=".SupportActivity"

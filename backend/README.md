@@ -1,13 +1,15 @@
 # Gemeinsame Backend-Grundlage
 
-**Status: lokale Vorbereitung und deploybare Health-ASGI-Laufzeit, nicht produktionsfreigegeben.**
+**Status: lokale Vorbereitung mit konfigurierbarer Supabase-JWT-Prüfung für
+`GET /v1/session` und deploybare Health-ASGI-Laufzeit, nicht produktionsfreigegeben.**
 
 Die aktuelle PASS/FAIL-Gate-Matrix und Staging-Vorlage stehen in
 [`docs/production-readiness-checklist.md`](../docs/production-readiness-checklist.md)
 und [`compose.staging.yaml`](compose.staging.yaml).
 
 Dieses Verzeichnis definiert gemeinsame, versionierte Verträge für die getrennten
-Apps `com.niknolig.app` und `com.niknolig.defense`. `app.py` dient lokal;
+Apps `com.niknolig.app` und `com.niknolig.defense`. `app.py` dient lokal und
+stellt den geschützten Sessioncheck bereit;
 `asgi.py` prüft echte PostgreSQL- und Migrationsbereitschaft. Android-Module
 enthalten getrennte Clients ausschließlich für `GET /health/ready`.
 Produkt-, Login-, Geräte- und Pairing-APIs bleiben gesperrt. Eine separate
@@ -339,7 +341,7 @@ keine Produktionsfreigabe.
 | Einwilligung / Export / Löschung | Teilweise implementiert | Lokale Lernprofil- und Ticketlöschung vorhanden; kein vollständiger Datenexport, serverseitiger Consent-/Löschfluss oder umfassender Aufbewahrungsprozess. E-Mail-Entwürfe außerhalb der App werden nicht zurückgerufen. |
 | Navigation / Lade-, Offline-, Fehlerzustände | Teilweise implementiert | Beide `MainActivity.kt` verbinden vorhandene Profil-/Supportansichten, NIKNOLIG zusätzlich den lokalen Assistenten. Supportansichten unterscheiden fehlende Konfiguration, ungültige Health-Antwort und Nichtverfügbarkeit; physische UI-End-to-End-Abnahme steht aus. |
 | Defense-Schutz / Notfall / Sensoren | Vollständig fehlend und als nicht verfügbar ausgewiesen | `apps/ios/NIKNOLIGDefenseApp.swift`, Android-Vorschau und `docs/BUSINESSPLAN.md`: keine aktive Notfall-, Standort- oder Infrastruktur-Erkennung; keine Überwachung aktiviert. |
-| Defense-Test, Notfallzugang und dauerhaftes Upgrade | Produktvorgaben, nicht als Laufzeit implementiert | Regulär einmalig fünf mal 24 Stunden kostenlos je berechtigtem Konto ab bewusst bestätigter Serveraktivierung; keine Zahlungsmethode und kein Notlagen-/Gesundheitsnachweis für den Test. Zusätzlich 48 Stunden kostenloser Defense-Zugang für Personen, die sich nachweislich nicht selbst aus einer Notlage befreien können; getrennt vom Test und Einmalkauf und nicht allein wegen Testablauf oder fehlender Zahlung blockierbar. Danach optional dauerhaft einmalig 0,75 €, kein Abo oder automatischer Kauf. Die sichere, datensparsame und dokumentierte Prüfung der Notfallberechtigung ist noch nicht festgelegt. Konto-, Berechtigungs-, Notfallprüfungs- und Storeprüfung fehlen; [kleinster sicherer Anschluss und Abnahme](../docs/release-readiness.md#defense-zugang-und-app-verteilung--stand-23102026). |
+| Defense-Test, Härtefallzugang und dauerhaftes Upgrade | Test, einmaliger 48-Stunden-Härtefallzugang (`POST /v1/entitlements/defense/hardship`, nur nach Testablauf ohne Kauf) und Play-Kauf laufen hinter `ENTITLEMENTS_ENABLED=1`; die KI-Route `/v1/ai/support` wird mit `AI_ENABLED=1`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN_FILE` und `AUTH_*` aktiviert und bleibt sonst `AI_DISABLED`. Weitere Produktvorgaben unten | Regulär einmalig fünf mal 24 Stunden kostenlos je berechtigtem Konto ab bewusst bestätigter Serveraktivierung; keine Zahlungsmethode und kein Notlagen-/Gesundheitsnachweis für den Test. Zusätzlich 48 Stunden kostenloser Defense-Zugang für Personen, die sich nachweislich nicht selbst aus einer Notlage befreien können; getrennt vom Test und Einmalkauf und nicht allein wegen Testablauf oder fehlender Zahlung blockierbar. Danach optional dauerhaft einmalig 0,75 €, kein Abo oder automatischer Kauf. Die sichere, datensparsame und dokumentierte Prüfung der Notfallberechtigung ist noch nicht festgelegt. Konto-, Berechtigungs-, Notfallprüfungs- und Storeprüfung fehlen; [kleinster sicherer Anschluss und Abnahme](../docs/release-readiness.md#defense-zugang-und-app-verteilung--stand-23102026). |
 | Android | Implementiert, produktive Abnahme offen | Zwei getrennte App-Identitäten, Healthclients und Supportkern. Bestehende CI prüft Builds, Unit-Tests, APK-Identitäten und Signaturen; dies ist kein physischer Geräte- oder Live-Backend-Test. |
 | iOS | Implementiert als native Vorschau, produktive Abnahme offen | Zwei getrennte Targets, lokale Profile, Support und Healthclient. Bestehende CI baut beide Simulator-Targets separat; kein Geräte-, Signierungs-, TestFlight- oder produktiver Verbindungsnachweis. |
 
@@ -398,16 +400,30 @@ Infrastrukturkosten erfordern vor Aktivierung ausdrücklich Zustimmung.
 ## Artefakte
 
 - [`openapi.yaml`](openapi.yaml): OpenAPI 3.1-Vertrag für nicht-sensitive
-  Liveness-/Readiness-Prüfungen und einheitliche Fehlerantworten. Es sind bewusst
-  noch keine operativen Geräte-, Profil- oder Pairing-Endpunkte freigegeben.
-- [`app.py`](app.py): lokale stdlib-Health-/gesperrte KI-Vorbereitungs-Laufzeit;
-  [`asgi.py`](asgi.py): zusätzliche FastAPI-Health-Laufzeit mit PostgreSQL-Prüfung.
+  Liveness-/Readiness-Prüfungen, den geschützten Sessioncheck und einheitliche
+  Fehlerantworten. Es sind bewusst noch keine operativen Geräte-, Profil- oder
+  Pairing-Endpunkte freigegeben.
+- [`app.py`](app.py), [`authentication.py`](authentication.py) und
+  [`database.py`](database.py): lokale HTTP-Laufzeit. `/v1/session` prüft ein
+  signiertes Supabase-JWT gegen HTTPS-JWKS, festen Issuer, Audience, Ablaufzeit
+  und serververwaltetes `app_metadata.app_area`. Es stellt keine Tokens aus,
+  erstellt keine Konten und implementiert keine Produkt-API. `/health/ready`
+  prüft wie die zusätzliche FastAPI-Health-Laufzeit [`asgi.py`](asgi.py)
+  PostgreSQL und die Migrations-Invarianten mit einer begrenzten asynchronen
+  Probe. Ohne Konfiguration, Datenbank oder gültige Migration meldet es 503.
+- [`authorization.py`](authorization.py): fail-closed Prüfung von Produktbereich,
+  Aktion, Ablaufzeit, Issuer/Audience und bereits bestätigtem Gerätezustand.
+  Sie verifiziert weder Tokens noch stellt sie diese aus; ungeprüfte
+  Client-Claims sind kein vertrauenswürdiger Eingabewert und die Policy ist noch
+  an keinen API-Endpunkt angeschlossen.
 - [`migrations/001_initial_contract.sql`](migrations/001_initial_contract.sql):
   vorgeschlagenes relationales Modell für App-Bereiche, Installationen,
   Geräteidentitätsstatus und spätere Zwei-App-Link-Beziehungen. Das Anwenden der
   Migration ist bis zur Architektur-/Security-Freigabe gesperrt.
 - [`compose.yaml`](compose.yaml): lokale PostgreSQL-Entwicklung, Loopback-only;
   [`compose.production.yaml`](compose.production.yaml): separates Health-Deployment.
+- [`requirements.txt`](requirements.txt): fest gepinnte Laufzeitabhängigkeiten
+  einschließlich PostgreSQL-Treiber, PyJWT und Kryptographiebibliothek.
 - [`.env.example`](.env.example): Variablennamen ohne eingetragene Credentials.
 - [`contracts/`](contracts/): versionierte, deklarative Entwürfe für
   Gerätewechsel-Zustimmung, minimierte Audit-Ereignisse, Sensor-Capabilities und
@@ -438,10 +454,12 @@ eine Korrelations-ID; interne Details sind nicht offenzulegen.
    einem Linkstatus.
 2. **Authentifizierung:** Geschützte API-Aufrufe benötigen künftig kurzlebige,
    widerrufbare Zugriffsnachweise mit festgelegtem Aussteller, Zielgruppe,
-   Ablaufzeit, App-Bereich und minimalen Aktionsrechten. Tokenformat, Aussteller,
-   Login-/Registrierungsfluss, Schlüsselrotation und Durchsetzung sind offen;
-   aus dem Bearer-Schema des OpenAPI-Vertrags folgt keine implementierte oder
-   freigegebene Authentifizierung.
+   Ablaufzeit, App-Bereich und minimalen Aktionsrechten. `/v1/session` verifiziert
+   lokal RS256-/ES256-JWTs mit konfiguriertem Supabase-Issuer/JWKS/Audience und
+   serververwaltetem `app_metadata.app_area`; Login/Registrierung,
+   Schlüsselrotation im Produktivbetrieb, Aktionsrechte und produktive Freigabe
+   bleiben offen. Der Sessioncheck ist keine vollständige Authentifizierung für
+   Produktdaten.
 3. **Geräteidentität:** Eine Installations-ID oder ein Android-Gerätename ist
    kein Authentizitätsnachweis. Vorgesehen ist eine registrierte
    App-Installation mit Challenge-basierter Besitzprüfung eines
@@ -465,7 +483,7 @@ eine Korrelations-ID; interne Details sind nicht offenzulegen.
    Schemaabweichung 503. Antworten legen keine Umgebungsvariablen, internen Hosts,
    Stacktraces oder Datenbankdetails offen.
 
-## Lokale Datenbankumgebung
+## Lokale API- und Datenbankumgebung
 
 Docker Compose veröffentlicht PostgreSQL ausschließlich auf
 `127.0.0.1:54329` (konfigurierbar), nutzt ein erforderliches lokales Passwort,
@@ -482,6 +500,7 @@ Baseline-Migration mit Python 3 starten. Zuvor auf die direkte
 `backend_health`-Anmeldung und deren separates Secret umstellen:
 
 ```sh
+python3 -m pip install -r backend/requirements.txt
 python3 backend/app.py
 ```
 
@@ -497,6 +516,13 @@ Die Standardbibliotheks-HTTP-Laufzeit ist nur für lokale Entwicklung und
 Vertragstests gedacht: nicht öffentlich exponieren oder als produktiven
 Internetserver verwenden. Die separate ASGI-Konfiguration ersetzt keine
 Produktions-, TLS-, Authentifizierungs- oder Betriebsfreigabe.
+
+Für den lokalen `/v1/session`-Check sind zusätzlich `BACKEND_APP_AREA`,
+`AUTH_ISSUER`, `AUTH_JWKS_URL` und `AUTH_AUDIENCE` mit den Werten des autorisierten
+Supabase-Projekts zu konfigurieren; es werden keine Zugangsdaten oder Token
+gespeichert. Issuer und JWKS-Endpunkt müssen zur gleichen `*.supabase.co`-Domain
+gehören. Ohne vollständige Auth-Konfiguration antwortet `/v1/session` fail-closed
+mit 503. Die separate ASGI-Laufzeit stellt diesen lokalen Sessioncheck nicht bereit.
 
 ## SecurityChain-P0 und Freigabe
 
@@ -572,9 +598,12 @@ Produktverbindung fail closed; Health-Abfragen geben keine geschützten Rechte.
 ## Verifikation und nächste Schritte
 
 `python3 -m unittest discover -s backend/tests` prüft Vertragsinvarianten,
-Healthchecks und die gesperrte lokale Support-Route. KI-Mocks werden ebenfalls
-geprüft. Die lokale
-Compose-Konfiguration kann mit diesem Platzhalter syntaktisch geprüft werden:
+synthetisch signierte JWTs, App-Bereichstrennung, entfernte JWKS-Schlüssel und
+Readiness-Zustände einschließlich DB-Timeout sowie die gesperrte lokale
+Support-Route und KI-Mocks. Die JWT-Tests verwenden
+synthetische Schlüssel; sie bestätigen keine Verbindung zu einem echten
+Supabase-Projekt. Sofern Docker Compose installiert ist, kann die
+lokale Compose-Konfiguration mit diesem lokalen Platzhalter syntaktisch geprüft werden:
 
 ```sh
 POSTGRES_PASSWORD=local-only-check docker compose \
@@ -582,8 +611,8 @@ POSTGRES_PASSWORD=local-only-check docker compose \
 ```
 
 Der Datenbankstart verlangt bewusst ein gesetztes lokales Passwort und ist nicht
-Teil der automatischen Tests. Keine der Prüfungen belegt eine operative API,
-sichere Authentifizierung, P0-Freigabe oder Verbindung zwischen zwei physischen
+Teil der automatischen Tests. Die Tests belegen keine Supabase-Projektkonfiguration,
+P0-Freigabe, Produkt-API, App-Integration oder Verbindung zwischen zwei physischen
 Geräten.
 
 Gerätewechsel-, Sensorverträge, Android API-/Berechtigungsanforderungen und
@@ -1243,3 +1272,30 @@ Restore-/Incident-Übung.
   Installationsidentität, Pairing, Widerruf und BLE sind nicht aktiviert.
   Diese Arbeiten werden nicht durch willkürliche Anbieter-, Rollen-, Daten-,
   Schlüssel- oder Transportentscheidungen vorweggenommen.
+
+## Defense entitlements (opt-in)
+
+`entitlements.py` adds `GET /v1/entitlements/defense`, `POST /v1/entitlements/defense/trial`
+and `POST /v1/entitlements/defense/purchase`. Routes exist only with
+`ENTITLEMENTS_ENABLED=1`, the device API database settings (`PGHOST`, `PGDATABASE`,
+`DEVICE_API_DB_USER`, `DEVICE_API_DB_PASSWORD_FILE`) and the `AUTH_*` Supabase settings;
+otherwise they are absent. Only `niknolig-defense` tokens are accepted.
+
+- The five-day trial starts once per account on the database clock and is never restarted.
+- The one-time 0.75 € purchase is accepted only after Google Play confirms it for the package,
+  `PLAY_PRODUCT_ID` and the account (`obfuscatedExternalAccountId` = `entitlements.account_hash(sub)`).
+  It needs `PLAY_SERVICE_ACCOUNT_FILE` (and optionally `PLAY_PACKAGE_NAME`); without it
+  purchases return 503 and nothing is granted. Tokens are bound to one account (unique hash); the raw token is kept only for re-verification.
+  `PLAY_PURCHASES_ENABLED=1` loads the service-account JSON (file may be multiline).
+- Status reads re-verify purchases older than 6 h with Google Play. Refunded/revoked/cancelled
+  purchases are revoked (`purchaseRevoked: true`, access ends); if Play is unreachable, access stays.
+- `/health/ready` probes the entitlement store and migration 003 drift; entitlement routes have
+  a slow-body deadline (408) and Caddy routes them with a 20 s response-header timeout.
+- Schemas `003_defense_entitlements` and the forward migration `004_defense_entitlements_revocation`
+  are applied with `--approve-entitlements-schema` (or `APPROVE_ENTITLEMENTS_SCHEMA=1`) after 002.
+  003 is immutable (its checksum is recorded); 004 keeps existing trials and purchases. Purchases
+  recorded by 003 have no raw token and cannot be re-verified until the app restores them (restore
+  backfills the token); until then they stay active as verified at purchase time.
+- Google OAuth token-endpoint failures (e.g. `invalid_grant`) count as "Play unavailable", never as
+  a purchase rejection, so a credential outage cannot revoke valid purchases.
+- `/health/ready` runs all probes under one 4 s deadline (container probe budget: 5 s).

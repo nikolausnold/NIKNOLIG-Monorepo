@@ -11,8 +11,11 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from ai_support import SupportService, error_response
+from ai_support import error_response
+import ai_runtime
 import database
+import device_api
+import entitlements
 from migrate import check_health_ready_async
 from support_http import (
     MAX_SUPPORT_BODY_BYTES, SUPPORT_READ_TIMEOUT_SECONDS,
@@ -22,6 +25,7 @@ from support_http import (
 
 
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+READINESS_DEADLINE_SECONDS = 4.0
 PROJECTS = ("niknolig", "defense", "monorepo")
 
 
@@ -60,7 +64,8 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
         redirect_slashes=False,
     )
     probe = readiness_probe if readiness_probe is not None else database.probe
-    support = support_service if support_service is not None else SupportService()
+    support = (support_service if support_service is not None
+               else ai_runtime.service_from_environment(os.environ))
 
     @application.middleware("http")
     async def no_store(request, call_next):
@@ -102,7 +107,19 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
     @application.get("/health/ready")
     async def ready():
         try:
-            await probe(check_health_ready_async)
+            # One shared deadline, inside the container probe's 5 s budget (healthcheck.py).
+            async with asyncio.timeout(READINESS_DEADLINE_SECONDS):
+                await probe(check_health_ready_async, health_login=True)
+                device_store = getattr(application.state, "device_store", None)
+                if device_store is not None:
+                    await device_store.call_bounded(device_store.ping)
+                entitlement_store = getattr(application.state, "entitlement_store", None)
+                if entitlement_store is not None:
+                    ping = getattr(entitlement_store, "ping_bounded", None)
+                    if ping is not None:
+                        await ping()
+                    else:
+                        await run_in_threadpool(entitlement_store.ping)
         except Exception:
             _log_readiness_failure()
             return error(503, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable.")
@@ -158,6 +175,8 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
             status, body = error_response(503, "SERVICE_UNAVAILABLE", escalate=True)
         return JSONResponse(body, status_code=status, headers=HEADERS)
 
+    device_api.install_from_environment(application)
+    entitlements.install_from_environment(application)
     return application
 
 

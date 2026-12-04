@@ -146,7 +146,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_small"
-                android:text="@string/system_status"
+                android:id="@+id/system_status_text"
+                    android:accessibilityLiveRegion="polite"
+                    android:text="@string/system_status"
                 android:textColor="@color/text_primary"
                 android:textSize="20sp"
                 android:textStyle="bold" />
@@ -155,7 +157,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_small"
-                android:text="@string/device_status"
+                android:id="@+id/device_status_text"
+                    android:accessibilityLiveRegion="polite"
+                    android:text="@string/device_status"
                 android:textColor="@color/text_primary"
                 android:textSize="16sp" />
 
@@ -165,6 +169,34 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_medium"
                 android:text="@string/learning_profile_button" />
+
+            <Button
+                android:id="@+id/security_dashboard_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_small"
+                android:text="@string/security_dashboard_button" />
+
+            <Button
+                android:id="@+id/device_link_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_small"
+                android:text="@string/device_link_button" />
+
+            <Button
+                android:id="@+id/defense_access_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_small"
+                android:text="@string/entitlement_button" />
+
+            <Button
+                android:id="@+id/sign_out_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_small"
+                android:text="@string/account_sign_out_button" />
         </LinearLayout>
 
         <LinearLayout
@@ -193,14 +225,5 @@
                 android:textSize="16sp" />
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/space_large"
-            android:background="@drawable/card_surface"
-            android:padding="@dimen/card_padding"
-            android:text="@string/demo_notice"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp" />
     </LinearLayout>
 </ScrollView>
