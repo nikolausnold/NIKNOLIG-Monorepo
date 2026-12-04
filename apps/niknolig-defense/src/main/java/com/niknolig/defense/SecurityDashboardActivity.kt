@@ -304,5 +304,9 @@ class SecurityDashboardActivity : Activity() {
         SecurityFinding.DEBUGGABLE_BUILD -> R.string.security_finding_debug_build
         SecurityFinding.BUILD_STATE_UNKNOWN -> R.string.security_finding_build_unknown
         SecurityFinding.SECURITY_PATCH_UNKNOWN -> R.string.security_finding_patch_unknown
+        SecurityFinding.SECURITY_PATCH_OUTDATED -> R.string.security_finding_patch_outdated
+        SecurityFinding.USB_DEBUGGING_ENABLED -> R.string.security_finding_usb_debugging
+        SecurityFinding.TEST_KEYS_BUILD -> R.string.security_finding_test_keys
+        SecurityFinding.SU_BINARY_PRESENT -> R.string.security_finding_su_binary
     }
 }

@@ -55,4 +55,28 @@ class SecurityAssessmentTest {
 
         assertEquals(emptyList<SecurityFinding>(), SecurityAssessment.findings(facts))
     }
+
+    @Test
+    fun reportsMeasuredDeviceRisksOnlyWhenPositivelyDetected() {
+        val facts = SecurityFacts(
+            androidRelease = "15",
+            sdkLevel = 35,
+            securityPatch = "2024-01-05",
+            secureScreenLock = true,
+            debuggableBuild = false,
+            securityPatchAgeDays = 400,
+            adbEnabled = true,
+            testKeysBuild = false,
+            suBinaryPresent = true,
+        )
+
+        assertEquals(
+            listOf(
+                SecurityFinding.SECURITY_PATCH_OUTDATED,
+                SecurityFinding.USB_DEBUGGING_ENABLED,
+                SecurityFinding.SU_BINARY_PRESENT,
+            ),
+            SecurityAssessment.findings(facts),
+        )
+    }
 }

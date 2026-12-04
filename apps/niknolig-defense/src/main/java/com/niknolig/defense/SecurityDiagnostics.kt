@@ -5,6 +5,10 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import android.provider.Settings
+import java.io.File
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.WeakHashMap
@@ -22,18 +26,35 @@ internal object AndroidSecurityDiagnostics {
             (context.packageManager.getApplicationInfo(context.packageName, 0)
                 .flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         }.getOrNull()
+        val patch = if (supportsSecurityApis) {
+            runCatching { Build.VERSION.SECURITY_PATCH.takeUnless(String::isBlank) }.getOrNull()
+        } else {
+            null
+        }
+        val patchAgeDays = patch?.let {
+            runCatching { ChronoUnit.DAYS.between(LocalDate.parse(it), LocalDate.now()) }.getOrNull()
+        }
+        val adbEnabled = runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        }.getOrNull()
+        val testKeys = runCatching { Build.TAGS?.contains("test-keys") == true }.getOrNull()
+        val suPresent = runCatching { SU_PATHS.any { File(it).exists() } }.getOrNull()
         return SecurityFacts(
             androidRelease = Build.VERSION.RELEASE.takeUnless(String::isBlank),
             sdkLevel = Build.VERSION.SDK_INT,
-            securityPatch = if (supportsSecurityApis) {
-                runCatching { Build.VERSION.SECURITY_PATCH.takeUnless(String::isBlank) }.getOrNull()
-            } else {
-                null
-            },
+            securityPatch = patch,
             secureScreenLock = secureScreenLock,
             debuggableBuild = debuggableBuild,
+            securityPatchAgeDays = patchAgeDays,
+            adbEnabled = adbEnabled,
+            testKeysBuild = testKeys,
+            suBinaryPresent = suPresent,
         )
     }
+
+    private val SU_PATHS = listOf(
+        "/system/bin/su", "/system/xbin/su", "/sbin/su", "/system/sbin/su", "/vendor/bin/su", "/su/bin/su",
+    )
 }
 
 internal data class SecurityEvent(val timestamp: Long, val finding: SecurityFinding?)
