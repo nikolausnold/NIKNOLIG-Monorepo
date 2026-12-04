@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -60,7 +61,10 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         title = getString(R.string.entitlement_title)
+        // The sign-in form and account state must not end up in screenshots or the recents thumbnail.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         val pad = resources.getDimensionPixelSize(R.dimen.card_padding)
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -79,12 +83,9 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             column.addView(this)
         }
-        password = EditText(this).apply {
-            setHint(R.string.device_link_password)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            column.addView(this)
-        }
+        val passwordField = PasswordField(this, R.string.device_link_password)
+        password = passwordField.input
+        column.addView(passwordField)
         signInButton = button(column, R.string.entitlement_sign_in) { signIn() }
         statusView = text(R.string.entitlement_status_signed_out, 18f)
         messageView = text(R.string.entitlement_message_none, 14f)
@@ -104,6 +105,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
 
     override fun onResume() {
         super.onResume()
+        if (!requireAccountSession()) return
         // Reopening the screen must not bypass an outstanding payment.
         if (accessToken != null && !busy) reconcile()
     }
@@ -224,24 +226,23 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
             return
         }
         setBusy(true)
+        val attempt = AccountSession.beginAuthentication()
         background {
             val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
                 .signIn(mail, secret)
             if (result !is AccountSignInResult.Success) {
                 ui {
                     setBusy(false)
-                    message(
-                        when (result) {
-                            AccountSignInResult.NotConfigured -> R.string.device_link_error_account_not_configured
-                            AccountSignInResult.InvalidCredentials -> R.string.device_link_error_credentials
-                            AccountSignInResult.TimedOut -> R.string.device_link_error_timeout
-                            AccountSignInResult.NetworkError -> R.string.device_link_error_offline
-                            else -> R.string.entitlement_error_generic
-                        },
-                    )
+                    message(result.messageResource())
                 }
                 return@background
             }
+            if (!AccountSession.establish(applicationContext, result, attempt)) {
+                ui { setBusy(false); message(R.string.device_link_error_generic) }
+                return@background
+            }
+            // Best effort: a failed registration stays visible as "device not registered" in the status.
+            runCatching { DeviceRegistration.ensureRegistered(applicationContext, result.accessToken) }
             val tag = EntitlementParser.accountTag(result.accessToken)
             if (tag == null) {
                 ui { setBusy(false); message(R.string.entitlement_error_generic) }

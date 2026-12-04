@@ -10,8 +10,17 @@ internal object DeviceLinkProfile {
     /** Local diagnosis only: three device checks, not a claim of complete protection. */
     fun statusReport(context: Context): Pair<String, String?>? {
         val findings = SecurityAssessment.findings(AndroidSecurityDiagnostics.capture(context))
+        return statusReport(findings)
+    }
+
+    internal fun statusReport(findings: List<SecurityFinding>): Pair<String, String?> {
         val concrete = findings.filter {
-            it == SecurityFinding.NO_SECURE_SCREEN_LOCK || it == SecurityFinding.DEBUGGABLE_BUILD
+            it == SecurityFinding.NO_SECURE_SCREEN_LOCK ||
+                it == SecurityFinding.DEBUGGABLE_BUILD ||
+                it == SecurityFinding.SECURITY_PATCH_OUTDATED ||
+                it == SecurityFinding.USB_DEBUGGING_ENABLED ||
+                it == SecurityFinding.TEST_KEYS_BUILD ||
+                it == SecurityFinding.SU_BINARY_PRESENT
         }
         return when {
             concrete.isNotEmpty() -> "warning" to "Lokale Diagnose: ${concrete.size} Sicherheitshinweis(e)"

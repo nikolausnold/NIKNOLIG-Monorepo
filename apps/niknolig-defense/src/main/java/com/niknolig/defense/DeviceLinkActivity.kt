@@ -74,6 +74,7 @@ class DeviceLinkActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         store = PrefsLinkStateStore(this, DeviceLinkProfile.STATE_KEY_ALIAS)
         // Pairing codes and QR codes must not end up in screenshots or the recents thumbnail.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
@@ -100,6 +101,7 @@ class DeviceLinkActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (!requireAccountSession()) return
         started = true
         lifecycleGeneration++
         refresh()
@@ -155,9 +157,10 @@ class DeviceLinkActivity : Activity() {
         signInBox = box()
         signInBox.addView(text(R.string.device_link_signin_hint, 14f, R.color.text_secondary))
         emailInput = input(R.string.device_link_email, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
-        passwordInput = input(R.string.device_link_password, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val passwordField = passwordField()
+        passwordInput = passwordField.input
         signInBox.addView(emailInput)
-        signInBox.addView(passwordInput)
+        signInBox.addView(passwordField)
         signInBox.addView(button(R.string.device_link_register_button) { register() })
         root.addView(signInBox)
 
@@ -259,27 +262,21 @@ class DeviceLinkActivity : Activity() {
             return
         }
         setStatus(R.string.device_link_status_registering)
+        val attempt = AccountSession.beginAuthentication()
         background {
             val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY).signIn(email, password)
-            val token = when (result) {
-                is AccountSignInResult.Success -> result.accessToken
+            val signedIn = when (result) {
+                is AccountSignInResult.Success -> result
                 else -> {
-                    onUi {
-                        setStatus(
-                            when (result) {
-                                AccountSignInResult.NotConfigured -> R.string.device_link_error_account_not_configured
-                                AccountSignInResult.InvalidCredentials -> R.string.device_link_error_credentials
-                                AccountSignInResult.TimedOut -> R.string.device_link_error_timeout
-                                AccountSignInResult.NetworkError -> R.string.device_link_error_offline
-                                else -> R.string.device_link_error_generic
-                            },
-                        )
-                    }
+                    setStatus(result.messageResource())
                     return@background
                 }
             }
-            AppAreaClaim.require(token, DeviceLinkProfile.APP_AREA, System.currentTimeMillis() / 1000)
-            svc.register(token, DeviceLinkProfile.APP_AREA, store.installationId(), deviceName())
+            if (!AccountSession.establish(applicationContext, signedIn, attempt)) {
+                setStatus(R.string.device_link_error_generic)
+                return@background
+            }
+            svc.register(signedIn.accessToken, DeviceLinkProfile.APP_AREA, store.installationId(), deviceName())
             onUi {
                 passwordInput.setText("")
                 recoveryBox.visibility =
@@ -595,9 +592,10 @@ class DeviceLinkActivity : Activity() {
             setPadding(24, 0, 24, 0)
         }
         val email = input(R.string.device_link_email, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
-        val password = input(R.string.device_link_password, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val passwordField = passwordField()
+        val password = passwordField.input
         fields.addView(email)
-        fields.addView(password)
+        fields.addView(passwordField)
         AlertDialog.Builder(this)
             .setTitle(R.string.device_link_recovery_title)
             .setMessage(R.string.device_link_recovery_message)
@@ -616,17 +614,7 @@ class DeviceLinkActivity : Activity() {
                     val token = when (result) {
                         is AccountSignInResult.Success -> result.accessToken
                         else -> {
-                            onUi {
-                                setStatus(
-                                    when (result) {
-                                        AccountSignInResult.NotConfigured -> R.string.device_link_error_account_not_configured
-                                        AccountSignInResult.InvalidCredentials -> R.string.device_link_error_credentials
-                                        AccountSignInResult.TimedOut -> R.string.device_link_error_timeout
-                                        AccountSignInResult.NetworkError -> R.string.device_link_error_offline
-                                        else -> R.string.device_link_error_generic
-                                    },
-                                )
-                            }
+                            setStatus(result.messageResource())
                             return@background
                         }
                     }
@@ -642,7 +630,7 @@ class DeviceLinkActivity : Activity() {
                 }
             }
             .setNegativeButton(R.string.device_link_confirm_no, null)
-            .show()
+            .showSecure()
     }
 
     // ---- helpers ---------------------------------------------------------------------------------
@@ -740,6 +728,11 @@ class DeviceLinkActivity : Activity() {
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         margin(this)
     }
+
+    private fun passwordField() = PasswordField(this, R.string.device_link_password) {
+        it.setTextColor(getColor(R.color.text_primary))
+        it.setHintTextColor(getColor(R.color.text_secondary))
+    }.also { margin(it) }
 
     private fun box() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL

@@ -112,6 +112,10 @@
     <string name="security_finding_debug_build">The installed app identifies itself as a debug build.</string>
     <string name="security_finding_build_unknown">App build status is unavailable.</string>
     <string name="security_finding_patch_unknown">Android did not report a security patch version.</string>
+    <string name="security_finding_patch_outdated">The Android security patch is older than twelve months. Check for system updates.</string>
+    <string name="security_finding_usb_debugging">USB debugging is enabled. Turn it off in developer options if you do not need it.</string>
+    <string name="security_finding_test_keys">The system is signed with test keys (not a vendor release).</string>
+    <string name="security_finding_su_binary">An “su” file was found on the system; the device may be rooted.</string>
     <string name="security_events_heading">LOCAL EVENT LOG</string>
     <string name="security_events_empty">No diagnostic events saved yet.</string>
     <string name="security_scan_completed">Check completed; no listed warnings were found.</string>
@@ -120,6 +124,11 @@
     <string name="security_clear_events_title">Clear the event log?</string>
     <string name="security_clear_events_confirmation">All locally stored diagnostic events for this app will be deleted.</string>
     <string name="security_clear_events_action">Clear</string>
+    <string name="security_ai_heading">AI RECOMMENDATIONS</string>
+    <string name="security_ai_not_requested">Run the local check first. The AI can then explain the results and suggest actions. Only the device information and results shown here are sent to the NIKNOLIG backend.</string>
+    <string name="security_ai_button">Explain results with AI</string>
+    <string name="security_ai_loading">Loading AI recommendation from the backend …</string>
+    <string name="security_ai_disclaimer">AI-generated recommendation based on the local check. It may contain mistakes and is not a verified security result.</string>
     <string name="security_dashboard_close">Back to NIKNOLIG Defense</string>
     <string name="entitlement_title">Defense access</string>
     <string name="entitlement_button">Defense access: trial and unlock</string>

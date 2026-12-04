@@ -112,6 +112,10 @@
     <string name="security_finding_debug_build">Die installierte App meldet sich als Debug-Build.</string>
     <string name="security_finding_build_unknown">Build-Status der App ist nicht verfügbar.</string>
     <string name="security_finding_patch_unknown">Android meldet keine Sicherheitspatch-Version.</string>
+    <string name="security_finding_patch_outdated">Der Android-Sicherheitspatch ist älter als zwölf Monate. Prüfe in den Systemeinstellungen auf Updates.</string>
+    <string name="security_finding_usb_debugging">USB-Debugging ist aktiviert. Deaktiviere es in den Entwickleroptionen, wenn du es nicht benötigst.</string>
+    <string name="security_finding_test_keys">Das System ist mit Test-Schlüsseln signiert (kein Herstellerrelease).</string>
+    <string name="security_finding_su_binary">Eine „su“-Datei wurde im System gefunden; das Gerät ist möglicherweise gerootet.</string>
     <string name="security_events_heading">LOKALES EREIGNISPROTOKOLL</string>
     <string name="security_events_empty">Noch keine Diagnoseereignisse gespeichert.</string>
     <string name="security_scan_completed">Prüfung abgeschlossen; keine aufgeführten Warnungen festgestellt.</string>
@@ -120,6 +124,11 @@
     <string name="security_clear_events_title">Protokoll löschen?</string>
     <string name="security_clear_events_confirmation">Alle lokal gespeicherten Diagnoseereignisse dieser App werden gelöscht.</string>
     <string name="security_clear_events_action">Löschen</string>
+    <string name="security_ai_heading">KI-HANDLUNGSEMPFEHLUNG</string>
+    <string name="security_ai_not_requested">Führe zuerst die lokale Prüfung aus. Danach kann die KI die Ergebnisse erklären und Handlungsempfehlungen geben. Dabei werden nur die angezeigten Geräteinformationen und Ergebnisse an das NIKNOLIG-Backend gesendet.</string>
+    <string name="security_ai_button">Ergebnisse mit KI erklären</string>
+    <string name="security_ai_loading">KI-Empfehlung wird vom Backend geladen …</string>
+    <string name="security_ai_disclaimer">KI-generierte Empfehlung auf Basis der lokalen Prüfung. Sie kann Fehler enthalten und ist kein geprüftes Sicherheitsergebnis.</string>
     <string name="security_dashboard_close">Zurück zu NIKNOLIG Defense</string>
     <string name="entitlement_title">Defense-Zugang</string>
     <string name="entitlement_button">Defense-Zugang: Test und Freischaltung</string>

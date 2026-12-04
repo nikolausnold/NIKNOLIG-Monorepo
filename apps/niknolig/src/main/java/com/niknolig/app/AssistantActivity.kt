@@ -34,6 +34,7 @@ class AssistantActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!requireAccountSession()) return
         setContentView(R.layout.activity_assistant)
 
         findViewById<Button>(R.id.assistant_close_button).setOnClickListener { finish() }
@@ -97,6 +98,7 @@ class AssistantActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!requireAccountSession()) return
         Thread({
             val state = SystemState.probe(applicationContext)
             runOnUiThread {
@@ -146,7 +148,7 @@ class AssistantActivity : Activity() {
                 analyzeButton.isEnabled = true
                 refineButton.isEnabled = true
                 if (outcome is AnalysisOutcome.Failure && outcome.reason == AnalysisFailure.AUTH_REQUIRED) {
-                    AccountSession.set(null)
+                    AccountSession.expire()
                 }
                 requestStatus.text = when (outcome) {
                     is AnalysisOutcome.Success -> buildString {
@@ -167,15 +169,13 @@ class AssistantActivity : Activity() {
             hint = getString(R.string.assistant_signin_email)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
         }
-        val password = EditText(this).apply {
-            hint = getString(R.string.assistant_signin_password)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
+        val passwordField = PasswordField(this, R.string.assistant_signin_password)
+        val password = passwordField.input
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 16, 48, 0)
             addView(email)
-            addView(password)
+            addView(passwordField)
         }
         AlertDialog.Builder(this)
             .setTitle(R.string.assistant_signin_title)
@@ -185,29 +185,32 @@ class AssistantActivity : Activity() {
                 val address = email.text.toString().trim()
                 val secret = password.text.toString()
                 requestStatus.text = getString(R.string.assistant_signin_running)
+                val attemptId = AccountSession.beginAuthentication()
                 Thread({
-                    val result = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
+                    val attempt = AccountSignIn(BuildConfig.ACCOUNT_AUTH_URL, BuildConfig.ACCOUNT_AUTH_KEY)
                         .signIn(address, secret)
+                    val result = if (attempt is AccountSignInResult.Success &&
+                        !AccountSession.establish(applicationContext, attempt, attemptId)
+                    ) {
+                        AccountSignInResult.Failed
+                    } else {
+                        attempt
+                    }
+                    if (result is AccountSignInResult.Success) {
+                        // Best effort: a failed registration stays visible as "device not registered" in the status.
+                        runCatching { DeviceRegistration.ensureRegistered(applicationContext, result.accessToken) }
+                    }
                     runOnUiThread {
                         if (isFinishing) return@runOnUiThread
                         if (result is AccountSignInResult.Success) {
-                            AccountSession.set(result.accessToken)
                             onSignedIn()
                         } else {
-                            requestStatus.text = getString(
-                                when (result) {
-                                    AccountSignInResult.InvalidCredentials -> R.string.assistant_signin_invalid
-                                    AccountSignInResult.NotConfigured -> R.string.assistant_signin_not_configured
-                                    AccountSignInResult.TimedOut, AccountSignInResult.NetworkError ->
-                                        R.string.assistant_analysis_error_unavailable
-                                    else -> R.string.assistant_signin_failed
-                                },
-                            )
+                            requestStatus.text = getString(result.messageResource())
                         }
                     }
                 }, "assistant-sign-in").start()
             }
-            .show()
+            .showSecure()
     }
 
     private fun updateTasks(updated: List<AssistantTask>) {

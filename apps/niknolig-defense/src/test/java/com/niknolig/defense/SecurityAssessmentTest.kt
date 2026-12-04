@@ -1,5 +1,6 @@
 package com.niknolig.defense
 
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -19,7 +20,7 @@ class SecurityAssessmentTest {
                 SecurityFinding.NO_SECURE_SCREEN_LOCK,
                 SecurityFinding.DEBUGGABLE_BUILD,
             ),
-            SecurityAssessment.findings(facts),
+            SecurityAssessment.findings(facts, LocalDate.parse("2026-10-05")),
         )
     }
 
@@ -53,6 +54,64 @@ class SecurityAssessmentTest {
             debuggableBuild = false,
         )
 
-        assertEquals(emptyList<SecurityFinding>(), SecurityAssessment.findings(facts))
+        assertEquals(emptyList<SecurityFinding>(), SecurityAssessment.findings(facts, LocalDate.parse("2026-10-05")))
+    }
+
+    @Test
+    fun reportsMeasuredDeviceRisksOnlyWhenPositivelyDetected() {
+        val facts = SecurityFacts(
+            androidRelease = "15",
+            sdkLevel = 35,
+            securityPatch = "2024-01-05",
+            secureScreenLock = true,
+            debuggableBuild = false,
+            adbEnabled = true,
+            testKeysBuild = false,
+            suBinaryPresent = true,
+        )
+
+        assertEquals(
+            listOf(
+                SecurityFinding.SECURITY_PATCH_OUTDATED,
+                SecurityFinding.USB_DEBUGGING_ENABLED,
+                SecurityFinding.SU_BINARY_PRESENT,
+            ),
+            SecurityAssessment.findings(facts, LocalDate.parse("2026-10-05")),
+        )
+    }
+
+    @Test
+    fun reportsEachNewMeasuredRiskAsADeviceStatusWarning() {
+        listOf(
+            SecurityFinding.SECURITY_PATCH_OUTDATED,
+            SecurityFinding.USB_DEBUGGING_ENABLED,
+            SecurityFinding.TEST_KEYS_BUILD,
+            SecurityFinding.SU_BINARY_PRESENT,
+        ).forEach { finding ->
+            assertEquals(
+                "warning" to "Lokale Diagnose: 1 Sicherheitshinweis(e)",
+                DeviceLinkProfile.statusReport(listOf(finding)),
+            )
+        }
+    }
+
+    @Test
+    fun considersPatchAgeByCalendarMonthsAcrossLeapYear() {
+        val facts = SecurityFacts(
+            androidRelease = "15",
+            sdkLevel = 35,
+            securityPatch = "2023-03-05",
+            secureScreenLock = true,
+            debuggableBuild = false,
+        )
+
+        assertEquals(
+            emptyList<SecurityFinding>(),
+            SecurityAssessment.findings(facts, LocalDate.parse("2024-03-05")),
+        )
+        assertEquals(
+            listOf(SecurityFinding.SECURITY_PATCH_OUTDATED),
+            SecurityAssessment.findings(facts, LocalDate.parse("2024-03-06")),
+        )
     }
 }
