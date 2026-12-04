@@ -2,8 +2,9 @@
 .gradle/
 build/
 .kotlin/
-/backend/.env
-/backend/**/__pycache__/
+.env
+__pycache__/
+*.py[cod]
 
 # Local configuration file (sdk path, etc)
 local.properties
@@ -33,8 +34,5 @@ google-services.json
 # Android Profiling
 *.hprof
 
-# Xcode user data and local build output
-DerivedData/
-xcuserdata/
-*.xcuserstate
-*.xcresult/
+# Server-local staging configuration
+backend/staging.env
