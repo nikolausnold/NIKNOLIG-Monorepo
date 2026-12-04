@@ -14,6 +14,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.elektroengel.core.TaskList
 
 internal class SharedPreferencesText(
     private val preferences: SharedPreferences,
@@ -34,9 +35,29 @@ internal class SharedPreferencesText(
     override fun write(value: String): Boolean = persistence.write(value)
 }
 
-internal fun Context.localTaskRepository() = LocalTaskRepository(
-    SharedPreferencesText(getSharedPreferences("local_tasks", Context.MODE_PRIVATE), "tasks"),
-)
+internal fun Context.localTaskRepository(): LocalTaskRepository {
+    val appContext = applicationContext
+    val repository = LocalTaskRepository(
+        SharedPreferencesText(appContext.getSharedPreferences("local_tasks", Context.MODE_PRIVATE), "tasks"),
+    )
+    synchronized(legacyTaskMigrationLock) {
+        val legacy = appContext.getSharedPreferences(LEGACY_TASKS_PREFERENCES, Context.MODE_PRIVATE)
+        val stored = legacy.getString(LEGACY_TASKS_KEY, null)
+        if (stored != null && repository.importLegacy(
+                TaskList.decode(stored).mapNotNull { task ->
+                    LocalTaskRepository.validate(task.text)?.let { it to task.done }
+                },
+            )
+        ) {
+            legacy.edit().remove(LEGACY_TASKS_KEY).commit()
+        }
+    }
+    return repository
+}
+
+private val legacyTaskMigrationLock = Any()
+private const val LEGACY_TASKS_PREFERENCES = "assistant_tasks"
+private const val LEGACY_TASKS_KEY = "tasks"
 
 class TasksActivity : Activity() {
     private val repository by lazy { localTaskRepository() }
@@ -46,7 +67,6 @@ class TasksActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!requireAccountSession()) return
         setContentView(R.layout.activity_tasks)
         input = findViewById(R.id.task_input)
         status = findViewById(R.id.task_status)
@@ -63,7 +83,7 @@ class TasksActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!requireAccountSession()) return
+        if (::list.isInitialized) render(repository.list())
     }
 
     private fun addTask() {

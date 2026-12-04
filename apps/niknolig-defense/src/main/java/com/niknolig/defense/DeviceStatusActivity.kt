@@ -128,13 +128,15 @@ class DeviceStatusActivity : Activity() {
             val activeLinks = activeDeviceLinkCount()
             runOnUiThread {
                 if (!isFinishing && !isDestroyed && generation == pairingRefreshGeneration) {
-                    pairingState.setText(
-                        when {
-                            activeLinks == null -> R.string.device_status_link_state_unknown
-                            activeLinks == 0 -> R.string.device_status_not_paired
-                            else -> getQuantityString(R.plurals.device_status_active_links, activeLinks, activeLinks)
-                        },
-                    )
+                    pairingState.text = when {
+                        activeLinks == null -> getString(R.string.device_status_link_state_unknown)
+                        activeLinks == 0 -> getString(R.string.device_status_not_paired)
+                        else -> resources.getQuantityString(
+                            R.plurals.device_status_active_links,
+                            activeLinks,
+                            activeLinks,
+                        )
+                    }
                 }
             }
         }, "device-link-status").start()

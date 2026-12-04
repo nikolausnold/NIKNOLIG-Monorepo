@@ -77,6 +77,26 @@ internal class LocalTaskRepository(
         return save(replacement)
     }
 
+    fun importLegacy(tasks: List<Pair<String, Boolean>>): Boolean {
+        val current = list()
+        val existingCounts = current.groupingBy { it.title to it.done }.eachCount().toMutableMap()
+        val pending = mutableListOf<Pair<String, Boolean>>()
+        tasks.forEach { (rawTitle, done) ->
+            val title = validate(rawTitle) ?: return@forEach
+            val task = title to done
+            val count = existingCounts[task] ?: 0
+            if (count > 0) existingCounts[task] = count - 1 else pending += task
+        }
+
+        val available = (MAX_TASKS - current.size).coerceAtLeast(0)
+        val imported = pending.take(available)
+        if (imported.isNotEmpty()) {
+            val replacement = current + imported.map { (title, done) -> LocalTask(newId(), title, done) }
+            if (save(replacement) !is TaskResult.Success) return false
+        }
+        return imported.size == pending.size
+    }
+
     private fun update(id: String, change: (LocalTask) -> LocalTask): TaskResult {
         val current = list()
         if (current.none { it.id == id }) return TaskResult.Failure(TaskError.NOT_FOUND)

@@ -2,7 +2,6 @@ package com.niknolig.app
 
 import android.content.Context
 import org.elektroengel.core.AssistantTask
-import org.elektroengel.core.TaskList
 
 internal enum class SystemLevel { OPERATIONAL, NOT_CONFIGURED, BACKEND_UNREACHABLE, BACKEND_ERROR, DEVICE_NOT_REGISTERED }
 
@@ -40,30 +39,11 @@ internal data class SystemState(
 internal class AssistantTaskStore(context: Context) {
     private val appContext = context.applicationContext
     private val repository = appContext.localTaskRepository()
-    private val legacyPreferences = appContext.getSharedPreferences("assistant_tasks", Context.MODE_PRIVATE)
 
-    fun load(): List<AssistantTask> = synchronized(lock) {
-        var stored = repository.list()
-        val legacy = TaskList.decode(legacyPreferences.getString(KEY, null))
-            .filter { LocalTaskRepository.validate(it.text) != null }
-        if (stored.isEmpty() && legacy.isNotEmpty()) {
-            if (repository.replaceAll(legacy.map { it.text to it.done }) is TaskResult.Success) {
-                legacyPreferences.edit().remove(KEY).commit()
-                stored = repository.list()
-            }
-        } else {
-            legacyPreferences.edit().remove(KEY).commit()
-        }
-        stored.map { AssistantTask(it.title, it.done) }
-    }
+    fun load(): List<AssistantTask> = repository.list().map { AssistantTask(it.title, it.done) }
 
     fun save(tasks: List<AssistantTask>): Boolean =
         repository.replaceAll(tasks.map { it.text to it.done }) is TaskResult.Success
-
-    private companion object {
-        val lock = Any()
-        const val KEY = "tasks"
-    }
 }
 
 internal fun SystemState.statusText(context: Context): String = listOf(

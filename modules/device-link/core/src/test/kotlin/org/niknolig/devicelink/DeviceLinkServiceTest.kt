@@ -279,4 +279,43 @@ class DeviceLinkServiceTest {
         }
         assertEquals(Triple("GET", "/v1/links", "a1"), transport.calls.single())
     }
+
+    @Test
+    fun closedGateOpensAReadOnlyStatusSessionWhenNoSessionExists() {
+        val store = registered().apply { current = null }
+        val nonce = DeviceProtocol.b64url(ByteArray(32))
+        val (svc, transport) = service(
+            store,
+            TransportResponse(200, mapOf("nonce" to nonce)),
+            TransportResponse(201, mapOf("accessToken" to "status-access", "refreshToken" to "status-refresh")),
+            TransportResponse(200, mapOf("links" to emptyList<Any>())),
+            open = false,
+        )
+
+        assertTrue(svc.links().isEmpty())
+        assertEquals(DeviceSession("status-access", "status-refresh"), store.current)
+        assertEquals(
+            listOf("/v1/devices/dev/challenge", "/v1/devices/dev/session", "/v1/links"),
+            transport.calls.map { it.second },
+        )
+    }
+
+    @Test
+    fun closedGateRenewsAnExpiredReadOnlyStatusSession() {
+        val store = registered()
+        val (svc, transport) = service(
+            store,
+            TransportResponse(401, emptyMap()),
+            TransportResponse(200, mapOf("accessToken" to "status-access", "refreshToken" to "status-refresh")),
+            TransportResponse(200, mapOf("links" to emptyList<Any>())),
+            open = false,
+        )
+
+        assertTrue(svc.links().isEmpty())
+        assertEquals(DeviceSession("status-access", "status-refresh"), store.current)
+        assertEquals(
+            listOf("/v1/links", "/v1/sessions/refresh", "/v1/links"),
+            transport.calls.map { it.second },
+        )
+    }
 }

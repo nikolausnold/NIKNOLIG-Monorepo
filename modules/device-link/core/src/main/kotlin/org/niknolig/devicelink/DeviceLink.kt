@@ -91,6 +91,12 @@ class DeviceLinkClient(
 
     fun openSession(deviceId: String): DeviceSession {
         gate.require()
+        return createSession(deviceId)
+    }
+
+    internal fun openStatusSession(deviceId: String): DeviceSession = createSession(deviceId)
+
+    private fun createSession(deviceId: String): DeviceSession {
         val challengePath = "/v1/devices/$deviceId/challenge"
         val challenge = transport.request("POST", challengePath, null, emptyMap()).expect(200, challengePath)
         val nonce = challenge.body["nonce"] as? String ?: throw DeviceLinkProtocolException(challenge.status, "nonce")
@@ -106,9 +112,12 @@ class DeviceLinkClient(
     /** Refresh tokens rotate; callers must persist the returned pair and discard the old one. */
     fun refresh(session: DeviceSession): DeviceSession {
         gate.require()
-        return transport.request("POST", "/v1/sessions/refresh", null, mapOf("refreshToken" to session.refreshToken))
-            .expect(200, "/v1/sessions/refresh").toSession()
+        return refreshStatusSession(session)
     }
+
+    internal fun refreshStatusSession(session: DeviceSession): DeviceSession =
+        transport.request("POST", "/v1/sessions/refresh", null, mapOf("refreshToken" to session.refreshToken))
+            .expect(200, "/v1/sessions/refresh").toSession()
 
     private fun TransportResponse.expect(code: Int, path: String): TransportResponse {
         if (status != code) throw DeviceLinkException(status, code, path)

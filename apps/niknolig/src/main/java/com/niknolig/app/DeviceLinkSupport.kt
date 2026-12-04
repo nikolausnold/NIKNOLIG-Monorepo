@@ -53,14 +53,8 @@ internal fun Context.activeDeviceLinkCount(): Int? = runCatching {
     val store = PrefsLinkStateStore(applicationContext, DeviceLinkProfile.STATE_KEY_ALIAS)
     if (store.deviceId() == null) return@runCatching 0
     val gate = deviceLinkGate()
-    val signer = if (gate.isOpen) {
-        DeviceKeys.open(applicationContext, DeviceLinkProfile.DEVICE_KEY_ALIAS)
-    } else {
-        object : DeviceSigner {
-            override val publicKey = ByteArray(0)
-            override fun sign(message: ByteArray): ByteArray = error("Signing is disabled for status checks.")
-        }
-    }
+    val signer = if (gate.isOpen) DeviceKeys.open(applicationContext, DeviceLinkProfile.DEVICE_KEY_ALIAS)
+    else DeviceKeys.openExisting(applicationContext, DeviceLinkProfile.DEVICE_KEY_ALIAS)
     DeviceLinkService(
         gate,
         HttpsTransport(BuildConfig.BACKEND_BASE_URL),
@@ -178,6 +172,17 @@ internal object DeviceKeys {
             }
             MODE_SOFTWARE -> throw IllegalStateException("Software device keys are not supported.")
             else -> choose(deviceAlias, prefs)
+        }
+    }
+
+    fun openExisting(context: Context, deviceAlias: String): DeviceKey {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        check(prefs.getString(KEY_MODE, null) == MODE_KEYSTORE) {
+            "The registered Android Keystore device key is unavailable."
+        }
+        return KeystoreDeviceSigner(deviceAlias).also {
+            check(it.exists()) { "The registered Android Keystore device key is missing." }
+            it.sign(ByteArray(1))
         }
     }
 

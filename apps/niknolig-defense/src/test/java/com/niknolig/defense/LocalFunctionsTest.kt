@@ -64,6 +64,35 @@ class LocalTaskRepositoryTest {
     }
 
     @Test
+    fun importsLegacyTasksAlongsideExistingTasksWithoutDuplicates() {
+        val repository = repo(MemoryPersistence())
+        repository.add("already in the new store")
+        val legacy = listOf("already in the new store" to false, "legacy complete" to true)
+
+        assertTrue(repository.importLegacy(legacy))
+        assertEquals(
+            listOf("already in the new store" to false, "legacy complete" to true),
+            repository.list().map { it.title to it.done },
+        )
+        assertTrue(repository.importLegacy(legacy))
+        assertEquals(2, repository.list().size)
+    }
+
+    @Test
+    fun leavesLegacyMigrationPendingUntilAllTasksFit() {
+        val repository = repo(MemoryPersistence())
+        repeat(LocalTaskRepository.MAX_TASKS - 1) { repository.add("new $it") }
+        val legacy = listOf("older one" to false, "older two" to true)
+
+        assertFalse(repository.importLegacy(legacy))
+        assertEquals(LocalTaskRepository.MAX_TASKS, repository.list().size)
+        repository.delete(repository.list().first().id)
+        assertTrue(repository.importLegacy(legacy))
+        assertEquals(1, repository.list().count { it.title == "older one" })
+        assertEquals(1, repository.list().count { it.title == "older two" })
+    }
+
+    @Test
     fun rejectsInvalidTitles() {
         val repo = repo(MemoryPersistence())
         assertEquals(TaskResult.Failure(TaskError.EMPTY), repo.add("   "))
