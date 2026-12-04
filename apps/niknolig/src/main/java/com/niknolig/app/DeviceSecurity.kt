@@ -24,6 +24,7 @@ internal class ConnectionLog(private val persistence: TextPersistence) {
         runCatching {
             readState().also { if (!it.historyComplete) persistIncompleteMarker() }
         }.getOrElse {
+            historyIncomplete = true
             historyComplete = false
             ConnectionState(null, emptyList(), false)
         }
@@ -31,11 +32,16 @@ internal class ConnectionLog(private val persistence: TextPersistence) {
 
     private fun readState(): ConnectionState {
         var success: Long? = null
+        var storedCompleteness: Boolean? = null
         val failures = mutableListOf<ConnectionFailure>()
         persistence.read().orEmpty().lineSequence().forEach { line ->
             val parts = line.split('|')
             when (parts.getOrNull(0)) {
-                "I" -> if (parts.getOrNull(1) == "1") historyComplete = false
+                "I" -> storedCompleteness = when (parts.getOrNull(1)) {
+                    "0" -> true
+                    "1" -> false
+                    else -> storedCompleteness
+                }
                 "S", "F" -> {
                     val time = parts.getOrNull(1)?.toLongOrNull() ?: return@forEach
                     if (parts[0] == "S") {
@@ -48,13 +54,16 @@ internal class ConnectionLog(private val persistence: TextPersistence) {
                 }
             }
         }
+        historyComplete = storedCompleteness == true && !historyIncomplete
         return ConnectionState(success, failures.takeLast(MAX_FAILURES), historyComplete)
     }
 
     private fun persistIncompleteMarker() {
         runCatching {
             val lines = persistence.read().orEmpty().lineSequence().filter(String::isNotEmpty).toList()
-            if ("I|1" !in lines) persistence.write((lines + "I|1").joinToString("\n"))
+            if ("I|1" !in lines) {
+                persistence.write((lines.filterNot { it.startsWith("I|") } + "I|1").joinToString("\n"))
+            }
         }
     }
 
@@ -68,17 +77,27 @@ internal class ConnectionLog(private val persistence: TextPersistence) {
             val failures = if (code == ConnectionCode.READY) current.failures
             else (current.failures + ConnectionFailure(nowMillis, code)).takeLast(MAX_FAILURES)
             failures.forEach { lines += "F|${it.timeMillis}|${it.code.name}" }
-            if (!current.historyComplete) lines += "I|1"
+            lines += if (current.historyComplete) "I|0" else "I|1"
             persistence.write(lines.joinToString("\n"))
         }.getOrDefault(false)
-        if (!saved) historyComplete = false
+        if (!saved) {
+            historyIncomplete = true
+            historyComplete = false
+            persistIncompleteMarker()
+        }
         notifyListeners()
         saved
     }
 
     fun clear(): Boolean = synchronized(operationLock) {
-        val cleared = runCatching { persistence.write("") }.getOrDefault(false)
-        if (cleared) historyComplete = true
+        historyIncomplete = false
+        historyComplete = true
+        val cleared = runCatching { persistence.write("I|0") }.getOrDefault(false)
+        if (!cleared) {
+            historyIncomplete = true
+            historyComplete = false
+            persistIncompleteMarker()
+        }
         notifyListeners()
         cleared
     }
@@ -92,6 +111,7 @@ internal class ConnectionLog(private val persistence: TextPersistence) {
         const val MAX_FAILURES = 20
         private val operationLock = Any()
         private val listeners = CopyOnWriteArraySet<() -> Unit>()
+        @Volatile private var historyIncomplete = false
         @Volatile private var historyComplete = true
     }
 }

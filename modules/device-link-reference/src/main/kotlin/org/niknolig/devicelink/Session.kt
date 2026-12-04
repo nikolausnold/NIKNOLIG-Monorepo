@@ -26,7 +26,7 @@ class SessionAuthorization internal constructor(
     private val localId: DeviceId,
     private val peerId: DeviceId,
     private val sessionId: ByteArray,
-    private val trustGeneration: Long,
+    internal val trustGeneration: Long,
     sessionContext: ByteArray,
 ) {
     private val sessionContextBytes = sessionContext.copyOf()
@@ -370,6 +370,7 @@ class SecureSession(
     private val maxPayloadBytes: Int = 4096,
 ) {
     private val sessionIdBytes = sessionId.copyOf()
+    private val trustGeneration = authorization.trustGeneration
     private val sessionContext = authorization.sessionContext.copyOf()
     val sessionId: ByteArray get() = sessionIdBytes.copyOf()
 
@@ -380,9 +381,13 @@ class SecureSession(
 
     init {
         val localId = DeviceId.of(keys.publicKey)
-        if (!authorization.consume(localId, peer, sessionIdBytes, registry.trustGeneration(peer)) ||
-            registry.trustedKey(peer) == null || !sessionIds.register(sessionIdBytes)
-        ) fail<Unit>(AuditResult.SESSION_INVALID)
+        val valid = synchronized(registry) {
+            authorization.consume(localId, peer, sessionIdBytes, trustGeneration) &&
+                registry.trustGeneration(peer) == trustGeneration &&
+                registry.trustedKey(peer) != null &&
+                sessionIds.register(sessionIdBytes)
+        }
+        if (!valid) fail<Unit>(AuditResult.SESSION_INVALID)
     }
 
     @Synchronized
@@ -414,39 +419,49 @@ class SecureSession(
     @Synchronized
     fun seal(scope: DataScope, payload: ByteArray): SignedMessage? {
         if (!isOpen || payload.size > maxPayloadBytes) return fail(AuditResult.MALFORMED)
-        if (registry.authorize(peer, scope, Direction.SEND) is Decision.Deny) return fail(null)
-        if (sendCounter == Long.MAX_VALUE) return fail(AuditResult.SESSION_INVALID)
-        val counter = ++sendCounter
-        val payloadSnapshot = payload.copyOf()
-        val ownId = DeviceId.of(keys.publicKey)
-        return SignedMessage(
-            sessionIdBytes.copyOf(),
-            counter,
-            scope,
-            payloadSnapshot,
-            keys.sign(data(sessionIdBytes, counter, scope, payloadSnapshot, ownId, peer)),
-        )
+        return synchronized(registry) {
+            if (registry.trustGeneration(peer) != trustGeneration || registry.trustedKey(peer) == null) {
+                return@synchronized fail(AuditResult.PEER_REVOKED)
+            }
+            if (registry.authorize(peer, scope, Direction.SEND) is Decision.Deny) return@synchronized fail(null)
+            if (sendCounter == Long.MAX_VALUE) return@synchronized fail(AuditResult.SESSION_INVALID)
+            val counter = ++sendCounter
+            val payloadSnapshot = payload.copyOf()
+            val ownId = DeviceId.of(keys.publicKey)
+            SignedMessage(
+                sessionIdBytes.copyOf(),
+                counter,
+                scope,
+                payloadSnapshot,
+                keys.sign(data(sessionIdBytes, counter, scope, payloadSnapshot, ownId, peer)),
+            )
+        }
     }
 
     /** Returns the payload only if the message is fresh, authentic and currently authorized. */
     @Synchronized
     fun open(message: SignedMessage): ByteArray? {
         if (!isOpen) return fail(AuditResult.SESSION_INVALID)
-        val key = registry.trustedKey(peer) ?: return fail(AuditResult.PEER_REVOKED)
-        val snapshot = message.snapshot()
-        val ownId = DeviceId.of(keys.publicKey)
-        return when {
-            !Crypto.constantTimeEquals(snapshot.sessionId, sessionIdBytes) -> fail(AuditResult.SESSION_INVALID)
-            snapshot.payload.size > maxPayloadBytes -> fail(AuditResult.MALFORMED)
-            snapshot.counter <= lastReceived -> fail(AuditResult.REPLAY)
-            !Crypto.verify(
-                key,
-                data(snapshot.sessionId, snapshot.counter, snapshot.scope, snapshot.payload, peer, ownId),
-                snapshot.signature,
-            ) ->
-                fail(AuditResult.BAD_SIGNATURE)
-            registry.authorize(peer, snapshot.scope, Direction.RECEIVE) is Decision.Deny -> fail(null)
-            else -> { lastReceived = snapshot.counter; snapshot.payload }
+        return synchronized(registry) {
+            val key = registry.trustedKey(peer)
+            if (registry.trustGeneration(peer) != trustGeneration || key == null) {
+                return@synchronized fail(AuditResult.PEER_REVOKED)
+            }
+            val snapshot = message.snapshot()
+            val ownId = DeviceId.of(keys.publicKey)
+            when {
+                !Crypto.constantTimeEquals(snapshot.sessionId, sessionIdBytes) -> fail(AuditResult.SESSION_INVALID)
+                snapshot.payload.size > maxPayloadBytes -> fail(AuditResult.MALFORMED)
+                snapshot.counter <= lastReceived -> fail(AuditResult.REPLAY)
+                !Crypto.verify(
+                    key,
+                    data(snapshot.sessionId, snapshot.counter, snapshot.scope, snapshot.payload, peer, ownId),
+                    snapshot.signature,
+                ) ->
+                    fail(AuditResult.BAD_SIGNATURE)
+                registry.authorize(peer, snapshot.scope, Direction.RECEIVE) is Decision.Deny -> fail(null)
+                else -> { lastReceived = snapshot.counter; snapshot.payload }
+            }
         }
     }
 

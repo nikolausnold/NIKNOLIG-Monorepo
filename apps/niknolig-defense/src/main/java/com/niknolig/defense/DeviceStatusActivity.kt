@@ -41,6 +41,11 @@ class DeviceStatusActivity : Activity() {
     private lateinit var networkStatus: TextView
     private lateinit var lastConnection: TextView
     private lateinit var checkButton: Button
+    private val logListener = {
+        runOnUiThread {
+            if (::lastConnection.isInitialized && !isFinishing && !isDestroyed) showLastSuccess()
+        }
+    }
     private val checkObserver: (ConnectionCheckState) -> Unit = { state ->
         runOnUiThread {
             if (::checkButton.isInitialized && !isFinishing && !isDestroyed) renderCheckState(state)
@@ -86,11 +91,13 @@ class DeviceStatusActivity : Activity() {
         super.onResume()
         if (::lastConnection.isInitialized) {
             showLastSuccess()
+            log.addListener(logListener)
             ConnectionCheckCoordinator.observe(checkObserver)
         }
     }
 
     override fun onPause() {
+        log.removeListener(logListener)
         ConnectionCheckCoordinator.remove(checkObserver)
         super.onPause()
     }

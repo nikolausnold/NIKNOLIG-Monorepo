@@ -18,7 +18,7 @@ Mit Kotlin-Compiler und JUnit 4.13.2 (Kotlin-Stdlib im Klassenpfad):
 
 ```
 kotlinc src/main/kotlin src/test/kotlin -cp junit-4.13.2.jar -d out
-java -cp out:junit-4.13.2.jar:hamcrest-core-1.3.jar org.junit.runner.JUnitCore org.niknolig.devicelink.DeviceLinkTest
+kotlin -cp out:junit-4.13.2.jar:hamcrest-core-1.3.jar org.junit.runner.JUnitCore org.niknolig.devicelink.DeviceLinkTest
 ```
 
 Ein bestandener Test ist keine Sicherheitsfreigabe und ersetzt weder BLE-/Keystore-Prüfung noch den Zwei-Geräte-Test.

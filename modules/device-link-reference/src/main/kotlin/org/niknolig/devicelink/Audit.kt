@@ -56,6 +56,8 @@ class InMemoryAuditLog(
 
     private fun prune() {
         val cutoff = clock.wallTimeMillis() - maxAgeMillis
-        while (events.isNotEmpty() && events.first().timeMillis < cutoff) events.removeFirst()
+        val retained = events.filter { it.timeMillis >= cutoff }
+        events.clear()
+        events.addAll(retained)
     }
 }

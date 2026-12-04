@@ -2,7 +2,7 @@
 
 Status: **Empfehlung, keine Entscheidung.** Die formale Auswahl ist OFFEN. Es ist kein Transport implementiert und keine Berechtigung (BLE, Standort, Nearby, lokales Netz) im Manifest ergänzt.
 
-Ist-Architektur: beide Apps haben nur `INTERNET`; keine gemeinsame Bibliothek; keine Geräteverbindung; minSdk 26.
+Ist-Architektur: Beide App-Module teilen `:electro-engel-core`, `:support-core` und `:device-link-core`. Das `:device-link-core` nutzt HTTPS für die Geräte-API; für lokale Verbindungen ist noch kein Transport (BLE/Nearby/NSD) ausgewählt oder implementiert. Die Manifest-Berechtigung bleibt `INTERNET`; minSdk 26.
 
 | Kriterium | BLE (GATT) | Nearby Connections | NSD/mDNS + TLS (LAN) |
 |-----------|-----------|--------------------|----------------------|

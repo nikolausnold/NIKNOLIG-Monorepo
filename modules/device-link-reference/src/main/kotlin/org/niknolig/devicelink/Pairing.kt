@@ -258,6 +258,7 @@ class Handshake(
         if (p == null) return reject(AuditResult.MALFORMED, null)
         val id = DeviceId.of(p.publicKey)
         if (dead || finished || awaitingAcceptance) return reject(AuditResult.REPLAY, id)
+        if (initiator && tokens == null) return reject(AuditResult.TOKEN_INVALID, id)
         if (tokens != null) {
             val state = tokens.beginAttempt(tokenGeneration, tokenHash)
             if (state != PairingTokenIssuer.Check.OK) {

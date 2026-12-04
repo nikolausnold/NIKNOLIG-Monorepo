@@ -12,6 +12,9 @@ import org.junit.Test
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class TestClock(var now: Long = 1_000_000L, var wallNow: Long = now) : Clock {
     override fun monotonicMillis() = now
@@ -246,6 +249,25 @@ class DeviceLinkTest {
     }
 
     @Test
+    fun initiatorWithoutTokenIssuerCannotCompleteHandshake() {
+        val d = devices()
+        val arbitraryHash = ByteArray(32) { 7 }
+        val initiator = Handshake(
+            true, d.a.scope, d.a.keys, null, arbitraryHash, d.a.audit, d.a.replay,
+        )
+        val joiner = Handshake(
+            false, d.b.scope, d.b.keys, null, arbitraryHash, d.b.audit, d.b.replay,
+        )
+        initiator.receiveHello(joiner.hello())
+        joiner.receiveHello(initiator.hello())
+
+        assertEquals(
+            HandshakeResult.Rejected(AuditResult.TOKEN_INVALID),
+            initiator.verifyProof(joiner.proof()),
+        )
+    }
+
+    @Test
     fun expiredTokenIsRejected() {
         val d = devices()
         val issuer = PairingTokenIssuer(clock, ttlMillis = 1_000)
@@ -270,6 +292,18 @@ class DeviceLinkTest {
         val audit = InMemoryAuditLog(clock)
         audit.record(AuditType.AUTH_FAILED, null, AuditResult.BAD_SIGNATURE)
         assertEquals(1L, audit.snapshot().single().timeMillis)
+    }
+
+    @Test
+    fun auditPrunesExpiredEventsRegardlessOfTimestampOrder() {
+        val clock = TestClock(wallNow = 100_000)
+        val audit = InMemoryAuditLog(clock, maxAgeMillis = 1_000)
+        audit.record(AuditType.AUTH_FAILED, null, AuditResult.BAD_SIGNATURE)
+        clock.wallNow = 1_000
+        audit.record(AuditType.AUTH_FAILED, null, AuditResult.REPLAY)
+        clock.wallNow = 20_000
+
+        assertEquals(listOf(AuditResult.BAD_SIGNATURE), audit.snapshot().map { it.result })
     }
 
     @Test
@@ -606,6 +640,73 @@ class DeviceLinkTest {
         d.b.registry.revokePeer(d.a.id)
         assertNull(receiver.open(sender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(1))!!))
         assertFalse(receiver.isOpen)
+    }
+
+    @Test
+    fun oldSessionsAreRejectedAfterRevokeRepairAndRenewedConsent() {
+        val d = consented()
+        val (sender, receiver) = link(d.a, d.b)
+        val withheld = sender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(1))!!
+
+        d.b.registry.revokePeer(d.a.id)
+        val challenge = d.b.auth.revocationChallenge(d.a.id)!!
+        val response = d.a.auth.respond(challenge, d.b.id)
+        val delivery = d.b.auth.verifyRevocationNotice(d.a.id, response)!!
+        d.b.registry.noticeDelivered(delivery, delivered = true)
+
+        val (ra, rb, _) = handshake(d.a, d.b)
+        confirmPairing(d, (ra as HandshakeResult.Verified).pending, (rb as HandshakeResult.Verified).pending)
+        assertTrue(d.a.registry.grant(d.b.id, DataScope.STATUS_SUMMARY, Direction.SEND, true))
+        assertTrue(d.b.registry.grant(d.a.id, DataScope.STATUS_SUMMARY, Direction.RECEIVE, true))
+
+        assertNull(sender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(2)))
+        assertNull(receiver.open(withheld))
+        assertFalse(sender.isOpen)
+        assertFalse(receiver.isOpen)
+    }
+
+    @Test
+    fun revocationWaitsForInProgressMessageSigning() {
+        val d = consented()
+        val sessionId = freshId()
+        val authorization = sessionAuthorizations(d.a, d.b, sessionId).first
+        val signing = CountDownLatch(1)
+        val continueSigning = CountDownLatch(1)
+        val message = AtomicReference<SignedMessage?>()
+        val blockingKeys = object : DeviceKeys {
+            override val publicKey get() = d.a.keys.publicKey
+            override fun sign(data: ByteArray): ByteArray {
+                signing.countDown()
+                check(continueSigning.await(5, TimeUnit.SECONDS))
+                return d.a.keys.sign(data)
+            }
+        }
+        val sender = SecureSession(
+            blockingKeys, d.b.id, d.a.registry, d.a.audit, sessionId, authorization, d.a.sessionIds,
+        )
+        val send = Thread {
+            message.set(sender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(1)))
+        }
+        send.start()
+        assertTrue(signing.await(5, TimeUnit.SECONDS))
+
+        val revokeStarted = CountDownLatch(1)
+        val revokeFinished = CountDownLatch(1)
+        Thread {
+            revokeStarted.countDown()
+            d.a.registry.revokePeer(d.b.id)
+            revokeFinished.countDown()
+        }.start()
+        assertTrue(revokeStarted.await(5, TimeUnit.SECONDS))
+        try {
+            assertFalse(revokeFinished.await(100, TimeUnit.MILLISECONDS))
+        } finally {
+            continueSigning.countDown()
+        }
+        assertTrue(revokeFinished.await(5, TimeUnit.SECONDS))
+        send.join(5_000)
+        assertNotNull(message.get())
+        assertNull(sender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(2)))
     }
 
     @Test

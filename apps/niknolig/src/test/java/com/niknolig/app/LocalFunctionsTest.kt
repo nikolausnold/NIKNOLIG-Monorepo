@@ -140,11 +140,32 @@ class ConnectionLogTest {
         store.fail = false
         assertFalse(log.state().historyComplete)
         assertTrue(store.value.orEmpty().lineSequence().contains("I|1"))
+        assertFalse(ConnectionLog(store).state().historyComplete)
         assertTrue(log.record(ConnectionCode.NETWORK_ERROR, 2))
         assertFalse(log.state().historyComplete)
         assertTrue(log.clear())
         assertTrue(log.state().historyComplete)
         assertFalse(ConnectionLog(MemoryPersistence("I|1")).state().historyComplete)
+        assertFalse(ConnectionLog(MemoryPersistence("F|3|NETWORK_ERROR")).state().historyComplete)
+    }
+
+    @Test
+    fun clearingIncompleteHistorySurvivesSynchronousPreferenceListeners() {
+        var stored: String? = "I|1"
+        var log: ConnectionLog? = null
+        val persistence = object : TextPersistence {
+            override fun read() = stored
+            override fun write(value: String): Boolean {
+                stored = value
+                log?.state()
+                return true
+            }
+        }
+        log = ConnectionLog(persistence)
+
+        assertTrue(log!!.clear())
+        assertEquals("I|0", stored)
+        assertTrue(log!!.state().historyComplete)
     }
 
     @Test
