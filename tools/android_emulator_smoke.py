@@ -362,6 +362,7 @@ def start_activity(package, main_activity, attempts=8, recover=None):
 class HttpsProbeServer:
     def __init__(self, certificate, private_key):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(certificate, private_key)
         self.context = context
         self.connections = 0
