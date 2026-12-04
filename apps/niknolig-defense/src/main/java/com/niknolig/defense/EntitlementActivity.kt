@@ -395,7 +395,7 @@ class EntitlementActivity : Activity(), PurchasesUpdatedListener {
             ),
         ).build()
         billingClient.queryProductDetailsAsync(query) { result, details ->
-            val product: ProductDetails? = details.firstOrNull()
+            val product: ProductDetails? = details.productDetailsList.firstOrNull()
             val offer = product?.oneTimePurchaseOfferDetails
             if (result.responseCode != BillingClient.BillingResponseCode.OK || product == null || offer == null) {
                 ui {
