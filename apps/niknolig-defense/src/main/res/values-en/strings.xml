@@ -120,7 +120,7 @@
     <string name="security_finding_usb_debugging">USB debugging is enabled. Turn it off in developer options if you do not need it.</string>
     <string name="security_finding_test_keys">The system is signed with test keys (not a vendor release).</string>
     <string name="security_finding_su_binary">An “su” file was found on the system; the device may be rooted.</string>
-    <string name="security_events_heading">LOCAL EVENT LOG</string>
+    <string name="security_dashboard_events_heading">LOCAL EVENT LOG</string>
     <string name="security_events_empty">No diagnostic events saved yet.</string>
     <string name="security_scan_completed">Check completed; no listed warnings were found.</string>
     <string name="security_event_row_format">%1$s: %2$s</string>

@@ -120,7 +120,7 @@
     <string name="security_finding_usb_debugging">USB-Debugging ist aktiviert. Deaktiviere es in den Entwickleroptionen, wenn du es nicht benötigst.</string>
     <string name="security_finding_test_keys">Das System ist mit Test-Schlüsseln signiert (kein Herstellerrelease).</string>
     <string name="security_finding_su_binary">Eine „su“-Datei wurde im System gefunden; das Gerät ist möglicherweise gerootet.</string>
-    <string name="security_events_heading">LOKALES EREIGNISPROTOKOLL</string>
+    <string name="security_dashboard_events_heading">LOKALES EREIGNISPROTOKOLL</string>
     <string name="security_events_empty">Noch keine Diagnoseereignisse gespeichert.</string>
     <string name="security_scan_completed">Prüfung abgeschlossen; keine aufgeführten Warnungen festgestellt.</string>
     <string name="security_event_row_format">%1$s: %2$s</string>

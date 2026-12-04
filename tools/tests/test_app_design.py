@@ -55,6 +55,21 @@ def contrast(first, second):
 
 
 class AppDesignTests(unittest.TestCase):
+    def test_android_resource_names_are_unique_per_locale(self):
+        resource_tags = {"bool", "color", "dimen", "integer", "plurals", "string", "string-array", "style"}
+        for app in APPS:
+            for locale in ("values", "values-en"):
+                directory = resources(app) / locale
+                names = {}
+                for path in directory.glob("*.xml"):
+                    for item in ET.parse(path).getroot():
+                        key = (item.tag, item.get("name"))
+                        if item.tag not in resource_tags or key[1] is None:
+                            continue
+                        with self.subTest(app=app, locale=locale, resource=key):
+                            self.assertNotIn(key, names, f"{path.name} duplicates {names.get(key)}")
+                        names[key] = path.name
+
     def test_product_palettes_and_panel_geometry_are_distinct(self):
         expected = {
             "niknolig": ("#101A14", "#1B2A20", "#C8F169", "20dp", "24dp"),
