@@ -1,15 +1,20 @@
 # Android-/iOS-Architektur und Integrationsplan
 
 **Status:** Architekturplanung, gesperrte KI-Support-Vorbereitung und bestehende
-lokale iOS-Vorschauziele. Das iOS-Projekt der NIKNOLIG-Haupt-App liegt im
-separaten Repository [`nikolausnold/NIKNOLIG`](https://github.com/nikolausnold/NIKNOLIG).
-Kein freigegebener API-Endpunkt oder produktiver Dienst. SecurityChain P0 bleibt
-ein verbindliches Stop-Gate.
+lokale iOS-Vorschauziele. Die separaten NIKNOLIG- und Defense-iOS-Projekte
+liegen im externen Repository
+[`nikolausnold/nikolausnold-NIKNOLIG-iOS-Monorepo`](https://github.com/nikolausnold/nikolausnold-NIKNOLIG-iOS-Monorepo);
+dieses Monorepo überwacht es nur lesend. Das Repository
+[`nikolausnold/NIKNOLIG`](https://github.com/nikolausnold/NIKNOLIG) enthält
+ebenfalls einen `ios/`-Ordner; das Verhältnis der externen Ablagen ist nicht
+nachgewiesen. Die Inventarisierung richtet keine operative App-/Backend-Verbindung
+ein. Kein freigegebener API-Endpunkt oder produktiver Dienst. SecurityChain P0
+bleibt ein verbindliches Stop-Gate.
 
 **Implementierungsstand 22.10.2026:** Dieses Monorepo enthält zusätzlich die
 bestehenden lokalen Vorschauziele in `apps/ios/NIKNOLIG.xcodeproj`; deren
-Vorhandensein ändert nicht die Zuordnung des iOS-Hauptprojekts zum separaten
-Repository. NIKNOLIG enthält hier außerdem die lokale, regelbasierte
+Vorhandensein ändert nicht die externen Projektablagen. NIKNOLIG enthält hier
+außerdem die lokale, regelbasierte
 Elektro-Engel-Wirklichkeitsanalyse aus `modules/electro-engel/ios`; sie ist keine
 generative KI und prüft keine Quellen. Es gibt keine Geräte-, Sensor- oder
 Notfallintegration. iOS 16.0 ist vorläufige technische Projekteinstellung,
@@ -291,26 +296,32 @@ Kein neues Repository wird im Rahmen dieser Vorbereitung erstellt.
    Monorepo-Module behalten Ownership und App-Identität. Eine spätere Anbindung
    wird von den zuständigen Teams separat geplant, reviewed und freigegeben;
    dieses Dokument ändert sie nicht.
-5. **iOS-Projektzuordnung erhalten:** Das iOS-Projekt der NIKNOLIG-Haupt-App
-   bleibt im separaten Repository `nikolausnold/NIKNOLIG`. Die bereits
-   vorhandenen lokalen Vorschauziele in `apps/ios/` bleiben am bisherigen Ort;
-   NIKNOLIG Defense iOS wird nicht neu sortiert oder exportiert. iOS-Builds
-   bleiben vom Android-Gradle-Build getrennt; Android-Builds bauen keine
-   iOS-Projekte.
-6. **Plattformfreigaben:** Vor geschützten Funktionen Plattformmatrix,
-   OS-Berechtigungen, Identität, Datenflüsse und Lösch-/Widerrufsregeln pro App
-   schriftlich freigeben. Signierung, Store-Metadaten und TestFlight benötigen
-   separate Apple-Account- und Releasefreigaben.
-7. **Parität und Prüfung:** Schema-/Fehler-Fixtures, App-Bereich, Widerruf,
-   Permission-Nein/Widerruf und Release-Artefakte auf iOS verifizieren. Verträge
-   werden nur nach dokumentierter Consumer-Migration und Kompatibilitätsprüfung
-   ausgebaut oder abgekündigt.
+5. **NIKNOLIG iOS:** Das Projekt liegt bereits in einem separaten iOS-Monorepo.
+   Es benötigt ein eigenes Bundle-/Signing-/Release-Setup, app-scoped
+   Authentifizierung und iOS-Adapter. Es konsumiert ausschließlich die
+   genehmigten gemeinsamen Verträge; kein Defense-Schlüssel, keine
+   Android-Runtime und kein impliziter Elektro-Engel-Berechtigungsbereich.
+6. **NIKNOLIG Defense iOS:** Das Projekt liegt im selben iOS-Monorepo, bleibt
+   aber mit eigenem Bundle, Signing, Release, Identität, Authentifizierung und
+   Test-/Consent-Fluss getrennt. Keine gemeinsame App-Sandbox, Credentials oder
+   implizite Rechte mit NIKNOLIG iOS oder den Android-Apps.
+7. **Parität und Übergang:** Für jeden iOS-Verbraucher Schema-/Fehler-Fixtures,
+   App-Bereich, Widerruf, Permission-Nein/Widerruf und Release-Artefakte
+   verifizieren. Verträge werden nur nach einer dokumentierten Consumer-
+   Migration und Kompatibilitätsprüfung ausgebaut oder abgekündigt.
 
 Die bestehenden lokalen iOS-Vorschauziele und ihre separate CI-Konfiguration
-bleiben unverändert. Sie ersetzen nicht das iOS-Hauptprojekt im separaten
-Repository. Diese Projektzuordnung erteilt keine Produktiv- oder
-SecurityChain-P0-Freigabe. Produktive Umsetzung bleibt bis zur erforderlichen
-Sicherheits-, Plattform- und Betreiberfreigabe blockiert.
+bleiben unverändert; Android-Builds bauen keine iOS-Projekte. Vor geschützten
+Funktionen sind Plattformmatrix, OS-Berechtigungen, Identität, Datenflüsse und
+Lösch-/Widerrufsregeln pro App schriftlich freizugeben. Signierung,
+Store-Metadaten und TestFlight benötigen separate Apple-Account- und
+Releasefreigaben.
+
+Das vorhandene iOS-Monorepo wird in diesem Monorepo nur als externe Quelle
+inventarisiert; das bestätigt weder seinen Build noch eine Laufzeitintegration.
+Unabhängig von der Repository-Aufteilung erfordern produktive API- und
+Geräteintegration freigegebene, versionierte Verträge und bleiben bis zur
+SecurityChain-P0- sowie erforderlichen Plattform- und Betreiberfreigabe blockiert.
 
 ## 7. Offene Entscheidungen und Stop-Gate
 
