@@ -12,7 +12,7 @@ umask 077
 STAGING_ROOT=/opt/nold/staging/backend
 PRODUCTION_ROOT=/opt/nold/backend
 STAGING_HOST=staging-api.niknolig.com
-SECRET_NAMES=(postgres_password health_password device_api_password device_token_secret)
+SECRET_NAMES=(postgres_password health_password device_api_password device_token_secret memory_encryption_key)
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [[ "$(pwd -P)" == "$STAGING_ROOT" ]] || { echo "Refusing: must run from $STAGING_ROOT" >&2; exit 1; }

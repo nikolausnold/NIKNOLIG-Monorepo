@@ -51,6 +51,7 @@ services:
       DEVICE_API_DB_PASSWORD_FILE: /run/secrets/device_api_password
       APPROVE_DEVICE_API_SCHEMA: ${APPROVE_DEVICE_API_SCHEMA:-0}
       APPROVE_ENTITLEMENTS_SCHEMA: ${APPROVE_ENTITLEMENTS_SCHEMA:-0}
+      APPROVE_MEMORY_SCHEMA: ${APPROVE_MEMORY_SCHEMA:-0}
     secrets: [postgres_password, health_password, device_api_password]
     networks: [database]
     depends_on:
@@ -74,6 +75,9 @@ services:
       # Entitlements (Defense trial/purchase) are likewise opt-in; purchases also need PLAY_* settings.
       ENTITLEMENTS_ENABLED: ${ENTITLEMENTS_ENABLED:-0}
       PLAY_PURCHASES_ENABLED: ${PLAY_PURCHASES_ENABLED:-0}
+      # Consent-gated, encrypted Elektro-Engel memory is opt-in; it needs migration 006 and a 32-byte key file.
+      MEMORY_ENABLED: ${MEMORY_ENABLED:-0}
+      MEMORY_ENCRYPTION_KEY_FILE: /run/secrets/memory_encryption_key
       PLAY_SERVICE_ACCOUNT_FILE: /run/secrets/play_service_account
       PLAY_PACKAGE_NAME: ${PLAY_PACKAGE_NAME:-com.niknolig.defense}
       PLAY_PRODUCT_ID: ${PLAY_PRODUCT_ID:-}
@@ -88,7 +92,7 @@ services:
       AI_KILL_SWITCH: ${AI_KILL_SWITCH:-0}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_AI_TOKEN_FILE: /run/secrets/cloudflare_ai_token
-    secrets: [health_password, device_api_password, device_token_secret, play_service_account, cloudflare_ai_token]
+    secrets: [health_password, device_api_password, device_token_secret, play_service_account, cloudflare_ai_token, memory_encryption_key]
     networks: [database, edge]
     depends_on:
       migrate:
@@ -139,6 +143,8 @@ secrets:
     file: ${PLAY_SERVICE_ACCOUNT_HOST_FILE:-/dev/null}
   cloudflare_ai_token:
     file: ${CLOUDFLARE_AI_TOKEN_HOST_FILE:-/dev/null}
+  memory_encryption_key:
+    file: ${MEMORY_ENCRYPTION_KEY_HOST_FILE:-/dev/null}
   tls_certificate:
     file: ${TLS_CERTIFICATE_FILE:?Set path to real certificate chain}
   tls_private_key:

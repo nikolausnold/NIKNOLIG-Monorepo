@@ -2,9 +2,8 @@
 
 Memories are explicit user-approved notes, not conversation logs, knowledge
 entries or model training data. Every record is isolated by (app, subject).
-The in-memory store is volatile and for tests/local preparation only; a
-production adapter needs SecurityChain-P0 approval, encryption and a durable,
-audited deletion path. Nothing here is wired to an HTTP route.
+The in-memory store is volatile and for tests/local use only; production uses
+memory_postgres (encrypted, durable) behind memory_api's consent-gated routes.
 """
 
 from dataclasses import dataclass, replace
@@ -507,6 +506,24 @@ class MemoryService:
             scored = [item for item in scored if item[2].expires_at > now]
             scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
             return tuple(record for _, _, record in scored[:limit])
+
+    def list_records(self, principal, *, consent_evidence):
+        """Everything the principal stored, newest first, so the owner can review and delete it."""
+        now = self._authorize(principal, "memory:read")
+        self._require_consent(principal, consent_evidence, now)
+        with self._write_lock:
+            now = self._authorize(principal, "memory:read")
+            self._require_consent(principal, consent_evidence, now)
+            self._purge_expired(principal, now)
+            stored_records = self._store_call(
+                self.store.list, principal.app, principal.subject)
+            if type(stored_records) is not tuple:
+                raise MemoryEngineError("STORE_UNAVAILABLE")
+            now = self._authorize(principal, "memory:read")
+            self._require_consent(principal, consent_evidence, now)
+            records = [r for r in self._own(principal, stored_records) if r.expires_at > now]
+            records.sort(key=lambda record: record.created_at, reverse=True)
+            return tuple(records)
 
     def update(self, principal, record_id, *, content, consent_evidence):
         now = self._authorize(principal, "memory:write")
