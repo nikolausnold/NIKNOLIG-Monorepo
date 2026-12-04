@@ -86,4 +86,5 @@
     <string name="account_signed_out">Signed out. The session was cleared from this device.</string>
     <string name="login_restoring">Restoring session …</string>
     <string name="login_session_expired">Your session has expired. Please sign in again.</string>
+    <string name="login_offline_tasks">Open local tasks offline</string>
 </resources>

@@ -66,6 +66,10 @@ class LoginActivity : Activity() {
             setText(R.string.assistant_signin_confirm)
             setOnClickListener { submit() }
         }
+        val offlineTasks = Button(this).apply {
+            setText(R.string.login_offline_tasks)
+            setOnClickListener { startActivity(Intent(this@LoginActivity, TasksActivity::class.java)) }
+        }
         progress = ProgressBar(this).apply { isIndeterminate = true }
         status = TextView(this).apply {
             id = R.id.login_status
@@ -79,6 +83,7 @@ class LoginActivity : Activity() {
             addView(email, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
             addView(password)
             addView(submit, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
+            addView(offlineTasks, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
             addView(progress)
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
         }

@@ -80,6 +80,7 @@
     <string name="assistant_summary_replace_action">Replace and insert</string>
     <string name="assistant_refine_button">Refine analysis</string>
     <string name="assistant_task_heading">TASKS</string>
+    <string name="assistant_task_status">Manage local tasks: add, edit, check off and delete. They are not synchronized with other devices.</string>
     <string name="assistant_task_input_hint">Your task (max. 120 characters)</string>
     <string name="assistant_task_add_button">Add task</string>
     <string name="assistant_task_remove_button">Remove</string>
@@ -90,6 +91,9 @@
     <string name="assistant_device_heading">DEVICE STATUS</string>
     <string name="assistant_warning_heading">WARNINGS AND SAFETY</string>
     <string name="assistant_close_button">Back to NIKNOLIG Defense</string>
+    <string name="main_tasks_button">Tasks</string>
+    <string name="main_device_button">Device status</string>
+    <string name="main_warnings_button">Warnings and safety</string>
     <string name="security_dashboard_button">Device security check</string>
     <string name="security_dashboard_title">Device security check</string>
     <string name="security_dashboard_description">Reads only information Android makes available locally. This is not a complete security assessment or an active protection service. Events remain on this device.</string>
@@ -116,7 +120,7 @@
     <string name="security_finding_usb_debugging">USB debugging is enabled. Turn it off in developer options if you do not need it.</string>
     <string name="security_finding_test_keys">The system is signed with test keys (not a vendor release).</string>
     <string name="security_finding_su_binary">An “su” file was found on the system; the device may be rooted.</string>
-    <string name="security_events_heading">LOCAL EVENT LOG</string>
+    <string name="security_dashboard_events_heading">LOCAL EVENT LOG</string>
     <string name="security_events_empty">No diagnostic events saved yet.</string>
     <string name="security_scan_completed">Check completed; no listed warnings were found.</string>
     <string name="security_event_row_format">%1$s: %2$s</string>

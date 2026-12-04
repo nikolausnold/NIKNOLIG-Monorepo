@@ -169,6 +169,12 @@
             android:text="@string/assistant_task_empty"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
+        <Button
+            android:id="@+id/assistant_open_tasks_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_medium"
+            android:text="@string/task_open_tasks_button" />
 
         <LinearLayout
             android:id="@+id/assistant_task_list"
@@ -220,6 +226,12 @@
             android:text="@string/status_checking"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
+        <Button
+            android:id="@+id/assistant_open_device_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_medium"
+            android:text="@string/task_open_device_button" />
         </LinearLayout>
 
         <LinearLayout
@@ -248,6 +260,12 @@
             android:text="@string/status_checking"
             android:textColor="@color/text_primary"
             android:textSize="16sp" />
+        <Button
+            android:id="@+id/assistant_open_security_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_medium"
+            android:text="@string/task_open_security_button" />
         </LinearLayout>
 
         <Button

@@ -2,7 +2,6 @@ package com.niknolig.defense
 
 import android.content.Context
 import org.elektroengel.core.AssistantTask
-import org.elektroengel.core.TaskList
 
 internal enum class SystemLevel { OPERATIONAL, NOT_CONFIGURED, BACKEND_UNREACHABLE, BACKEND_ERROR, DEVICE_NOT_REGISTERED }
 
@@ -38,17 +37,13 @@ internal data class SystemState(
 }
 
 internal class AssistantTaskStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("assistant_tasks", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val repository = appContext.localTaskRepository()
 
-    fun load(): List<AssistantTask> = TaskList.decode(prefs.getString(KEY, null))
+    fun load(): List<AssistantTask> = repository.list().map { AssistantTask(it.title, it.done) }
 
-    fun save(tasks: List<AssistantTask>) {
-        prefs.edit().putString(KEY, TaskList.encode(tasks)).apply()
-    }
-
-    private companion object {
-        const val KEY = "tasks"
-    }
+    fun save(tasks: List<AssistantTask>): Boolean =
+        repository.replaceAll(tasks.map { it.text to it.done }) is TaskResult.Success
 }
 
 internal fun SystemState.statusText(context: Context): String = listOf(

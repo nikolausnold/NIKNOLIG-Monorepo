@@ -83,7 +83,8 @@ class DeviceLinkService(
         call("POST", "/v1/pairings/${segment(pairingId)}/cancel", null, 200)
     }
 
-    fun links(): List<LinkInfo> = call("GET", "/v1/links", null, 200).list("links").map {
+    /** Existing links remain inspectable while pairing is gated off; this operation is read-only. */
+    fun links(): List<LinkInfo> = call("GET", "/v1/links", null, 200, requireGate = false).list("links").map {
         LinkInfo(it.str("linkId"), it.str("state"), it.str("expiresAt"), it.obj("peer")!!.toPeer())
     }
 
@@ -135,13 +136,21 @@ class DeviceLinkService(
         }
     }
 
-    private fun call(method: String, path: String, body: Map<String, Any?>?, expected: Int): Map<String, Any?> {
-        gate.require()
+    private fun call(
+        method: String,
+        path: String,
+        body: Map<String, Any?>?,
+        expected: Int,
+        requireGate: Boolean = true,
+    ): Map<String, Any?> {
+        if (requireGate) gate.require()
         val deviceId = store.deviceId() ?: throw DeviceLinkNotRegisteredException()
-        var session = store.session() ?: synchronized(sessionRenewLock) { store.session() ?: openSession(deviceId) }
+        var session = store.session() ?: synchronized(sessionRenewLock) {
+            store.session() ?: openSession(deviceId, requireGate)
+        }
         var response = transport.request(method, path, session.accessToken, body)
         if (response.status == 401) {
-            session = renew(deviceId, session)
+            session = renew(deviceId, session, requireGate)
             response = transport.request(method, path, session.accessToken, body)
         }
         if (response.status != expected) throw DeviceLinkException(response.status, expected, path.substringBefore('?'))
@@ -152,14 +161,15 @@ class DeviceLinkService(
      * Callers share one stored session. Renewal is serialized and re-reads the store: if another caller already
      * rotated the tokens, those are used instead of replaying the consumed refresh token (which would revoke them).
      */
-    private fun renew(deviceId: String, stale: DeviceSession): DeviceSession = synchronized(sessionRenewLock) {
+    private fun renew(deviceId: String, stale: DeviceSession, requireGate: Boolean): DeviceSession =
+        synchronized(sessionRenewLock) {
         val current = store.session()
         if (current != null && current != stale) return current
         val renewed = try {
-            client.refresh(stale)
+            if (requireGate) client.refresh(stale) else client.refreshStatusSession(stale)
         } catch (error: DeviceLinkException) {
             if (error.statusCode != 401) throw error
-            openSession(deviceId)
+            openSession(deviceId, requireGate)
         }
         store.saveSession(renewed)
         renewed
@@ -170,8 +180,9 @@ class DeviceLinkService(
         val sessionRenewLock = Any()
     }
 
-    private fun openSession(deviceId: String): DeviceSession =
-        client.openSession(deviceId).also { store.saveSession(it) }
+    private fun openSession(deviceId: String, requireGate: Boolean): DeviceSession =
+        (if (requireGate) client.openSession(deviceId) else client.openStatusSession(deviceId))
+            .also { store.saveSession(it) }
 
     private fun segment(value: String): String {
         require(value.isNotEmpty() && value.all { it.isLetterOrDigit() || it == '-' }) { "Invalid identifier" }

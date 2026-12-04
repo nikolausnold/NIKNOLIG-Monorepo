@@ -80,6 +80,7 @@
     <string name="assistant_summary_replace_action">Ersetzen und einfügen</string>
     <string name="assistant_refine_button">Analyse verfeinern</string>
     <string name="assistant_task_heading">AUFGABEN</string>
+    <string name="assistant_task_status">Lokale Aufgaben verwalten: hinzufügen, bearbeiten, abhaken und löschen. Sie werden nicht mit anderen Geräten synchronisiert.</string>
     <string name="assistant_task_input_hint">Eigene Aufgabe (max. 120 Zeichen)</string>
     <string name="assistant_task_add_button">Aufgabe hinzufügen</string>
     <string name="assistant_task_remove_button">Entfernen</string>
@@ -90,6 +91,9 @@
     <string name="assistant_device_heading">GERÄTESTATUS</string>
     <string name="assistant_warning_heading">WARNUNGEN UND SICHERHEIT</string>
     <string name="assistant_close_button">Zurück zu NIKNOLIG Defense</string>
+    <string name="main_tasks_button">Aufgaben</string>
+    <string name="main_device_button">Gerätestatus</string>
+    <string name="main_warnings_button">Warnungen und Sicherheit</string>
     <string name="security_dashboard_button">Gerätesicherheits-Diagnose</string>
     <string name="security_dashboard_title">Gerätesicherheits-Diagnose</string>
     <string name="security_dashboard_description">Liest nur Informationen, die Android lokal bereitstellt. Dies ist keine vollständige Sicherheitsprüfung und kein aktiver Schutzdienst. Ereignisse bleiben auf diesem Gerät.</string>
@@ -116,7 +120,7 @@
     <string name="security_finding_usb_debugging">USB-Debugging ist aktiviert. Deaktiviere es in den Entwickleroptionen, wenn du es nicht benötigst.</string>
     <string name="security_finding_test_keys">Das System ist mit Test-Schlüsseln signiert (kein Herstellerrelease).</string>
     <string name="security_finding_su_binary">Eine „su“-Datei wurde im System gefunden; das Gerät ist möglicherweise gerootet.</string>
-    <string name="security_events_heading">LOKALES EREIGNISPROTOKOLL</string>
+    <string name="security_dashboard_events_heading">LOKALES EREIGNISPROTOKOLL</string>
     <string name="security_events_empty">Noch keine Diagnoseereignisse gespeichert.</string>
     <string name="security_scan_completed">Prüfung abgeschlossen; keine aufgeführten Warnungen festgestellt.</string>
     <string name="security_event_row_format">%1$s: %2$s</string>
