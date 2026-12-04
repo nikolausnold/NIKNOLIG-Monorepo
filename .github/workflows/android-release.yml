@@ -2,31 +2,126 @@ name: Preparing release APKs
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional: publish a draft GitHub release with this tag (vMAJOR.MINOR.PATCH)"
+        required: false
+        type: string
+        default: ""
   workflow_run:
-    workflows: ["Android apps build"]
+    workflows: ["Android apps build", "Backend contracts and tooling"]
     branches: [main]
     types: [completed]
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: android-release
   cancel-in-progress: false
 
 jobs:
-  assemble-release:
+  check-validations:
+    # Both validation workflows finish at different times. The first completion would
+    # otherwise fail this workflow although the other validation is still running;
+    # the later completion triggers a new run that performs the release.
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_repository.full_name == github.repository &&
        github.event.workflow_run.head_branch == 'main' &&
        contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event.workflow_run.event))
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - name: Wait for both validations of the release commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          # Manual dispatches carry the requested release tag and cannot be re-created by a later
+          # workflow_run, so they wait for pending validations. Automatic runs just defer.
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then attempts=40; else attempts=1; fi
+          for ((attempt = 1; attempt <= attempts; attempt++)); do
+            runs="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
+              -f "head_sha=$RELEASE_SHA" -f per_page=100)"
+            state="$(python3 -c '
+          import json
+          import sys
+
+          release_sha = sys.argv[1]
+          workflow_runs = json.load(sys.stdin).get("workflow_runs", [])
+          valid_events = {"push", "schedule", "workflow_dispatch"}
+          states = []
+          for name in ("android-build.yml", "backend-contracts.yml"):
+              matching = [
+                  run for run in workflow_runs
+                  if run.get("path") == f".github/workflows/{name}"
+                  and run.get("head_sha") == release_sha
+                  and run.get("head_branch") == "main"
+                  and run.get("event") in valid_events
+              ]
+              if any(r.get("status") == "completed" and r.get("conclusion") == "success" for r in matching):
+                  states.append("success")
+              elif any(r.get("status") != "completed" for r in matching):
+                  states.append("pending")
+              else:
+                  states.append("missing")
+          if "missing" in states:
+              print("missing")
+          elif "pending" in states:
+              print("pending")
+          else:
+              print("success")
+          ' "$RELEASE_SHA" <<< "$runs")"
+            [[ "$state" != "pending" ]] && break
+            if (( attempt < attempts )); then sleep 30; fi
+          done
+          if [[ "$state" == "pending" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+              echo "::error::Validations for $RELEASE_SHA are still running after 20 minutes. Re-run this manual release once they finish."
+              exit 1
+            fi
+            echo "::notice::Another validation of $RELEASE_SHA is still running; its completion will start the release run."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            # "missing" proceeds so the strict verification below fails with its explicit error.
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  assemble-release:
+    needs: check-validations
+    if: >-
+      needs.check-validations.outputs.ready == 'true' && (
+      (github.event_name == 'workflow_dispatch' &&
+         github.ref == 'refs/heads/main') ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.head_branch == 'main' &&
+         contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event.workflow_run.event)))
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: android-release
     steps:
+      - name: Validate release tag input
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release_tag must match vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+
       - name: Check out repository
         uses: actions/checkout@v7
         with:
@@ -34,16 +129,106 @@ jobs:
           persist-credentials: false
 
       - name: Set up Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Validate separate Supabase projects
+        env:
+          NIKNOLIG_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_KEY: ${{ secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          DEFENSE_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL }}
+          DEFENSE_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY }}
+        run: |
+          set -euo pipefail
+          # Each app signs in against its own Supabase project; the shared-project fallback is gone.
+          for name in NIKNOLIG_URL NIKNOLIG_KEY DEFENSE_URL DEFENSE_KEY; do
+            if [[ -z "${!name//[[:space:]]/}" ]]; then
+              echo "::error::Missing sign-in configuration ($name). Set NIKNOLIG_PRODUCTION_AUTH_URL/_KEY and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL/_KEY (variable/secret) in the android-release Environment."
+              exit 1
+            fi
+          done
+          if [[ "${NIKNOLIG_URL%/}" == "${DEFENSE_URL%/}" || "$NIKNOLIG_KEY" == "$DEFENSE_KEY" ]]; then
+            echo "::error::NIKNOLIG and NIKNOLIG Defense must use separate Supabase projects (URL and key must differ)."
+            exit 1
+          fi
+
+      - name: Validate approved production backend URLs
+        env:
+          NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
+          NIKNOLIG_DEFENSE_BACKEND_URL: ${{ vars.NIKNOLIG_DEFENSE_BACKEND_URL }}
+        run: |
+          set -euo pipefail
+          for name in NIKNOLIG_BACKEND_URL NIKNOLIG_DEFENSE_BACKEND_URL; do
+            value="${!name}"
+            if [[ -z "${value//[[:space:]]/}" ]]; then
+              echo "::error::Missing $name. Add its explicitly production-approved HTTPS origin as an Environment variable in Settings > Environments > android-release."
+              exit 1
+            fi
+          done
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            refresh=()
+            if (( attempt > 1 )); then refresh=(--refresh-dependencies); fi
+            if ./gradlew :niknolig:verifyReleaseBackendUrl \
+              :niknolig-defense:verifyReleaseBackendUrl --no-daemon "${refresh[@]}" >"$log" 2>&1; then
+              cat "$log"
+              break
+            else
+              status=$?
+              cat "$log"
+            fi
+            if (( attempt == 3 )) || ! grep -Eq "Plugin \[id: 'org\.jetbrains\.kotlin\.android', version: '[^']+'(, apply: false)?\] was not found in any of the following sources" "$log"; then
+              exit "$status"
+            fi
+            echo "::warning::Kotlin Android plugin resolution failed; retrying Gradle ($attempt/3)."
+            sleep 10
+          done
+
+      - name: Verify validation results for release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          runs="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
+            -f "head_sha=$RELEASE_SHA" -f per_page=100)"
+          for workflow in android-build.yml backend-contracts.yml; do
+            if ! python3 -c '
+          import json
+          import sys
+
+          release_sha = sys.argv[1]
+          workflow_path = f".github/workflows/{sys.argv[2]}"
+          workflow_runs = json.load(sys.stdin).get("workflow_runs", [])
+          valid_events = {"push", "schedule", "workflow_dispatch"}
+          if not any(
+              run.get("path") == workflow_path
+              and run.get("head_sha") == release_sha
+              and run.get("head_branch") == "main"
+              and run.get("status") == "completed"
+              and run.get("conclusion") == "success"
+              and run.get("event") in valid_events
+              for run in workflow_runs
+          ):
+              raise SystemExit(1)
+          ' "$RELEASE_SHA" "$workflow" <<< "$runs"; then
+              echo "::error::No successful $workflow validation found for $RELEASE_SHA on main"
+              exit 1
+            fi
+          done
 
       - name: Assign update version
         shell: bash
         run: |
           set -euo pipefail
           printf 'NIKNOLIG_VERSION_CODE=%s\n' "$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - name: Install backend test dependencies
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 -m pip install --user -r backend/requirements-test.txt
 
       - name: Run contract regression tests for manual builds
         if: github.event_name == 'workflow_dispatch'
@@ -101,6 +286,16 @@ jobs:
       - name: Assemble both signed release APKs and store bundles
         shell: bash
         env:
+          NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
+          NIKNOLIG_DEFENSE_BACKEND_URL: ${{ vars.NIKNOLIG_DEFENSE_BACKEND_URL }}
+          # Each app gets its own Supabase project (validated above). The device link is
+          # enabled by default in both apps; NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED=false closes it for NIKNOLIG.
+          NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED: ${{ vars.NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED }}
+          NIKNOLIG_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID: ${{ vars.NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID }}
           NIKNOLIG_RELEASE_STORE_PASSWORD: ${{ secrets.NIKNOLIG_RELEASE_STORE_PASSWORD }}
           NIKNOLIG_RELEASE_KEY_ALIAS: niknolig
           NIKNOLIG_RELEASE_KEY_PASSWORD: ${{ secrets.NIKNOLIG_RELEASE_KEY_PASSWORD }}
@@ -251,3 +446,44 @@ jobs:
           keystore_dir="$RUNNER_TEMP/android-release"
           rm -f "$keystore_dir/niknolig-release.p12" "$keystore_dir/niknolig-defense-release.p12"
           rmdir "$keystore_dir" 2>/dev/null || true
+
+  publish-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    needs: assemble-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-release
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          path: artifacts
+
+      - name: Create checksums and draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release_tag must match vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          existing_tag="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" \
+            --jq 'any(.[]; .ref == ("refs/tags/" + env.RELEASE_TAG))')"
+          if [[ "$existing_tag" == "true" ]]; then
+            echo "::error::Release tag $RELEASE_TAG already exists"
+            exit 1
+          fi
+          mkdir release
+          cp artifacts/niknolig-release-apk/*.apk release/niknolig-release.apk
+          cp artifacts/niknolig-defense-release-apk/*.apk release/niknolig-defense-release.apk
+          cp artifacts/niknolig-store-aab-*/*.aab release/niknolig-release.aab
+          cp artifacts/niknolig-defense-store-aab-*/*.aab release/niknolig-defense-release.aab
+          (cd release && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" \
+            --target "$RELEASE_SHA" --title "$RELEASE_TAG" --draft \
+            --notes "Signed release artifacts built by workflow run $GITHUB_RUN_ID. Verify with SHA256SUMS."
