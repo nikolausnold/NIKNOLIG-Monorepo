@@ -79,4 +79,19 @@ class SecurityAssessmentTest {
             SecurityAssessment.findings(facts),
         )
     }
+
+    @Test
+    fun reportsEachNewMeasuredRiskAsADeviceStatusWarning() {
+        listOf(
+            SecurityFinding.SECURITY_PATCH_OUTDATED,
+            SecurityFinding.USB_DEBUGGING_ENABLED,
+            SecurityFinding.TEST_KEYS_BUILD,
+            SecurityFinding.SU_BINARY_PRESENT,
+        ).forEach { finding ->
+            assertEquals(
+                "warning" to "Lokale Diagnose: 1 Sicherheitshinweis(e)",
+                DeviceLinkProfile.statusReport(listOf(finding)),
+            )
+        }
+    }
 }
