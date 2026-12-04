@@ -27,7 +27,10 @@ class SessionAuthorization internal constructor(
     private val peerId: DeviceId,
     private val sessionId: ByteArray,
     private val trustGeneration: Long,
+    sessionContext: ByteArray,
 ) {
+    private val sessionContextBytes = sessionContext.copyOf()
+    internal val sessionContext: ByteArray get() = sessionContextBytes.copyOf()
     private var consumed = false
 
     @Synchronized
@@ -187,7 +190,13 @@ class PeerAuthenticator(
             failure ?: AuditResult.OK,
         )
         return if (failure == null) {
-            SessionAuthorization(ownId, peer, sessionId.copyOf(), challenge!!.trustGeneration)
+            SessionAuthorization(
+                ownId, peer, sessionId.copyOf(), challenge!!.trustGeneration,
+                Crypto.sha256(sessionAcceptanceData(
+                    ownId, peer, sessionId, challenge, peerChallenge,
+                    responseToPeerChallenge, responseToLocalChallenge,
+                )),
+            )
         } else null
     }
 
@@ -361,6 +370,7 @@ class SecureSession(
     private val maxPayloadBytes: Int = 4096,
 ) {
     private val sessionIdBytes = sessionId.copyOf()
+    private val sessionContext = authorization.sessionContext.copyOf()
     val sessionId: ByteArray get() = sessionIdBytes.copyOf()
 
     private var sendCounter = 0L
@@ -390,6 +400,7 @@ class SecureSession(
         DataOutputStream(out).apply {
             write("NLDL-MSG-1".toByteArray())
             writeInt(sessionId.size); write(sessionId)
+            writeInt(sessionContext.size); write(sessionContext)
             writeLong(counter)
             writeInt(scope.ordinal)
             writeInt(sender.value.length); write(sender.value.toByteArray())

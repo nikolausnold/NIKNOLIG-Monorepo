@@ -144,8 +144,7 @@ class DeviceLinkTest {
     }
 
     /** Sender on [from] and receiver on [to] sharing one fresh session ID. */
-    private fun link(from: Device, to: Device): kotlin.Pair<SecureSession, SecureSession> {
-        val id = freshId()
+    private fun link(from: Device, to: Device, id: ByteArray = freshId()): kotlin.Pair<SecureSession, SecureSession> {
         val authorizations = sessionAuthorizations(from, to, id)
         return SecureSession(
             from.keys, to.id, from.registry, from.audit, id, authorizations.first, from.sessionIds,
@@ -544,16 +543,20 @@ class DeviceLinkTest {
             attacker.registry,
             attacker.audit,
             forgedId,
-            SessionAuthorization(attacker.id, d.b.id, forgedId, attacker.registry.trustGeneration(d.b.id)),
+            SessionAuthorization(attacker.id, d.b.id, forgedId, attacker.registry.trustGeneration(d.b.id), ByteArray(32)),
             attacker.sessionIds,
         )
         // The attacker is not even allowed to seal; craft a message signed with the wrong key directly.
         val forgedSessionId = freshId()
+        val receiverAuthorization = sessionAuthorizations(d.b, d.a, forgedSessionId).first
+        val sessionContext = receiverAuthorization.sessionContext
         val signatureData = java.io.ByteArrayOutputStream().also { bytes ->
             java.io.DataOutputStream(bytes).apply {
                 write("NLDL-MSG-1".toByteArray())
                 writeInt(forgedSessionId.size)
                 write(forgedSessionId)
+                writeInt(sessionContext.size)
+                write(sessionContext)
                 writeLong(1)
                 writeInt(m.scope.ordinal)
                 writeInt(attacker.id.value.length)
@@ -571,7 +574,9 @@ class DeviceLinkTest {
             m.payload,
             attacker.keys.sign(signatureData),
         )
-        val freshReceiver = session(d.b, d.a, forgedSessionId)
+        val freshReceiver = SecureSession(
+            d.b.keys, d.a.id, d.b.registry, d.b.audit, forgedSessionId, receiverAuthorization, d.b.sessionIds,
+        )
         assertNull(freshReceiver.open(wrongKey))
         assertTrue(auditTypes(d.b).contains(AuditType.SESSION_ERROR to AuditResult.BAD_SIGNATURE))
         assertNull(forged.seal(DataScope.STATUS_SUMMARY, byteArrayOf(1)))
@@ -608,13 +613,12 @@ class DeviceLinkTest {
         val d = consented()
         val suppliedId = freshId()
         val expectedId = suppliedId.copyOf()
-        val sender = session(d.a, d.b, suppliedId)
+        val (sender, receiver) = link(d.a, d.b, suppliedId)
         suppliedId.fill(0)
         val exposedId = sender.sessionId
         exposedId.fill(1)
         assertArrayEquals(expectedId, sender.sessionId)
 
-        val receiver = session(d.b, d.a, expectedId)
         val message = sender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(1))!!
         assertArrayEquals(expectedId, message.sessionId)
         assertNotNull(receiver.open(message))
@@ -634,8 +638,7 @@ class DeviceLinkTest {
         third.registry.grant(d.a.id, DataScope.STATUS_SUMMARY, Direction.RECEIVE, true)
 
         val sessionId = freshId()
-        val sender = session(d.a, d.b, sessionId)
-        val receiver = session(d.b, d.a, sessionId)
+        val (sender, receiver) = link(d.a, d.b, sessionId)
         val payload = byteArrayOf(1, 2, 3)
         val message = sender.seal(DataScope.STATUS_SUMMARY, payload)!!
         payload[0] = 9
@@ -847,8 +850,7 @@ class DeviceLinkTest {
     fun reusedSessionIdCannotResetReplayProtection() {
         val d = consented()
         val id = freshId()
-        val sender = session(d.a, d.b, id)
-        val receiver = session(d.b, d.a, id)
+        val (sender, receiver) = link(d.a, d.b, id)
         val m1 = sender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(1))!!
         assertNotNull(receiver.open(m1))
         receiver.close()
@@ -868,6 +870,30 @@ class DeviceLinkTest {
         val (_, newReceiver) = link(d.a, d.b)
         assertNull(newReceiver.open(old))
         assertFalse(newReceiver.isOpen)
+    }
+
+    @Test
+    fun freshAuthenticationRejectsOldMessagesEvenWhenSessionIdIsReused() {
+        val d = consented()
+        val id = freshId()
+        val (sender, receiver) = link(d.a, d.b, id)
+        val old = sender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(1))!!
+        assertNotNull(receiver.open(old))
+
+        val authorizations = sessionAuthorizations(d.a, d.b, id)
+        val freshSender = SecureSession(d.a.keys, d.b.id, d.a.registry, d.a.audit, id, authorizations.first, SessionIdGuard())
+        val freshReceiver = SecureSession(d.b.keys, d.a.id, d.b.registry, d.b.audit, id, authorizations.second, SessionIdGuard())
+        assertTrue(freshSender.isOpen)
+        assertTrue(freshReceiver.isOpen)
+        val fresh = freshSender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(2))!!
+        assertNotNull(freshReceiver.open(fresh))
+
+        val retry = sessionAuthorizations(d.a, d.b, id)
+        val retrySender = SecureSession(d.a.keys, d.b.id, d.a.registry, d.a.audit, id, retry.first, SessionIdGuard())
+        val retryReceiver = SecureSession(d.b.keys, d.a.id, d.b.registry, d.b.audit, id, retry.second, SessionIdGuard())
+        assertNull(retryReceiver.open(old))
+        assertFalse(retryReceiver.isOpen)
+        assertNotNull(retrySender.seal(DataScope.STATUS_SUMMARY, byteArrayOf(3)))
     }
 
     @Test
@@ -1195,6 +1221,7 @@ class DeviceLinkTest {
                     consentedPair.a.id,
                     m.sessionId,
                     rebooted.registry.trustGeneration(consentedPair.a.id),
+                    ByteArray(32),
                 ),
                 rebooted.sessionIds,
             ).open(m),
