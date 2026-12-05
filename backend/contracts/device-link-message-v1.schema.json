@@ -73,7 +73,9 @@
     },
     "signature": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{43,683}$"
+      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?(?![\\s\\S])",
+      "minLength": 43,
+      "maxLength": 683
     }
   }
 }

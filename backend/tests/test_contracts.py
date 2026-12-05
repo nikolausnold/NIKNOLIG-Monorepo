@@ -155,10 +155,16 @@ class BackendContractTests(unittest.TestCase):
             )
         )
         validator = Draft202012Validator(schema["properties"]["signature"])
-        for size, accepted in ((512, True), (513, False)):
+        for size, accepted in (
+            (31, False), (32, True), (33, True), (34, True), (512, True), (513, False)
+        ):
             signature = base64.urlsafe_b64encode(bytes(size)).rstrip(b"=").decode("ascii")
             with self.subTest(signature_bytes=size):
                 self.assertEqual(accepted, validator.is_valid(signature))
+        for length in (45, 49, 681):
+            with self.subTest(encoded_length=length):
+                self.assertFalse(validator.is_valid("A" * length))
+        self.assertFalse(validator.is_valid("A" * 44 + "\n"))
 
     def test_sensor_and_device_plan_keeps_p0_and_app_boundaries(self):
         plan = (

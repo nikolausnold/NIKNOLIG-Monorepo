@@ -79,6 +79,7 @@ internal class DeviceLinkConnectionManager(
         private set
 
     private var peer: DeviceLinkPeer? = null
+    private var revocationTarget: DeviceLinkPeer? = null
     private var connectionAttempt: Any? = null
     private var pendingRevocation: DeviceLinkPeer? = null
     private var lastSequence = 0L
@@ -119,6 +120,7 @@ internal class DeviceLinkConnectionManager(
         }
 
         peer = candidate
+        revocationTarget = candidate
         lastSequence = 0
         seenMessageIds.clear()
         seenNonces.clear()
@@ -188,7 +190,11 @@ internal class DeviceLinkConnectionManager(
 
     private fun revokeActivePeer(): Boolean {
         connectionAttempt = null
-        peer?.let { pendingRevocation = it }
+        (peer ?: revocationTarget)?.let { pendingRevocation = it }
+        if (pendingRevocation == null && state != DeviceLinkState.REVOKED) {
+            failClosed()
+            return false
+        }
         if (!invalidatePendingRevocation()) {
             failClosed()
             return false
@@ -209,7 +215,10 @@ internal class DeviceLinkConnectionManager(
         } catch (_: Exception) {
             false
         }
-        if (invalidated) pendingRevocation = null
+        if (invalidated) {
+            pendingRevocation = null
+            revocationTarget = null
+        }
         return invalidated
     }
 

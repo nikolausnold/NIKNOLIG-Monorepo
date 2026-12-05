@@ -258,6 +258,47 @@ class DeviceLinkConnectionManagerTest {
     }
 
     @Test
+    fun revocationWithoutTargetDoesNotReportSuccess() {
+        val fixture = Fixture()
+        fixture.manager.revoke()
+        assertEquals(DeviceLinkState.FAILED, fixture.manager.state)
+        assertTrue(fixture.policy.revocations.isEmpty())
+    }
+
+    @Test
+    fun revocationAfterTeardownInvalidatesTrustBeforeReconnect() {
+        for (teardown in listOf("disconnect", "connectingFailure", "connectedFailure")) {
+            for (invalidationFails in listOf(false, true)) {
+                val fixture = Fixture()
+                assertTrue(fixture.startConnection())
+                if (teardown != "connectingFailure") fixture.ble.complete(0, true)
+                when (teardown) {
+                    "disconnect" -> fixture.manager.disconnect()
+                    else -> fixture.ble.complete(0, false)
+                }
+                fixture.policy.revocationAllowed = !invalidationFails
+                fixture.manager.revoke()
+                assertEquals(listOf(fixture.peer to APP_NIKNOLIG), fixture.policy.revocations)
+                assertEquals(
+                    if (invalidationFails) DeviceLinkState.FAILED else DeviceLinkState.REVOKED,
+                    fixture.manager.state,
+                )
+                val freshPeer = fixture.peer.copy(sessionId = NEW_SESSION)
+                assertFalse(fixture.manager.connect(freshPeer, localConsentConfirmed = true))
+                fixture.policy.revocationAllowed = true
+                assertFalse(fixture.manager.connect(freshPeer, localConsentConfirmed = true))
+                assertFalse(fixture.policy.identityTrusted)
+                assertFalse(fixture.policy.peerConsentVerified)
+                fixture.policy.identityTrusted = true
+                assertFalse(fixture.manager.connect(freshPeer, localConsentConfirmed = true))
+                fixture.policy.peerConsentVerified = true
+                assertFalse(fixture.manager.connect(freshPeer, localConsentConfirmed = false))
+                assertTrue(fixture.manager.connect(freshPeer, localConsentConfirmed = true))
+            }
+        }
+    }
+
+    @Test
     fun revocationFailureBlocksReconnectUntilPolicyInvalidationSucceeds() {
         for (remote in listOf(false, true)) {
             for (throws in listOf(false, true)) {
