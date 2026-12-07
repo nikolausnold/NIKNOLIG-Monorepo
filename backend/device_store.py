@@ -30,6 +30,7 @@ DB_CALL_CLEANUP_SECONDS = 1.0
 # Events that wake the recipient even without a source device (the system raised them).
 PUSH_SYSTEM_KINDS = ("link_revoked", "session_refresh_reuse_detected")
 MAX_PENDING_PUSHES = 200
+PUSH_TOKEN_TRANSFER_LOCK = "device_push_tokens_transfer"
 _pending_pushes = threading.local()
 
 
@@ -141,7 +142,7 @@ class DeviceStore:
         )
         pending = getattr(_pending_pushes, "items", None)
         caused_by_peer = source is not None and str(source) != str(device_id)
-        if pending is not None and (caused_by_peer or kind in PUSH_SYSTEM_KINDS):
+        if pending is not None and (caused_by_peer or (source is None and kind in PUSH_SYSTEM_KINDS)):
             pending.append((device_id, kind))
 
     # ---- push wake-ups --------------------------------------------------
@@ -185,7 +186,8 @@ class DeviceStore:
     def set_push_token(self, device_id, token):
         """Registers the token for this installation; a token that moved from another installation is released."""
         with self._tx() as conn, conn.cursor() as cur:
-            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (token,))
+            cur.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (PUSH_TOKEN_TRANSFER_LOCK,))
             cur.execute("DELETE FROM device_push_tokens WHERE token = %s AND device_id <> %s", (token, device_id))
             cur.execute(
                 "INSERT INTO device_push_tokens(device_id, app_area, token) "

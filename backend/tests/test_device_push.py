@@ -238,7 +238,13 @@ class DevicePushTests(unittest.TestCase):
         phone = self.phone("niknolig")
         self.assertEqual(self.client.put("/v1/devices/me/push", json={"token": TOKEN}).status_code, 401)
         self.assertEqual(phone.put("/v1/devices/me/push", {"token": "short"}).status_code, 400)
+        self.assertEqual(
+            phone.put("/v1/devices/me/push", {"token": "t" * (device_api.MAX_PUSH_TOKEN_LENGTH + 1)}).status_code,
+            400)
         self.assertEqual(phone.put("/v1/devices/me/push", {"token": TOKEN, "extra": 1}).status_code, 400)
+        max_token = "t" * device_api.MAX_PUSH_TOKEN_LENGTH
+        self.assertEqual(phone.put("/v1/devices/me/push", {"token": max_token}).status_code, 200)
+        self.assertEqual(self.token_row(phone), ("niknolig", max_token))
         self.assertEqual(phone.put("/v1/devices/me/push", {"token": TOKEN}).status_code, 200)
         self.assertEqual(self.token_row(phone), ("niknolig", TOKEN))
         self.assertEqual(phone.put("/v1/devices/me/push", {"token": "n" * 40}).status_code, 200)
@@ -258,7 +264,9 @@ class DevicePushTests(unittest.TestCase):
         first, second = self.phone("niknolig"), self.phone("niknolig")
         token = "c" * 40
         with psycopg.connect(**self.params) as lock, ThreadPoolExecutor(max_workers=2) as pool:
-            lock.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (token,))
+            lock.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (device_store.PUSH_TOKEN_TRANSFER_LOCK,))
             futures = [pool.submit(phone.put, "/v1/devices/me/push", {"token": token})
                        for phone in (first, second)]
             try:
@@ -279,6 +287,22 @@ class DevicePushTests(unittest.TestCase):
         rows = [self.token_row(phone) for phone in (first, second)]
         self.assertEqual(rows.count(("niknolig", token)), 1)
         self.assertEqual(rows.count(None), 1)
+
+    def test_concurrent_crossed_token_transfers_preserve_both_registrations(self):
+        first, second = self.phone("niknolig"), self.phone("niknolig")
+        first_token, second_token = "a" * 40, "b" * 40
+        first.put("/v1/devices/me/push", {"token": first_token})
+        second.put("/v1/devices/me/push", {"token": second_token})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = (
+                pool.submit(first.put, "/v1/devices/me/push", {"token": second_token}),
+                pool.submit(second.put, "/v1/devices/me/push", {"token": first_token}),
+            )
+            self.assertEqual([future.result(timeout=5).status_code for future in futures], [200, 200])
+
+        self.assertEqual(self.token_row(first), ("niknolig", second_token))
+        self.assertEqual(self.token_row(second), ("niknolig", first_token))
 
     def test_registration_is_refused_for_an_app_without_push_configuration(self):
         client = self.make_client({"niknolig": RecordingSender()})
@@ -311,6 +335,17 @@ class DevicePushTests(unittest.TestCase):
         phone.post("/v1/events", {"kind": "info", "detail": "own"})
         phone.put("/v1/status", {"state": "ok", "detail": "fine"})
         self.assertFalse(self.senders["niknolig"].event.wait(0.5))
+
+    def test_link_revocation_only_wakes_the_peer(self):
+        initiator, peer = self.phone("niknolig"), self.phone("niknolig-defense")
+        link = self.link(initiator, peer)
+        initiator.put("/v1/devices/me/push", {"token": "i" * 40})
+        peer.put("/v1/devices/me/push", {"token": "p" * 40})
+
+        self.assertEqual(initiator.delete(f"/v1/links/{link}").status_code, 200)
+        self.wait(self.senders["niknolig-defense"])
+        self.assertEqual(self.senders["niknolig"].calls, [])
+        self.assertEqual(self.senders["niknolig-defense"].calls, [("p" * 40, "link_revoked")])
 
     def test_a_dead_registration_is_removed_after_delivery_fails(self):
         self.senders["niknolig"].outcome = push.TOKEN_INVALID

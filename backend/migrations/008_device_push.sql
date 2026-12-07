@@ -12,7 +12,7 @@ CREATE TABLE device_push_tokens (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT device_push_tokens_installation_fkey
         FOREIGN KEY (device_id, app_area) REFERENCES device_installations (id, app_area) ON DELETE CASCADE,
-    CONSTRAINT device_push_tokens_token_format CHECK (length(token) BETWEEN 20 AND 4096 AND token ~ '^[A-Za-z0-9_:.-]+$'),
+    CONSTRAINT device_push_tokens_token_format CHECK (length(token) BETWEEN 20 AND 2048 AND token ~ '^[A-Za-z0-9_:.-]+$'),
     CONSTRAINT device_push_tokens_token_unique UNIQUE (token)
 );
 

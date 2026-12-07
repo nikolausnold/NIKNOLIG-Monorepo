@@ -97,7 +97,7 @@ DEVICE_PUSH_CONSTRAINTS = {
     ("device_push_tokens", "device_push_tokens_installation_fkey"): (
         "f", "FOREIGN KEY (device_id, app_area) REFERENCES device_installations(id, app_area) ON DELETE CASCADE"),
     ("device_push_tokens", "device_push_tokens_token_format"): (
-        "c", "CHECK (length(token) >= 20 AND length(token) <= 4096 AND token ~ '^[A-Za-z0-9_:.-]+$'::text)"),
+        "c", "CHECK (length(token) >= 20 AND length(token) <= 2048 AND token ~ '^[A-Za-z0-9_:.-]+$'::text)"),
     ("device_push_tokens", "device_push_tokens_token_unique"): ("u", "UNIQUE (token)"),
 }
 DEVICE_PUSH_INDEXES = {

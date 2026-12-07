@@ -36,6 +36,7 @@ MAX_BODY = 8192
 BODY_DEADLINE_SECONDS = 10.0
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+MAX_PUSH_TOKEN_LENGTH = 2048
 CLIENT_EVENT_KINDS = ("security_warning", "protection_applied", "info", "message")
 PRIVATE_PATHS = ("/v1/devices", "/v1/sessions", "/v1/pairings", "/v1/links", "/v1/grants",
                  "/v1/status", "/v1/events", "/v1/account")
@@ -57,7 +58,7 @@ class RenameBody(Strict):
 
 
 class PushTokenBody(Strict):
-    token: StrictStr = Field(pattern=r"^[A-Za-z0-9_:.-]{20,4096}$")
+    token: StrictStr = Field(pattern=rf"^[A-Za-z0-9_:.-]{{20,{MAX_PUSH_TOKEN_LENGTH}}}$")
 
 
 class SessionBody(Strict):
