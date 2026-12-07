@@ -50,6 +50,9 @@
             android:label="@string/entitlement_title"
             android:exported="false" />
         <activity
+            android:name=".SettingsActivity"
+            android:exported="false" />
+        <activity
             android:name=".SupportActivity"
             android:exported="false" />
     </application>

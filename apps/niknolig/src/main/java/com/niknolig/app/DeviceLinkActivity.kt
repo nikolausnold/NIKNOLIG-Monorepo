@@ -537,6 +537,9 @@ class DeviceLinkActivity : Activity() {
             card.addView(text(getString(R.string.device_link_link_expires, link.expiresAt), 13f, R.color.text_secondary))
             card.addView(button(R.string.device_link_peer_status_button) { showPeerStatus(link) })
             card.addView(button(R.string.device_link_grant_status_button) { grantStatus(link) })
+            card.addView(button(R.string.device_link_events_grant_button) { grantEvents(link) })
+            card.addView(button(R.string.device_link_peer_events_button) { showPeerEvents(link) })
+            card.addView(button(R.string.device_link_send_notice_button) { sendNotice(link) })
             for (grant in grants[link.linkId].orEmpty().filter { it.direction == "given" }) {
                 card.addView(button(getString(R.string.device_link_revoke_grant_button, grant.scope)) {
                     val svc = prerequisites() ?: return@button
@@ -567,6 +570,65 @@ class DeviceLinkActivity : Activity() {
             svc.createGrant(link.linkId, DeviceLinkScopes.STATUS_READ, GRANT_SECONDS)
             refresh()
         }
+    }
+
+    private fun grantEvents(link: LinkInfo) {
+        val svc = prerequisites() ?: return
+        background {
+            svc.createGrant(link.linkId, DeviceLinkScopes.EVENTS_READ, GRANT_SECONDS)
+            refresh()
+        }
+    }
+
+    private fun showPeerEvents(link: LinkInfo) {
+        val svc = prerequisites() ?: return
+        background {
+            val events = svc.peerEvents(link.linkId, PEER_EVENT_LIMIT)
+            onUi {
+                val name = link.peer.displayName
+                if (events.isEmpty()) {
+                    setStatus(getString(R.string.device_link_peer_events_none, name))
+                } else {
+                    val lines = events.joinToString("\n") { event ->
+                        listOfNotNull(
+                            event.createdAt,
+                            getString(eventLabel(event.kind)),
+                            event.detail?.takeIf { it.isNotBlank() },
+                        ).joinToString(" – ")
+                    }
+                    setStatus(getString(R.string.device_link_peer_events_title, name) + "\n" + lines)
+                }
+            }
+        }
+    }
+
+    private fun eventLabel(kind: String): Int = when (kind) {
+        "security_warning" -> R.string.device_link_event_security_warning
+        "protection_applied" -> R.string.device_link_event_protection_applied
+        else -> R.string.device_link_event_info
+    }
+
+    private fun sendNotice(link: LinkInfo) {
+        val notice = input(R.string.device_link_send_notice_hint, InputType.TYPE_CLASS_TEXT).apply {
+            filters = arrayOf(android.text.InputFilter.LengthFilter(MAX_NOTICE_LENGTH))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.device_link_send_notice_title)
+            .setView(LinearLayout(this).apply {
+                setPadding(24, 0, 24, 0)
+                addView(notice)
+            })
+            .setPositiveButton(R.string.device_link_send_notice_send) { _, _ ->
+                val detail = notice.text.toString().filter { it >= ' ' && it != '\u007f' }.trim()
+                if (detail.isEmpty()) return@setPositiveButton
+                val svc = prerequisites() ?: return@setPositiveButton
+                background {
+                    svc.sendAlert(link.linkId, "info", detail)
+                    setStatus(R.string.device_link_send_notice_done)
+                }
+            }
+            .setNegativeButton(R.string.device_link_confirm_no, null)
+            .show()
     }
 
     private fun confirmRevokeDevice() {
@@ -760,5 +822,7 @@ class DeviceLinkActivity : Activity() {
         const val POLL_INTERVAL_MILLIS = 3_000L
         const val MAX_POLL_FAILURES = 5
         const val GRANT_SECONDS = 24L * 3600
+        const val PEER_EVENT_LIMIT = 5
+        const val MAX_NOTICE_LENGTH = 200
     }
 }
