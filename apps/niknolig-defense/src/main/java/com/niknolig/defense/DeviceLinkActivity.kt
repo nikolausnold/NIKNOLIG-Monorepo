@@ -32,6 +32,7 @@ import org.niknolig.devicelink.LinkInfo
 import org.niknolig.devicelink.PairingOffer
 import org.niknolig.devicelink.PairingQr
 import org.niknolig.devicelink.PairingState
+import org.niknolig.devicelink.QueueResult
 
 /**
  * Real device pairing and link management against the backend device API.
@@ -55,6 +56,7 @@ class DeviceLinkActivity : Activity() {
     private lateinit var connectedBox: LinearLayout
     private lateinit var pairingView: TextView
     private lateinit var linksBox: LinearLayout
+    private lateinit var thisDeviceView: TextView
     private lateinit var qrView: ImageView
     private lateinit var nearbyView: TextView
     private lateinit var keyInfoView: TextView
@@ -197,6 +199,9 @@ class DeviceLinkActivity : Activity() {
             )
             connectedBox.addView(keyInfoView)
         }
+        thisDeviceView = text(getString(R.string.device_link_this_device, deviceName()), 15f, R.color.text_primary)
+        connectedBox.addView(thisDeviceView)
+        connectedBox.addView(button(R.string.device_link_rename_button) { renameDevice() })
         connectedBox.addView(text(R.string.device_link_links_heading, 18f, R.color.gold, bold = true).also(::markHeading))
         linksBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         connectedBox.addView(linksBox)
@@ -228,6 +233,7 @@ class DeviceLinkActivity : Activity() {
             }
             // The server lists expired links too; their grants are gone (404), so only active links count.
             val links = svc.links().filter { it.state == "active" }
+            val ownName = svc.thisDevice().displayName
             val grants = links.associate { link ->
                 link.linkId to try {
                     svc.grants(link.linkId)
@@ -248,6 +254,7 @@ class DeviceLinkActivity : Activity() {
                 signInBox.visibility = View.GONE
                 connectedBox.visibility = View.VISIBLE
                 nearby.startDiscovery()
+                thisDeviceView.text = getString(R.string.device_link_this_device, ownName)
                 renderLinks(links, grants)
                 setStatus(
                     if (links.isEmpty()) getString(R.string.device_link_status_registered)
@@ -534,10 +541,17 @@ class DeviceLinkActivity : Activity() {
                 getString(R.string.device_link_link_title, link.peer.displayName, link.peer.fingerprint.take(8)),
                 16f, R.color.text_primary, bold = true,
             ))
+            card.addView(text(getString(R.string.device_link_link_connected), 14f, R.color.brand_accent))
             card.addView(text(getString(R.string.device_link_link_expires, link.expiresAt), 13f, R.color.text_secondary))
+            for (grant in grants[link.linkId].orEmpty()) {
+                val key = if (grant.direction == "given") R.string.device_link_grant_given else R.string.device_link_grant_received
+                card.addView(text(getString(key, grant.scope, grant.expiresAt), 13f, R.color.text_secondary))
+            }
+            card.addView(button(R.string.device_link_message_send_button) { openMessages(link) })
             card.addView(button(R.string.device_link_peer_status_button) { showPeerStatus(link) })
             card.addView(button(R.string.device_link_grant_status_button) { grantStatus(link) })
             card.addView(button(R.string.device_link_events_grant_button) { grantEvents(link) })
+            card.addView(button(R.string.device_link_alerts_grant_button) { grantAlerts(link) })
             card.addView(button(R.string.device_link_peer_events_button) { showPeerEvents(link) })
             card.addView(button(R.string.device_link_send_notice_button) { sendNotice(link) })
             for (grant in grants[link.linkId].orEmpty().filter { it.direction == "given" }) {
@@ -570,6 +584,46 @@ class DeviceLinkActivity : Activity() {
             svc.createGrant(link.linkId, DeviceLinkScopes.STATUS_READ, GRANT_SECONDS)
             refresh()
         }
+    }
+
+    private fun grantAlerts(link: LinkInfo) {
+        val svc = prerequisites() ?: return
+        background {
+            svc.createGrant(link.linkId, DeviceLinkScopes.ALERTS_SEND, GRANT_SECONDS)
+            refresh()
+        }
+    }
+
+    private fun openMessages(link: LinkInfo) {
+        startActivity(android.content.Intent(this, MessagesActivity::class.java).putExtra(MessagesActivity.EXTRA_LINK_ID, link.linkId))
+    }
+
+    private fun renameDevice() {
+        val name = input(R.string.device_link_rename_hint, InputType.TYPE_CLASS_TEXT).apply {
+            filters = arrayOf(android.text.InputFilter.LengthFilter(MAX_NAME_LENGTH))
+            setText(deviceName())
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.device_link_rename_title)
+            .setView(LinearLayout(this).apply {
+                setPadding(24, 0, 24, 0)
+                addView(name)
+            })
+            .setPositiveButton(R.string.settings_confirm) { _, _ ->
+                val value = name.text.toString().filter { it >= ' ' && it != '\u007f' }.trim()
+                if (value.isEmpty()) {
+                    setStatus(R.string.device_link_rename_empty)
+                    return@setPositiveButton
+                }
+                val svc = prerequisites() ?: return@setPositiveButton
+                background {
+                    svc.renameThisDevice(value)
+                    setStatus(R.string.device_link_rename_done)
+                    refresh()
+                }
+            }
+            .setNegativeButton(R.string.device_link_confirm_no, null)
+            .show()
     }
 
     private fun grantEvents(link: LinkInfo) {
@@ -608,6 +662,7 @@ class DeviceLinkActivity : Activity() {
         else -> R.string.device_link_event_info
     }
 
+    /** Queues the notice in the outbox, so it is delivered automatically even when the device is offline. */
     private fun sendNotice(link: LinkInfo) {
         val notice = input(R.string.device_link_send_notice_hint, InputType.TYPE_CLASS_TEXT).apply {
             filters = arrayOf(android.text.InputFilter.LengthFilter(MAX_NOTICE_LENGTH))
@@ -619,13 +674,14 @@ class DeviceLinkActivity : Activity() {
                 addView(notice)
             })
             .setPositiveButton(R.string.device_link_send_notice_send) { _, _ ->
-                val detail = notice.text.toString().filter { it >= ' ' && it != '\u007f' }.trim()
-                if (detail.isEmpty()) return@setPositiveButton
-                val svc = prerequisites() ?: return@setPositiveButton
-                background {
-                    svc.sendAlert(link.linkId, "info", detail)
-                    setStatus(R.string.device_link_send_notice_done)
+                val queued = LocalMessaging.ledger(this)
+                    .queueMessage(link.linkId, link.peer.displayName, notice.text.toString())
+                if (queued !is QueueResult.Queued) {
+                    setStatus(R.string.device_link_send_notice_invalid)
+                    return@setPositiveButton
                 }
+                setStatus(R.string.device_link_send_notice_done)
+                background { LocalMessaging.sync(applicationContext) }
             }
             .setNegativeButton(R.string.device_link_confirm_no, null)
             .show()
@@ -824,5 +880,6 @@ class DeviceLinkActivity : Activity() {
         const val GRANT_SECONDS = 24L * 3600
         const val PEER_EVENT_LIMIT = 5
         const val MAX_NOTICE_LENGTH = 200
+        const val MAX_NAME_LENGTH = 64
     }
 }

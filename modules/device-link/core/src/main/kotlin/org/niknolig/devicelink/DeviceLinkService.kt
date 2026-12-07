@@ -43,7 +43,10 @@ data class DeviceEvent(
     val createdAt: String?,
     val linkId: String?,
     val sourceDeviceId: String?,
+    val id: Long = 0,
 )
+
+data class ThisDevice(val id: String, val displayName: String, val state: String)
 
 object DeviceLinkScopes {
     const val STATUS_READ = "status:read"
@@ -133,12 +136,28 @@ class DeviceLinkService(
                 it["createdAt"] as? String,
                 it["linkId"] as? String,
                 it["sourceDeviceId"] as? String,
+                (it["id"] as? Number)?.toLong() ?: 0,
             )
         }
 
     fun sendAlert(linkId: String, kind: String, detail: String?) {
         call("POST", "/v1/events", mapOf("kind" to kind, "detail" to detail, "linkId" to linkId), 201)
     }
+
+    /** Appends an entry to this device's own event log, e.g. a local security finding. */
+    fun recordEvent(kind: String, detail: String?) {
+        call("POST", "/v1/events", mapOf("kind" to kind, "detail" to detail), 201)
+    }
+
+    /** This installation as the backend knows it. */
+    fun thisDevice(): ThisDevice = call("GET", "/v1/devices/me", null, 200).let {
+        ThisDevice(it.str("id"), it.str("displayName"), it.str("state"))
+    }
+
+    fun renameThisDevice(displayName: String): ThisDevice =
+        call("PUT", "/v1/devices/me", mapOf("displayName" to displayName), 200).let {
+            ThisDevice(it.str("id"), it.str("displayName"), it.str("state"))
+        }
 
     /** Revokes this device on the server (all links and sessions), then forgets local state. */
     fun revokeThisDevice() {

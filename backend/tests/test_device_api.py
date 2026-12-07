@@ -642,6 +642,22 @@ class DeviceApiTests(unittest.TestCase):
         self.assertEqual(defense.post("/v1/events", {"kind": "link_revoked"}).status_code, 400)
         self.assertEqual(defense.post("/v1/events", {"kind": "info", "detail": "a\x00b"}).status_code, 400)
 
+    def test_messages_are_delivered_as_alert_events_and_devices_can_be_renamed(self):
+        main, defense = self.phone("niknolig"), self.phone("niknolig-defense")
+        link = self.pair(main, defense)
+        message = {"kind": "message", "detail": "Hallo", "linkId": link}
+        self.assertEqual(defense.post("/v1/events", message).status_code, 403)
+        main.post(f"/v1/links/{link}/grants", {"scope": "alerts:send", "ttlSeconds": 3600})
+        self.assertEqual(defense.post("/v1/events", message).status_code, 201)
+        self.assertEqual(main.get("/v1/events").json()["events"][0]["detail"], "Hallo")
+
+        renamed = main.put("/v1/devices/me", {"displayName": "  Küchen-Tablet "})
+        self.assertEqual(renamed.status_code, 200)
+        self.assertEqual(renamed.json()["displayName"], "Küchen-Tablet")
+        self.assertEqual(defense.get("/v1/links").json()["links"][0]["peer"]["displayName"], "Küchen-Tablet")
+        for bad in ({"displayName": ""}, {"displayName": "a\x00b"}, {"displayName": "x" * 65}, {"displayName": "a", "x": 1}):
+            self.assertEqual(main.put("/v1/devices/me", bad).status_code, 400)
+
     def test_peer_events_visible_only_with_grant(self):
         main, defense = self.phone("niknolig"), self.phone("niknolig-defense")
         link = self.pair(main, defense)

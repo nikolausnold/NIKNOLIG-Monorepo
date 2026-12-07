@@ -166,6 +166,17 @@ class DeviceStore:
             cur.execute("SELECT * FROM device_installations WHERE id = %s", (device_id,))
             return cur.fetchone()
 
+    def rename_device(self, device_id, display_name):
+        with self._tx() as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE device_installations SET display_name = %s "
+                "WHERE id = %s AND identity_state = 'verified' RETURNING *", (display_name, device_id))
+            row = cur.fetchone()
+            if not row:
+                raise NotFound
+            self._event(cur, device_id, "device_renamed")
+            return _device_view(row)
+
     def revoke_device(self, device_id, *, principal=None):
         with self._tx() as conn, conn.cursor() as cur:
             cur.execute("SELECT * FROM device_installations WHERE id = %s FOR NO KEY UPDATE", (device_id,))

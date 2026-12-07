@@ -55,6 +55,9 @@ class AssistantActivity : Activity() {
 
         val requestInput = findViewById<EditText>(R.id.assistant_request_input)
         val refinementInput = findViewById<EditText>(R.id.assistant_refinement_input)
+        if (savedInstanceState == null) {
+            intent.getStringExtra(EXTRA_PREFILL)?.take(MAX_PREFILL)?.let { requestInput.setText(it) }
+        }
         val modeInput = findViewById<Spinner>(R.id.assistant_analysis_mode)
         requestStatus = findViewById(R.id.assistant_request_status)
         analyzeButton = findViewById(R.id.assistant_request_button)
@@ -276,9 +279,11 @@ class AssistantActivity : Activity() {
         },
     )
 
-    private companion object {
-        const val STATE_ANALYSIS_MODE = "assistant_analysis_mode"
-        const val STATE_ANALYSIS_TEXT = "assistant_analysis_text"
-        const val STATE_ANALYSIS_REFINEMENT = "assistant_analysis_refinement"
+    companion object {
+        const val EXTRA_PREFILL = "assistant_prefill"
+        private const val MAX_PREFILL = 500
+        private const val STATE_ANALYSIS_MODE = "assistant_analysis_mode"
+        private const val STATE_ANALYSIS_TEXT = "assistant_analysis_text"
+        private const val STATE_ANALYSIS_REFINEMENT = "assistant_analysis_refinement"
     }
 }

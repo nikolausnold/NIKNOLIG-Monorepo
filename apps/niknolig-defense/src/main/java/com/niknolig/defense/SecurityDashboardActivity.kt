@@ -79,6 +79,9 @@ class SecurityDashboardActivity : Activity() {
                 }
                 .show()
         }
+        findViewById<Button>(R.id.security_activity_button).setOnClickListener {
+            startActivity(android.content.Intent(this, NotificationsActivity::class.java))
+        }
         findViewById<Button>(R.id.security_dashboard_close_button).setOnClickListener { finish() }
         scanButton.setOnClickListener { runScan() }
         showEvents(eventStore.events())
@@ -127,6 +130,7 @@ class SecurityDashboardActivity : Activity() {
                 val findings = SecurityAssessment.findings(facts)
                 if (Thread.currentThread().isInterrupted) return@submit
                 val events = eventStore.recordScan(findings)
+                publishFindings(findings)
                 Triple(facts, findings, events)
             }
             runOnUiThread {
@@ -178,6 +182,15 @@ class SecurityDashboardActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Queues concrete findings for this device's backend event log; delivery retries automatically when offline. */
+    private fun publishFindings(findings: List<SecurityFinding>) {
+        val app = applicationContext
+        val ledger = LocalMessaging.ledger(app)
+        val queued = findings.filterNot { it in UNCERTAIN_FINDINGS }
+            .count { ledger.queueEvent("security_warning", app.getString(it.messageResource())) }
+        if (queued > 0) Thread({ LocalMessaging.sync(app) }, "security-event-sync").start()
     }
 
     private fun requestAiAdvice() {
@@ -279,6 +292,11 @@ class SecurityDashboardActivity : Activity() {
 
     private companion object {
         val scanExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+        val UNCERTAIN_FINDINGS = setOf(
+            SecurityFinding.SCREEN_LOCK_STATE_UNKNOWN,
+            SecurityFinding.BUILD_STATE_UNKNOWN,
+            SecurityFinding.SECURITY_PATCH_UNKNOWN,
+        )
     }
 
     private fun showEvents(events: List<SecurityEvent>) {

@@ -61,6 +61,10 @@ class MainActivity : Activity() {
             startActivity(Intent(this, MessagesActivity::class.java))
         }
 
+        findViewById<Button>(R.id.notifications_button).setOnClickListener {
+            startActivity(Intent(this, NotificationsActivity::class.java))
+        }
+
         findViewById<Button>(R.id.main_retry_button).setOnClickListener {
             statusRetry.cancel()
             refreshStatus()
@@ -83,11 +87,27 @@ class MainActivity : Activity() {
         if (!requireAccountSession()) return
         // Every feature behind this screen requires a signed-in session.
         refreshStatus()
+        showUnread()
+        syncMessages()
     }
 
     override fun onPause() {
         statusRetry.cancel()
         super.onPause()
+    }
+
+    /** Delivers the outbox and fetches new events in the background whenever the home screen is shown. */
+    private fun syncMessages() {
+        Thread({
+            LocalMessaging.sync(applicationContext)
+            runOnUiThread { if (!isFinishing && !isDestroyed) showUnread() }
+        }, "main-sync").start()
+    }
+
+    private fun showUnread() {
+        val unread = LocalMessaging.ledger(this).snapshot().unreadCount
+        findViewById<Button>(R.id.notifications_button).text =
+            if (unread > 0) getString(R.string.notifications_open_button_unread, unread) else getString(R.string.notifications_open_button)
     }
 
     private fun openLogin() {
