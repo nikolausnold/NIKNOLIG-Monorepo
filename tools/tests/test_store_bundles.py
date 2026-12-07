@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import shutil
@@ -162,6 +163,108 @@ class StorePreparationTests(unittest.TestCase):
         self.assertNotIn("androidpublisher", workflow.lower())
         self.assertNotIn("fastlane", workflow.lower())
         self.assertNotIn("PLAY_SERVICE_ACCOUNT", workflow)
+
+
+class DraftReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="niknolig-draft-test-")
+        self.addCleanup(self.directory.cleanup)
+        self.cwd = Path(self.directory.name)
+        self.artifacts = {
+            "niknolig-release-apk/app.apk": ("niknolig-release.apk", b"niknolig apk"),
+            "niknolig-defense-release-apk/app.apk": ("niknolig-defense-release.apk", b"defense apk"),
+            "niknolig-store-aab-commit/app.aab": ("niknolig-release.aab", b"niknolig aab"),
+            "niknolig-defense-store-aab-commit/app.aab": ("niknolig-defense-release.aab", b"defense aab"),
+        }
+        for source, (_, content) in self.artifacts.items():
+            path = self.cwd / "artifacts" / source
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        gh = self.cwd / "gh"
+        gh.write_text(
+            "#!/bin/bash\n"
+            'if [[ "$1" == api ]]; then\n'
+            '  [[ "${MOCK_API_FAILURE:-0}" == 0 ]] || exit 1\n'
+            '  echo "${MOCK_EXISTING_TAG:-false}"\n'
+            'elif [[ "$1" == release && "$2" == create ]]; then\n'
+            '  printf "%s\\0" "$@" > "$PWD/gh-invocation"\n'
+            'else\n'
+            '  exit 1\n'
+            'fi\n'
+        )
+        gh.chmod(0o755)
+        step = WORKFLOW.read_text().split("- name: Create checksums and draft release", 1)[1]
+        self.script = textwrap.dedent(step.split("run: |\n", 1)[1].split("\n      - name:", 1)[0])
+        self.env = {
+            **os.environ,
+            "PATH": f"{self.cwd}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "example/repository",
+            "GITHUB_RUN_ID": "123",
+            "RELEASE_SHA": "0123456789abcdef",
+            "RELEASE_TAG": "v1.2.3",
+            "MOCK_EXISTING_TAG": "false",
+            "MOCK_API_FAILURE": "0",
+        }
+
+    def run_publish(self, **env):
+        return subprocess.run(
+            ["bash"], input=self.script, text=True, capture_output=True,
+            cwd=self.cwd, env={**self.env, **env}, timeout=10,
+        )
+
+    def test_draft_receives_four_artifacts_and_matching_checksums(self):
+        result = self.run_publish()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        args = (self.cwd / "gh-invocation").read_bytes().decode().split("\0")[:-1]
+        names = {name for name, _ in self.artifacts.values()}
+        self.assertEqual(
+            ["release", "create", "v1.2.3"],
+            args[:3],
+        )
+        self.assertEqual(
+            {f"release/{name}" for name in names | {"SHA256SUMS"}},
+            set(args[3:8]),
+        )
+        self.assertEqual(
+            ["--repo", "example/repository", "--target", "0123456789abcdef",
+             "--title", "v1.2.3", "--draft", "--notes",
+             "Signed release artifacts built by workflow run 123. Verify with SHA256SUMS."],
+            args[8:],
+        )
+        release = self.cwd / "release"
+        self.assertEqual(names | {"SHA256SUMS"}, {path.name for path in release.iterdir()})
+        expected = {}
+        for name, content in self.artifacts.values():
+            self.assertEqual(content, (release / name).read_bytes())
+            expected[name] = hashlib.sha256(content).hexdigest()
+        lines = (release / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(len(expected), len(lines))
+        self.assertEqual(expected, dict(line.split("  ", 1)[::-1] for line in lines))
+
+    def test_invalid_or_existing_tags_and_api_failures_prevent_release(self):
+        for env in (
+            {"RELEASE_TAG": ""},
+            {"RELEASE_TAG": "v1.2"},
+            {"RELEASE_TAG": "v1.2.3-extra"},
+            {"MOCK_EXISTING_TAG": "true"},
+            {"MOCK_API_FAILURE": "1"},
+        ):
+            with self.subTest(env=env):
+                result = self.run_publish(**env)
+                self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertFalse((self.cwd / "gh-invocation").exists())
+
+    def test_each_missing_artifact_prevents_release(self):
+        for source in self.artifacts:
+            with self.subTest(source=source):
+                path = self.cwd / "artifacts" / source
+                content = path.read_bytes()
+                path.unlink()
+                result = self.run_publish()
+                self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertFalse((self.cwd / "gh-invocation").exists())
+                path.write_bytes(content)
+                shutil.rmtree(self.cwd / "release")
 
 
 if __name__ == "__main__":
