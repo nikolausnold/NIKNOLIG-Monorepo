@@ -1320,14 +1320,20 @@ otherwise they are absent. Only `niknolig-defense` tokens are accepted.
 - Every message passes the Elektro-Engel guard (`chat_guard.py`) first: card numbers, IBANs, tokens, keys and
   password assignments are redacted before the provider call and before storage; phishing, credential-request
   and prompt-injection indicators are returned as `warnings`.
-- Provider: Cloudflare Workers AI, server-side credentials only (`AI_ENABLED=1`, `CLOUDFLARE_*`); `AI_KILL_SWITCH`
-  stops AI while history stays readable.
+- Provider: OpenAI Responses API (`openai_responses.py`, `AI_PROVIDER=openai`, default), key only from the
+  Docker secret file `OPENAI_API_KEY_FILE`; `AI_PROVIDER=cloudflare` keeps the legacy Workers AI path.
+  `AI_KILL_SWITCH` stops AI while history stays readable. The Elektro-Engel support/memory-assist route uses the
+  same provider and the same budget. Server setup: [`docs/openai-ai-deployment.md`](../docs/openai-ai-deployment.md).
 - Limits (UTC day, usage ledger in `ai_usage`, reserved atomically before the call and settled with measured
-  tokens): `CHAT_USER_DAILY_CALLS` (40), `CHAT_USER_DAILY_COST_MICRO_EUR` (60000), `CHAT_APP_DAILY_COST_MICRO_EUR`
-  (5000000), `CHAT_GLOBAL_DAILY_COST_MICRO_EUR` (8000000), `CHAT_CALLS_PER_MINUTE` (6); prices via `CHAT_PRICE_*`.
+  tokens; the column `cost_micro_eur` now holds micro-USD): `CHAT_USER_DAILY_CALLS` (40),
+  `CHAT_USER_DAILY_COST_MICRO_USD` (50000), `CHAT_APP_DAILY_COST_MICRO_USD` (1000000),
+  `CHAT_GLOBAL_DAILY_COST_MICRO_USD` (1500000), `CHAT_CALLS_PER_MINUTE` (6); prices via `CHAT_PRICE_*_MICRO_USD_PER_MTOKEN`.
+  **Global monthly ceiling: 10 USD per UTC month** (`CHAT_GLOBAL_MONTHLY_COST_MICRO_USD`, can only be lowered);
+  account erasure keeps the spend in an anonymous aggregate row so it cannot reset the budget.
   Defense requires an active entitlement (purchased, trial or hardship) unless `CHAT_REQUIRE_ENTITLEMENT=0`.
 - Reconnecting: the client reuses `conversationId`/`clientMessageId`; a retry returns the stored answer
-  (`replayed: true`) without a second provider call or charge. Failed provider calls refund the call.
+  (`replayed: true`) without a second provider call or charge. Failed provider calls refund the call; an
+  ambiguous failure (timeout, unreadable answer) keeps its cost reserved, an HTTP refusal by the provider is free.
 - Content is AES-256-GCM encrypted at rest (`CHAT_ENCRYPTION_KEY_FILE`, 32 bytes), kept `CHAT_RETENTION_DAYS`
   (90) and included in account export/erasure.
 - Schema `007_ai_chat` is applied with `--approve-ai-chat-schema` (or `APPROVE_AI_CHAT_SCHEMA=1`) after 006;

@@ -41,7 +41,7 @@
     <string name="chat_error_rate_limited">Zu viele Anfragen in kurzer Zeit.</string>
     <string name="chat_error_daily">Das Tageslimit für KI-Anfragen ist erreicht.</string>
     <string name="chat_error_cost">Dein tägliches KI-Kostenbudget ist aufgebraucht.</string>
-    <string name="chat_error_budget">Das KI-Kontingent des Dienstes ist für heute ausgeschöpft.</string>
+    <string name="chat_error_budget">Das KI-Kontingent des Dienstes ist derzeit ausgeschöpft. Bitte versuche es später erneut.</string>
     <string name="chat_error_ai_disabled">Die KI ist auf dem Server derzeit nicht aktiv. Es wurde nichts gesendet.</string>
     <string name="chat_error_offline">Keine Verbindung zum Server. Deine Nachricht bleibt erhalten; tippe auf Senden, sobald du wieder online bist.</string>
     <string name="chat_error_unavailable">Der KI-Dienst ist vorübergehend nicht erreichbar. Deine Nachricht bleibt erhalten; bitte erneut senden.</string>

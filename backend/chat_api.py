@@ -39,6 +39,7 @@ import device_api
 from ai_support import MODEL, ProviderResult
 from authentication import AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken
 from device_security import SlidingWindowLimiter
+from openai_responses import Pricing, ProviderRefused
 from support_http import _reject_json_constant, _unique_json_object
 
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -95,7 +96,7 @@ _ERRORS = {
     "RATE_LIMITED": (429, "Too many requests."),
     "DAILY_LIMIT_REACHED": (429, "The daily AI limit is reached."),
     "COST_LIMIT_REACHED": (429, "The daily AI cost limit is reached."),
-    "BUDGET_EXHAUSTED": (429, "The AI service budget for today is exhausted."),
+    "BUDGET_EXHAUSTED": (429, "The AI service budget is exhausted."),
     "AI_DISABLED": (503, "AI is currently disabled."),
     "PROVIDER_UNAVAILABLE": (503, "The AI provider is temporarily unavailable."),
     "SERVICE_UNAVAILABLE": (503, "Service is temporarily unavailable."),
@@ -126,19 +127,6 @@ class ChatError(Exception):
     def __init__(self, code, retry_after=None):
         super().__init__(code)
         self.code, self.retry_after = code, retry_after
-
-
-class Pricing:
-    """Operator-set provider prices in micro-euro per million tokens (kept above the list price)."""
-
-    def __init__(self, input_per_mtoken=100_000, output_per_mtoken=600_000):
-        for value in (input_per_mtoken, output_per_mtoken):
-            if type(value) is not int or not 0 < value <= 100_000_000:
-                raise ValueError("Pricing must be bounded positive integers")
-        self.input, self.output = input_per_mtoken, output_per_mtoken
-
-    def cost(self, input_tokens, output_tokens):
-        return -(-(input_tokens * self.input + output_tokens * self.output) // 1_000_000)
 
 
 class WorkersChatProvider:
@@ -345,10 +333,11 @@ class ChatService:
                         or not 0 <= result.input_tokens <= input_estimate
                         or not 0 <= result.output_tokens <= MAX_OUTPUT_TOKENS):
                     raise ValueError("Uncertain provider response")
-            except Exception:
-                # The input may have been billed even though no answer arrived; keep that part reserved.
-                self._settle(app, subject, day, reserved, self.pricing.cost(input_estimate, 0), 0, 0,
-                             refund=True)
+            except Exception as failure:
+                # A refused request was not billed. Any other failure is ambiguous (the provider may
+                # still have generated and billed an answer), so the whole reservation stays charged.
+                refused = isinstance(failure, ProviderRefused)
+                self._settle(app, subject, day, reserved, 0 if refused else reserved, 0, 0, refund=True)
                 self.audit("chat_audit", requestId=request_id, app=app, outcome="provider_unavailable")
                 raise ChatError("PROVIDER_UNAVAILABLE", 5) from None
         finally:
@@ -367,7 +356,7 @@ class ChatService:
             raise ChatError("NOT_FOUND") from None
         self.audit("chat_audit", requestId=request_id, app=app, outcome="completed",
                    inputTokens=result.input_tokens, outputTokens=result.output_tokens,
-                   costMicroEur=actual, warnings=[w["code"] for w in warnings])
+                   costMicroUsd=actual, warnings=[w["code"] for w in warnings])
         reset = datetime.combine(day + timedelta(days=1), datetime.min.time(), timezone.utc)
         return {"conversationId": str(conversation_id), "userMessage": _view(user),
                 "assistantMessage": _view(reply), "warnings": warnings, "replayed": False,
@@ -523,32 +512,50 @@ def install(application: FastAPI, *, service: ChatService, authenticate_principa
     application.state.chat_store = service.store
 
 
+def connect_from_environment(env):
+    """Connection factory for the dedicated device-API database login; validates without connecting."""
+    import database
+    import psycopg
+    password_file = env["DEVICE_API_DB_PASSWORD_FILE"]
+    database.read_secret(password_file)
+    host, dbname, user = env["PGHOST"], env["PGDATABASE"], env["DEVICE_API_DB_USER"]
+    port = int(env.get("PGPORT") or 5432)
+    if not 1 <= port <= 65535:
+        raise ValueError("invalid PGPORT")
+
+    def connect():
+        return psycopg.connect(
+            host=host, port=port, dbname=dbname, user=user,
+            password=database.read_secret(password_file), connect_timeout=3,
+            options="-c statement_timeout=5000 -c lock_timeout=3000")
+
+    return connect
+
+
 def install_from_environment(application: FastAPI, environ=None):
     """Enable the chat API only with complete, valid operator configuration."""
     env = os.environ if environ is None else environ
     if env.get("CHAT_ENABLED") != "1" or env.get("AI_ENABLED") != "1":
         return False
     import database
-    import psycopg
     import memory_postgres as mp
     from authentication import AuthenticationConfigurationError
     import entitlements
 
     try:
-        password_file = env["DEVICE_API_DB_PASSWORD_FILE"]
-        database.read_secret(password_file)
         key = mp.load_encryption_key(env["CHAT_ENCRYPTION_KEY_FILE"])
         authenticate = device_api.principal_authenticator_from_env(env)
-        host, dbname, user = env["PGHOST"], env["PGDATABASE"], env["DEVICE_API_DB_USER"]
-        port = int(env.get("PGPORT") or 5432)
-        if not 1 <= port <= 65535:
-            raise ValueError("invalid PGPORT")
-        provider = WorkersChatProvider(
-            account_id=env["CLOUDFLARE_ACCOUNT_ID"].strip(),
-            token=database.read_secret(env["CLOUDFLARE_AI_TOKEN_FILE"]))
-        limits = _limits(env)
-        pricing = Pricing(*_ints(env, "CHAT_PRICE_INPUT_MICRO_EUR_PER_MTOKEN",
-                                 "CHAT_PRICE_OUTPUT_MICRO_EUR_PER_MTOKEN"))
+        connect = connect_from_environment(env)
+        if (env.get("AI_PROVIDER") or "openai") == "openai":
+            import openai_responses
+            provider, pricing = openai_responses.from_environment(env)
+        else:
+            provider = WorkersChatProvider(
+                account_id=env["CLOUDFLARE_ACCOUNT_ID"].strip(),
+                token=database.read_secret(env["CLOUDFLARE_AI_TOKEN_FILE"]))
+            pricing = Pricing(*_ints(env, "CHAT_PRICE_INPUT_MICRO_USD_PER_MTOKEN",
+                                     "CHAT_PRICE_OUTPUT_MICRO_USD_PER_MTOKEN"))
+        limits = limits_from_environment(env)
         retention_days = int(env.get("CHAT_RETENTION_DAYS") or 90)
         if not 1 <= retention_days <= 3650:
             raise ValueError("invalid CHAT_RETENTION_DAYS")
@@ -558,12 +565,6 @@ def install_from_environment(application: FastAPI, environ=None):
     except (KeyError, ValueError, TypeError, OSError, AuthenticationConfigurationError):
         _log("chat_disabled_invalid_configuration")
         return False
-
-    def connect():
-        return psycopg.connect(
-            host=host, port=port, dbname=dbname, user=user,
-            password=database.read_secret(password_file), connect_timeout=3,
-            options="-c statement_timeout=5000 -c lock_timeout=3000")
 
     store = cs.PostgresChatStore(connect, key)
     access = None
@@ -590,14 +591,12 @@ def _ints(env, *names):
     return [int(env[name]) if env.get(name) else default for name, default in zip(names, defaults)]
 
 
-def _limits(env):
+def limits_from_environment(env):
     names = {
-        "CHAT_USER_DAILY_CALLS": "user_daily_calls", "CHAT_USER_DAILY_COST_MICRO_EUR": "user_daily_cost",
-        "CHAT_APP_DAILY_COST_MICRO_EUR": "app_daily_cost",
-        "CHAT_GLOBAL_DAILY_COST_MICRO_EUR": "global_daily_cost",
+        "CHAT_USER_DAILY_CALLS": "user_daily_calls", "CHAT_USER_DAILY_COST_MICRO_USD": "user_daily_cost",
+        "CHAT_APP_DAILY_COST_MICRO_USD": "app_daily_cost",
+        "CHAT_GLOBAL_DAILY_COST_MICRO_USD": "global_daily_cost",
+        "CHAT_GLOBAL_MONTHLY_COST_MICRO_USD": "global_monthly_cost",
     }
     values = {field: int(env[name]) for name, field in names.items() if env.get(name)}
-    limits = cs.ChatLimits(**values)
-    if any(type(v) is not int or v < 1 for v in vars(limits).values()):
-        raise ValueError("invalid chat limits")
-    return limits
+    return cs.ChatLimits(**values)  # rejects non-positive values and anything above 10 USD per month

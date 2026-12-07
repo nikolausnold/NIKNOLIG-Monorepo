@@ -309,7 +309,7 @@ class SupportService:
                       "\nQuestion:\n" + prompt)
             prompt_bytes = len(prompt.encode("utf-8"))
         provider_id = getattr(self.provider, "provider_id", None)
-        if provider_id not in ("cloudflare-workers-ai", "local-model", "local-mock"):
+        if provider_id not in ("openai", "cloudflare-workers-ai", "local-model", "local-mock"):
             return error_response(503, "AI_DISABLED", request_id, escalate=True)
         # One byte per token plus fixed framing is a conservative input ceiling.
         input_reservation = prompt_bytes + len(SYSTEM_PROMPT.encode("utf-8")) + 64
@@ -341,7 +341,9 @@ class SupportService:
             if not self.controls.available():
                 return self._failure(event, "AI_DISABLED", request_id, True)
             try:
-                result = self.provider.generate(prompt)
+                result = (self.provider.generate(prompt, app)
+                          if getattr(self.provider, "accepts_app", False) is True
+                          else self.provider.generate(prompt))
                 if (not isinstance(result, ProviderResult) or
                         type(result.text) is not str or not result.text.strip() or
                         len(result.text.encode("utf-8")) > MAX_OUTPUT_BYTES or

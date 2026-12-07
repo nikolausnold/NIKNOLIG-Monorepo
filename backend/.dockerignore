@@ -20,3 +20,8 @@
 !memory_engine.py
 !memory_postgres.py
 !memory_api.py
+!account_api.py
+!chat_api.py
+!chat_guard.py
+!chat_store.py
+!openai_responses.py
