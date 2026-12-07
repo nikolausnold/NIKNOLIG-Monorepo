@@ -79,6 +79,22 @@ internal fun AccountSignInResult.messageResource(): Int = when (this) {
     AccountSignInResult.TimedOut -> R.string.device_link_error_timeout
     AccountSignInResult.NetworkError -> R.string.device_link_error_offline
     AccountSignInResult.Failed -> R.string.device_link_error_generic
+    AccountSignInResult.SignedUp -> R.string.login_register_done
+    AccountSignInResult.RecoverySent -> R.string.login_recover_done
+    AccountSignInResult.WeakPassword -> R.string.account_error_weak_password
+    AccountSignInResult.InvalidEmail -> R.string.account_error_invalid_email
+    AccountSignInResult.AlreadyRegistered -> R.string.account_error_already_registered
+}
+
+internal const val MIN_PASSWORD_LENGTH = 8
+
+/** Client-side registration checks that save a round trip; the account service stays authoritative. */
+internal fun registrationInputError(email: String, password: String, confirmation: String): Int? = when {
+    email.isBlank() || password.isEmpty() -> R.string.device_link_error_credentials_missing
+    !email.trim().matches(Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) -> R.string.account_error_invalid_email
+    password.length < MIN_PASSWORD_LENGTH -> R.string.login_password_too_short
+    password != confirmation -> R.string.login_password_mismatch
+    else -> null
 }
 
 internal object DeviceRegistration {

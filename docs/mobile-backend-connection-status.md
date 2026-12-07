@@ -307,3 +307,24 @@ Bis dahin bleibt die Produktionsverbindung **BLOCKIERT**. Die implementierten
 Android- und iOS-Clients können ausschließlich den Health-Endpunkt abfragen; weder
 Anmeldung noch KI-, Profil-, Geräte- oder geschützte Funktionen sind verbunden
 oder geprüft. Der Health-Endpunkt liefert keine Aussage über diese Funktionen.
+
+---
+## Registrierung, Anmeldung und Konto (Android, NIKNOLIG und Defense)
+
+**Implementiert und per JVM-Unit-Test geprüft:** Startbildschirm mit Anmelden, „Neues Konto erstellen“
+(E-Mail, Passwort, Bestätigung), „Passwort vergessen“ und Serverstatus mit „Erneut verbinden“. Die Registrierung
+ruft `POST /auth/v1/signup` des **app-eigenen** Supabase-Projekts auf (`NIKNOLIG_ACCOUNT_AUTH_URL|KEY` bzw.
+`NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL|KEY`); Supabase versendet die Verifizierungs-E-Mail, danach ist die Anmeldung
+möglich. Nach der Anmeldung wird das Profil (`GET /auth/v1/user`) geladen, das Gerät registriert und das Hauptmenü
+geöffnet; die Token-Erneuerung läuft über den gesicherten Refresh-Token (`AccountSession.restore`). Alle
+Netzwerkaufrufe haben 8-s-Timeouts und laufen außerhalb des UI-Threads; bei Serverausfall bleibt der Startbildschirm
+bedienbar.
+
+**Externe Voraussetzungen je Supabase-Projekt (nicht im Quellcode nachweisbar):**
+
+- Auth → E-Mail-Provider aktiv, „Confirm email“ aktiv, Site URL/Redirect für Verifizierung und Passwort-Reset gesetzt.
+- `backend/supabase/app_area_on_signup.sql` einmal pro Projekt ausführen (`niknolig` bzw. `niknolig-defense`), damit
+  neue Konten den vom Backend verlangten `app_metadata.app_area`-Claim erhalten; ohne ihn schlägt die Anmeldung fehl.
+- Build-Variablen/Secrets für Auth-URL und öffentlichen Schlüssel beider Apps sowie Backend `AUTH_ISSUER`,
+  `AUTH_JWKS_URL`, `AUTH_AUDIENCE`.
+- Es wurde kein Test gegen das Live-System (`api.niknolig.com`, Supabase) ausgeführt.

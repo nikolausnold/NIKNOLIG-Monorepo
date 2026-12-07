@@ -79,9 +79,16 @@ class MainActivity : Activity() {
         Thread({
             val state = SystemState.probe(applicationContext)
             val diagnosis = DeviceLinkProfile.statusReport(applicationContext)?.second
+            val profile = AccountSession.token()?.let { AccountSession.signIn().profile(it) }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 findViewById<TextView>(R.id.system_status_text).text = state.headline(this)
+                findViewById<TextView>(R.id.account_profile_text).text = when {
+                    profile == null -> getString(R.string.account_profile_unavailable)
+                    profile.emailVerified -> getString(R.string.account_profile_signed_in_as, profile.email)
+                    else -> getString(R.string.account_profile_signed_in_as, profile.email) +
+                        "\n" + getString(R.string.account_profile_unverified)
+                }
                 findViewById<TextView>(R.id.device_status_text).text =
                     listOfNotNull(state.statusText(this), diagnosis).joinToString("\n")
             }

@@ -89,6 +89,66 @@ class AccountSignInTest {
         assertEquals(false, opened)
     }
 
+    @Test
+    fun signUpCreatesTheAccountInTheConfiguredProjectAndMapsRejections() {
+        var fake: FakeConnection? = null
+        val client = { status: Int, body: String ->
+            AccountSignIn("https://project.example.test/", "public-key") {
+                FakeConnection(it, status, body).also { c -> fake = c }
+            }.signUp("new@example.test", "long-enough-secret")
+        }
+
+        assertEquals(AccountSignInResult.SignedUp, client(200, """{"id":"u"}"""))
+        assertEquals("https://project.example.test/auth/v1/signup", fake!!.url.toString())
+        assertEquals("POST", fake!!.requestMethod)
+        assertEquals("public-key", fake!!.getRequestProperty("apikey"))
+        assertTrue(fake!!.sent.toString(Charsets.UTF_8).contains("new@example.test"))
+        assertEquals(AccountSignInResult.WeakPassword, client(422, """{"error_code":"weak_password"}"""))
+        assertEquals(AccountSignInResult.AlreadyRegistered, client(422, """{"error_code":"user_already_exists"}"""))
+        assertEquals(AccountSignInResult.InvalidEmail, client(400, """{"error_code":"validation_failed"}"""))
+        assertEquals(AccountSignInResult.RateLimited, client(429, "{}"))
+        assertEquals(AccountSignInResult.ServerError, client(502, ""))
+        assertEquals(AccountSignInResult.Failed, client(400, """{"error_code":"other"}"""))
+    }
+
+    @Test
+    fun recoverRequestsAPasswordResetMail() {
+        var fake: FakeConnection? = null
+        val result = AccountSignIn("https://project.example.test", "public-key") {
+            FakeConnection(it, 200, "{}").also { c -> fake = c }
+        }.recover("a@example.test")
+
+        assertEquals(AccountSignInResult.RecoverySent, result)
+        assertEquals("https://project.example.test/auth/v1/recover", fake!!.url.toString())
+        assertEquals(AccountSignInResult.NetworkError, AccountSignIn("https://p.test", "k") {
+            FakeConnection(it, 0, "", IOException("x"))
+        }.recover("a@example.test"))
+    }
+
+    @Test
+    fun profileIsLoadedWithTheBearerToken() {
+        var fake: FakeConnection? = null
+        val profile = AccountSignIn("https://project.example.test", "public-key") {
+            FakeConnection(it, 200, """{"id":"u1","email":"a@example.test","email_confirmed_at":"2026-01-01T00:00:00Z"}""")
+                .also { c -> fake = c }
+        }.profile("jwt-token")
+
+        assertEquals(AccountProfile("u1", "a@example.test", true), profile)
+        assertEquals("GET", fake!!.requestMethod)
+        assertEquals("https://project.example.test/auth/v1/user", fake!!.url.toString())
+        assertEquals("Bearer jwt-token", fake!!.getRequestProperty("Authorization"))
+        assertEquals(null, AccountSignIn("https://p.test", "k") { FakeConnection(it, 401, "{}") }.profile("t"))
+    }
+
+    @Test
+    fun registrationInputIsValidatedBeforeAnyRequest() {
+        assertEquals(R.string.device_link_error_credentials_missing, registrationInputError("", "x", "x"))
+        assertEquals(R.string.account_error_invalid_email, registrationInputError("nope", "password1", "password1"))
+        assertEquals(R.string.login_password_too_short, registrationInputError("a@b.de", "short", "short"))
+        assertEquals(R.string.login_password_mismatch, registrationInputError("a@b.de", "password1", "password2"))
+        assertEquals(null, registrationInputError("a@b.de", "password1", "password1"))
+    }
+
     private class FakeConnection(
         url: URL,
         private val status: Int,
