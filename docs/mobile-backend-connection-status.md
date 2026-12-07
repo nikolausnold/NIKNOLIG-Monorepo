@@ -27,6 +27,32 @@
 - Es wurde kein Test gegen das Live-System `api.niknolig.com` und kein Test auf zwei physischen Geräten ausgeführt.
 
 ---
+## Health-Verbindung: Liveness und Readiness getrennt
+
+Alle vier Apps (NIKNOLIG und Defense, jeweils Android und iOS) fragen
+`https://api.niknolig.com` ab; die app-spezifischen URL-Einstellungen bleiben
+unabhängig überschreibbar. Die Abfragen starten nur durch Nutzeraktion in der
+Support-Oberfläche:
+
+| Aktion | Route und akzeptierte Antwort | Aussage |
+| --- | --- | --- |
+| Liveness | `GET /health/live`, HTTP 200, exakt `{"status":"live"}` | API-Prozess erreichbar; keine Aussage über Datenbank oder Produktfunktionen |
+| Readiness | `GET /health/ready`, HTTP 200, exakt `{"status":"ready"}` | Backend meldet Bereitschaft; keine KI-/Produktfreigabe |
+
+Liveness gilt nie als Readiness: Sie wird im Verbindungsverlauf der Android-Apps
+weder als Erfolg noch als Fehler gezählt. Es gibt keinen automatischen Fallback.
+Redirects, falsche JSON-Verträge und Antworten über 4.096 Bytes werden abgelehnt;
+Android lehnt Nicht-Origin-URLs ab, iOS zeigt HTTP-Fehler, Timeout, Netzwerk-/TLS-
+Fehler und ungültige Antworten getrennt an und deaktiviert Cookies,
+Credential-Speicher und Cache. Authentifizierung, SecurityChain und Gerätebindung
+bleiben unverändert; es werden keine Tokens oder Gerätekennungen gesendet.
+
+Nicht nachgewiesen: Zugriff auf das Live-System aus installierten Apps.
+
+---
+
+## Historischer Stand bis 22.10.2026 (Archiv)
+
 
 **Prüfdatum:** 2026-10-22  
 **Status: TEILWEISE IMPLEMENTIERT, PRODUKTIONSVERBINDUNG BLOCKIERT** – Beide

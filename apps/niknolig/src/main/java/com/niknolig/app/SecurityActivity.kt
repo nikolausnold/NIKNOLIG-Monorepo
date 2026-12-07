@@ -121,7 +121,7 @@ private fun ConnectionCode.labelRes(): Int = when (this) {
     ConnectionCode.NETWORK_ERROR -> R.string.connection_code_network_error
     ConnectionCode.INVALID_RESPONSE -> R.string.connection_code_invalid_response
     ConnectionCode.HTTP_ERROR -> R.string.connection_code_http_error
-    ConnectionCode.READY, ConnectionCode.NOT_CONFIGURED -> R.string.connection_code_other
+    ConnectionCode.LIVE, ConnectionCode.READY, ConnectionCode.NOT_CONFIGURED -> R.string.connection_code_other
 }
 
 private fun SecurityCheckId.labelRes(): Int = when (this) {
