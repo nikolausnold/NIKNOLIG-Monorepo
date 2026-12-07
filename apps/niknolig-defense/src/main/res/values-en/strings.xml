@@ -171,6 +171,7 @@
     <string name="entitlement_error_price">The Google Play price is not €0.75. Nothing is offered.</string>
     <string name="status_checking">Checking status …</string>
     <string name="status_backend_ok">Backend: reachable</string>
+    <string name="status_backend_live">Backend: API reachable, readiness not confirmed</string>
     <string name="status_backend_down">Backend: not reachable</string>
     <string name="status_backend_not_configured">Backend: not configured</string>
     <string name="status_account_not_configured">Account: Supabase URL/key missing in this build</string>

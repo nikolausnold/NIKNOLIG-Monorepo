@@ -48,6 +48,7 @@ internal class AssistantTaskStore(context: Context) {
 
 internal fun SystemState.statusText(context: Context): String = listOf(
     when (backend) {
+        is BackendHealthResult.Live -> context.getString(R.string.status_backend_live)
         is BackendHealthResult.Ready -> context.getString(R.string.status_backend_ok)
         is BackendHealthResult.NotConfigured -> context.getString(R.string.status_backend_not_configured)
         is BackendHealthResult.HttpError -> context.getString(R.string.status_backend_error, backend.statusCode)

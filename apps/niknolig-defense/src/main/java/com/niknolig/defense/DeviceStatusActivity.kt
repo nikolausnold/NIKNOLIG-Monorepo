@@ -150,6 +150,7 @@ class DeviceStatusActivity : Activity() {
             if (state.isChecking) R.string.support_backend_checking
             else result?.let {
                 when (it) {
+                    BackendHealthResult.Live -> R.string.support_backend_live
                     BackendHealthResult.Ready -> R.string.support_backend_ready
                     BackendHealthResult.NotConfigured -> R.string.support_backend_not_configured
                     BackendHealthResult.InvalidResponse -> R.string.support_backend_invalid_response
