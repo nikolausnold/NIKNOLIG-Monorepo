@@ -3,7 +3,7 @@
 Both routes authenticate with the account (Supabase) token and only ever touch the area of that token, so
 NIKNOLIG and NIKNOLIG Defense stay separate. Deletion erases the backend data of the account and then removes
 the account in Supabase through its admin API; it is only offered when the operator configured the service
-key (ACCOUNT_ADMIN_KEY_FILE) and otherwise answers 503 without touching any data. Every step is idempotent, so
+key (NIKNOLIG_/DEFENSE_ACCOUNT_ADMIN_KEY_FILE) and otherwise answers 503 without touching any data. Every step is idempotent, so
 a failed attempt is simply repeated by the client.
 """
 
@@ -14,6 +14,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -25,7 +26,8 @@ from starlette.concurrency import run_in_threadpool
 import device_api
 import device_security as sec
 from authentication import (
-    AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken, _valid_https_url,
+    APP_AREAS, AREA_PREFIXES, AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken,
+    _valid_https_url, area_auth_settings,
 )
 
 HEADERS = device_api.HEADERS
@@ -140,7 +142,7 @@ def install(application: FastAPI, *, store, authenticate_principal, admin=None, 
 
     @router.delete("/v1/account")
     async def delete_account(body: DeleteBody, request: Request):
-        if admin is None:
+        if not admin:
             return _fail(503, "ACCOUNT_DELETION_UNAVAILABLE", "Account deletion is not available.")
         who, failure = await account(request, "delete")
         if failure:
@@ -148,6 +150,9 @@ def install(application: FastAPI, *, store, authenticate_principal, admin=None, 
         if body.confirm != CONFIRMATION:
             return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
         principal, area = who
+        target = admin.get(area) if isinstance(admin, Mapping) else admin
+        if target is None:
+            return _fail(503, "ACCOUNT_DELETION_UNAVAILABLE", "Account deletion is not available.")
 
         def erase():
             store.erase_principal(area, principal)
@@ -155,7 +160,7 @@ def install(application: FastAPI, *, store, authenticate_principal, admin=None, 
                 consent_ledger.withdraw(area, principal)
             if chat_store is not None:
                 chat_store.delete_all(area, principal, include_usage=True)
-            admin.delete_user(principal)
+            target.delete_user(principal)
 
         try:
             await run_in_threadpool(erase)
@@ -178,12 +183,18 @@ def install_from_environment(application: FastAPI, environ=None):
     store = getattr(application.state, "device_store", None)
     if store is None:
         return False
-    admin = None
-    key_file = env.get("ACCOUNT_ADMIN_KEY_FILE")
-    if key_file:
+    admin = {}
+    for area in sorted(APP_AREAS):
+        prefix = AREA_PREFIXES[area]
+        key_file = env.get(prefix + "ACCOUNT_ADMIN_KEY_FILE")
+        if not key_file and not env.get(prefix + "AUTH_ISSUER"):
+            key_file = env.get("ACCOUNT_ADMIN_KEY_FILE")  # legacy single-project setup
+        settings = area_auth_settings(env, area)
+        if not key_file or settings is None:
+            continue
         try:
             import database
-            admin = SupabaseAdmin(env["AUTH_ISSUER"], database.read_secret(key_file))
+            admin[area] = SupabaseAdmin(settings["AUTH_ISSUER"], database.read_secret(key_file))
         except (KeyError, ValueError, OSError):
             try:
                 sys.stderr.write('{"event":"account_deletion_disabled_invalid_configuration"}\n')

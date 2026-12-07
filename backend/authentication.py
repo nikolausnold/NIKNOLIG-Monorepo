@@ -127,3 +127,75 @@ class SupabaseTokenAuthenticator:
         if claim_app_area != self.app_area:
             raise AppAreaMismatch
         return subject, self.app_area
+
+
+AREA_PREFIXES = {"niknolig": "NIKNOLIG_", "niknolig-defense": "DEFENSE_"}
+_AUTH_FIELDS = ("AUTH_ISSUER", "AUTH_JWKS_URL", "AUTH_AUDIENCE")
+
+
+def area_auth_settings(env: Mapping[str, str], area: str) -> dict[str, str] | None:
+    """Settings for one app: NIKNOLIG_AUTH_* / DEFENSE_AUTH_*, else the legacy shared AUTH_*.
+
+    Returns None when the area is not configured at all; a partial set is a configuration error.
+    """
+    prefix = AREA_PREFIXES[area]
+
+    def read(name):
+        value = env.get(name, "")
+        return value.strip() if isinstance(value, str) else ""
+
+    own = {field: read(prefix + field) for field in _AUTH_FIELDS}
+    if any(own.values()):
+        if not all(own.values()):
+            raise AuthenticationConfigurationError(f"{prefix}AUTH_* is incomplete.")
+        return {**own, "BACKEND_APP_AREA": area}
+    shared = {field: read(field) for field in _AUTH_FIELDS}
+    if any(shared.values()):
+        return {**shared, "BACKEND_APP_AREA": area}
+    return None
+
+
+def configured_areas(env: Mapping[str, str]) -> list[str]:
+    return [area for area in sorted(APP_AREAS) if area_auth_settings(env, area) is not None]
+
+
+class MultiAppAuthenticator:
+    """Verifies a token against each app's own issuer, JWKS, audience and app_area claim."""
+
+    def __init__(self, verifiers: Mapping[str, SupabaseTokenAuthenticator]):
+        if not verifiers:
+            raise AuthenticationConfigurationError("No app authentication is configured.")
+        self._verifiers = dict(verifiers)
+
+    def authenticate(self, token: str) -> tuple[str, str]:
+        if not isinstance(token, str) or not token or len(token) > MAX_TOKEN_LENGTH:
+            raise InvalidAccessToken
+        try:
+            issuer = jwt.decode(token, options={"verify_signature": False}).get("iss")
+        except (PyJWTError, TypeError, ValueError) as error:
+            raise InvalidAccessToken from error
+        if not isinstance(issuer, str):
+            raise InvalidAccessToken
+        candidates = [v for v in self._verifiers.values() if v.issuer == issuer.rstrip("/")]
+        unavailable = False
+        for verifier in candidates:
+            try:
+                return verifier.authenticate(token)
+            except AppAreaMismatch:
+                continue
+            except AuthenticationUnavailable:
+                unavailable = True
+        if unavailable:
+            raise AuthenticationUnavailable
+        raise InvalidAccessToken
+
+    __call__ = authenticate
+
+
+def authenticator_from_env(env: Mapping[str, str]) -> MultiAppAuthenticator:
+    verifiers = {}
+    for area in sorted(APP_AREAS):
+        settings = area_auth_settings(env, area)
+        if settings is not None:
+            verifiers[area] = SupabaseTokenAuthenticator(settings)
+    return MultiAppAuthenticator(verifiers)

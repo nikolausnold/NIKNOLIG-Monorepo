@@ -157,21 +157,9 @@ class BodyDeadline:
 
 
 def principal_authenticator_from_env(environ=None):
-    """Build one Supabase verifier per app area from the shared AUTH_* settings."""
-    env = os.environ if environ is None else environ
-    verifiers = []
-    for area in sorted(APP_AREAS):
-        verifiers.append(SupabaseTokenAuthenticator({**env, "BACKEND_APP_AREA": area}))
-
-    def authenticate(token):
-        for verifier in verifiers:
-            try:
-                return verifier.authenticate(token)
-            except AppAreaMismatch:
-                continue
-        raise InvalidAccessToken
-
-    return authenticate
+    """One Supabase verifier per configured app (NIKNOLIG_AUTH_*, DEFENSE_AUTH_*, legacy AUTH_*)."""
+    from authentication import authenticator_from_env
+    return authenticator_from_env(os.environ if environ is None else environ).authenticate
 
 
 def install(application: FastAPI, *, store: ds.DeviceStore, secret: bytes, authenticate_principal):
