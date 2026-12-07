@@ -188,7 +188,20 @@ class BackendContractTests(unittest.TestCase):
             )
             for forbidden in ("BLUETOOTH", "CAMERA", "NEARBY", "ACCESS_FINE_LOCATION"):
                 self.assertNotIn(forbidden, manifest)
-        self.assertFalse((root / "modules/device-link-core").exists())
+            package = "app" if app == "niknolig" else "defense"
+            source = root / f"apps/{app}/src/main/java/com/niknolig/{package}"
+            security = (source / "DeviceSecurity.kt").read_text(encoding="utf-8")
+            support = (source / "DeviceLinkSupport.kt").read_text(encoding="utf-8")
+            self.assertRegex(
+                security, r"val APPROVED: Set<PairingBlocker> = emptySet\(\)"
+            )
+            self.assertIn("PairingBlocker.values().filterNot { it in approved }", security)
+            self.assertIn("return if (open.isEmpty()) Open else Blocked(open)", security)
+            self.assertIn("val securityGate = PairingGate.evaluate()", support)
+            self.assertIn("return if (BuildConfig.DEVICE_LINK_P0_APPROVED) securityGate", support)
+            self.assertIn(
+                "DeviceLinkGate(deviceLinkPairingGate() == PairingGate.Open)", support
+            )
 
     def test_electro_engel_architecture_preserves_app_boundaries(self):
         root = BACKEND.parent

@@ -335,7 +335,7 @@ dazu; die Kopplung bleibt deaktiviert.
 | SecurityChain-P0 nicht genehmigt | Spezifikation v0.6 „Reviewentwurf, noch nicht genehmigt“ |
 | D-02–D-06, D-08–D-12 offen; D-03, D-11 blockiert | `securitychain-d01-d12-abschlussstatus.md` |
 | Kein Transport freigegeben (BLE nur mit separater Freigabe) | D-07; beide Android-Manifeste deklarieren `INTERNET`, aber keine BLE-Berechtigungen. Die bestehende Internet-Berechtigung ist keine Freigabe für Geräteverknüpfung oder Transport. |
-| Keine Identitäts-/Registrierungsruntime, kein Audit-Sink | D-03, D-05, D-10 |
+| Identitäts- und Audit-Policy-Nachweise fehlen | D-03, D-05, D-10; `backend/device_api.py` implementiert authentifizierte Geräteregistrierung, `backend/device_store.py` speichert Identitäten und Registrierungsereignisse. Dies belegt weder die SecurityChain-P0-Freigabe noch eine genehmigte Audit-Policy. |
 | `:device-link-core` nicht freigegeben | Abschnitt 3 |
 | Kein unabhängiger Review, keine Zwei-Geräte-Abnahme | D-12 |
 
