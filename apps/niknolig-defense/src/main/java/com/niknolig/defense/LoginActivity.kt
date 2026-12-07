@@ -43,6 +43,34 @@ class LoginActivity : Activity() {
             AccountSession.hasStoredSession(this) -> restoreSession()
             else -> setBusy(false)
         }
+        showNotice(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        showNotice(intent)
+    }
+
+    /** Shows the result of a deep link (confirmed e-mail) or of a finished password reset. */
+    private fun showNotice(source: Intent) {
+        val data = source.data
+        val notice = source.getStringExtra(EXTRA_NOTICE)
+        when {
+            notice != null -> status.text = notice
+            data != null && data.path == "/confirmed" -> {
+                status.setText(
+                    when {
+                        RecoveryLink.parse(data.encodedQuery, data.encodedFragment) == RecoveryLink.Expired ->
+                            R.string.login_confirm_expired
+                        RecoveryLink.hasError(data.encodedQuery, data.encodedFragment) -> R.string.login_confirm_failed
+                        else -> R.string.login_email_confirmed
+                    },
+                )
+            }
+        }
+        source.removeExtra(EXTRA_NOTICE)
+        source.data = null
     }
 
     private fun buildContent() {
@@ -194,7 +222,7 @@ class LoginActivity : Activity() {
         setBusy(true)
         status.setText(R.string.login_recover_running)
         Thread({
-            val result = AccountSession.signIn().recover(address)
+            val result = requestPasswordReset(applicationContext, address)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 setBusy(false)
@@ -213,7 +241,7 @@ class LoginActivity : Activity() {
         setBusy(true)
         status.setText(R.string.login_register_running)
         Thread({
-            val result = AccountSession.signIn().signUp(address, secret)
+            val result = AccountSession.signIn().signUp(address, secret, AccountRedirects.confirmed)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 setBusy(false)
@@ -296,5 +324,6 @@ class LoginActivity : Activity() {
     companion object {
         /** Set when the main screen opened this sign-in; finishing returns there instead of stacking a second main screen. */
         const val EXTRA_RETURN_TO_CALLER = "return_to_caller"
+        const val EXTRA_NOTICE = "notice"
     }
 }

@@ -1,0 +1,17 @@
+<resources>
+    <string name="recovery_heading">Set a new password</string>
+    <string name="recovery_new_password">New password</string>
+    <string name="recovery_submit">Save password</string>
+    <string name="recovery_back_to_login">Back to sign-in</string>
+    <string name="recovery_checking">Checking link…</string>
+    <string name="recovery_enter_password">Link confirmed. Choose a new password now.</string>
+    <string name="recovery_saving">Saving password…</string>
+    <string name="recovery_done">Password changed. Please sign in with your new password.</string>
+    <string name="recovery_link_invalid">The link is invalid or was already used. Request a new link with “Forgot password” on the sign-in screen.</string>
+    <string name="recovery_link_expired">The link has expired. Request a new link with “Forgot password” on the sign-in screen.</string>
+    <string name="recovery_link_other_device">This link does not belong to an open request on this device. Open it on the device where you requested the reset, or request a new link.</string>
+    <string name="login_email_confirmed">E-mail address confirmed. You can sign in now.</string>
+    <string name="login_confirm_expired">The confirmation link has expired. Register again or sign in to request a new e-mail.</string>
+    <string name="login_confirm_failed">The confirmation link is invalid. Please try again.</string>
+    <string name="account_error_config_rejected">The server rejected this app\'s account configuration. Your password is not the cause; please update the app or contact support.</string>
+</resources>

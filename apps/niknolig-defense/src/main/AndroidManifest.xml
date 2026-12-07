@@ -12,10 +12,29 @@
         android:theme="@style/Theme.Niknolig">
         <activity
             android:name=".LoginActivity"
+            android:launchMode="singleTop"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.niknolig.defense" android:host="auth" android:path="/confirmed" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".PasswordRecoveryActivity"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.niknolig.defense" android:host="auth" android:path="/recovery" />
             </intent-filter>
         </activity>
         <activity
