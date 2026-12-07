@@ -87,7 +87,7 @@ class SupportFlowTests(unittest.TestCase):
                 )
                 self.assertEqual("false", activity.get(ANDROID + "exported"))
                 self.assertEqual(
-                    ["android.permission.INTERNET"],
+                    ["android.permission.INTERNET", "android.permission.POST_NOTIFICATIONS"],
                     [item.get(ANDROID + "name") for item in manifest.findall("./uses-permission")],
                 )
                 self.assertEqual(
