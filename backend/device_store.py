@@ -188,14 +188,18 @@ class DeviceStore:
         with self._tx() as conn, conn.cursor() as cur:
             cur.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (PUSH_TOKEN_TRANSFER_LOCK,))
+            cur.execute(
+                "SELECT app_area FROM device_installations "
+                "WHERE id = %s AND identity_state = 'verified' FOR NO KEY UPDATE", (device_id,))
+            installation = cur.fetchone()
+            if not installation:
+                raise NotFound
             cur.execute("DELETE FROM device_push_tokens WHERE token = %s AND device_id <> %s", (token, device_id))
             cur.execute(
                 "INSERT INTO device_push_tokens(device_id, app_area, token) "
-                "SELECT id, app_area, %s FROM device_installations WHERE id = %s AND identity_state = 'verified' "
+                "VALUES (%s, %s, %s) "
                 "ON CONFLICT (device_id) DO UPDATE SET token = EXCLUDED.token, updated_at = now()",
-                (token, device_id))
-            if not cur.rowcount:
-                raise NotFound
+                (device_id, installation["app_area"], token))
 
     def clear_push_token(self, device_id, token=None):
         with self._tx() as conn, conn.cursor() as cur:

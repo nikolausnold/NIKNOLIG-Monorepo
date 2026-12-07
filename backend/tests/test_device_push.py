@@ -366,6 +366,42 @@ class DevicePushTests(unittest.TestCase):
         self.assertEqual(phone.delete(f"/v1/devices/{phone.device_id}").status_code, 200)
         self.assertIsNone(self.token_row(phone))
 
+    def test_registration_cannot_survive_concurrent_device_revocation(self):
+        phone, peer = self.phone("niknolig"), self.phone("niknolig-defense")
+        self.link(phone, peer)
+        token = "v" * 40
+        phone.put("/v1/devices/me/push", {"token": token})
+
+        revocation_paused = threading.Event()
+        resume_revocation = threading.Event()
+        registration_started = threading.Event()
+        revoke_link_rows = self.store._revoke_link_rows
+        set_push_token = self.store.set_push_token
+
+        def pause_after_token_deletion(cur, link_id):
+            revocation_paused.set()
+            if not resume_revocation.wait(2):
+                raise TimeoutError("test did not resume device revocation")
+            revoke_link_rows(cur, link_id)
+
+        def observe_registration(device_id, value):
+            registration_started.set()
+            return set_push_token(device_id, value)
+
+        with patch.object(self.store, "_revoke_link_rows", side_effect=pause_after_token_deletion), \
+                patch.object(self.store, "set_push_token", side_effect=observe_registration):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                revocation = pool.submit(phone.delete, f"/v1/devices/{phone.device_id}")
+                self.assertTrue(revocation_paused.wait(2), "revocation did not reach token deletion")
+                registration = pool.submit(phone.put, "/v1/devices/me/push", {"token": token})
+                self.assertTrue(registration_started.wait(2), "registration did not start")
+                self.assertFalse(registration.done(), "registration was not blocked by revocation")
+                resume_revocation.set()
+                self.assertEqual(revocation.result(timeout=5).status_code, 200)
+                self.assertEqual(registration.result(timeout=5).status_code, 404)
+
+        self.assertIsNone(self.token_row(phone))
+
     def test_account_erasure_wakes_linked_devices_even_if_admin_deletion_fails(self):
         class Admin:
             def delete_user(self, principal):
