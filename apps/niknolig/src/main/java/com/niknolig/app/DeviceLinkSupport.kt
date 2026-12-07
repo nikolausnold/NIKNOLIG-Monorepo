@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -271,6 +272,8 @@ internal sealed class AccountSignInResult {
     data object EmailChangeRequested : AccountSignInResult()
     data object PasswordChanged : AccountSignInResult()
     data object SamePassword : AccountSignInResult()
+    /** The account service refused this app's own configuration (key, project or provider), not the user's input. */
+    data object ConfigRejected : AccountSignInResult()
 }
 
 internal data class AccountProfile(val id: String, val email: String, val emailVerified: Boolean)
@@ -281,24 +284,30 @@ internal class AccountSignIn(
     private val publicKey: String,
     private val openConnection: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
 ) {
+    /** Only an explicit credentials answer is reported as wrong credentials; other rejections keep their own result. */
     fun signIn(email: String, password: String): AccountSignInResult =
-        tokenRequest("password", mapOf("email" to email, "password" to password))
+        tokenRequest("password", mapOf("email" to email, "password" to password), AccountSignInResult.Failed)
 
     /** A rejected refresh token maps to [AccountSignInResult.InvalidCredentials]; only real transport loss is offline. */
     fun refresh(refreshToken: String): AccountSignInResult =
-        tokenRequest("refresh_token", mapOf("refresh_token" to refreshToken))
+        tokenRequest("refresh_token", mapOf("refresh_token" to refreshToken), AccountSignInResult.InvalidCredentials)
+
+    /** Redeems the PKCE code from a recovery link; the verifier proves that this app instance asked for it. */
+    fun exchangeCode(authCode: String, codeVerifier: String): AccountSignInResult =
+        tokenRequest("pkce", mapOf("auth_code" to authCode, "code_verifier" to codeVerifier), AccountSignInResult.Failed)
 
     /** Creates the account in this app's Supabase project; the project sends the verification e-mail. */
-    fun signUp(email: String, password: String): AccountSignInResult = post(
-        "/auth/v1/signup",
+    fun signUp(email: String, password: String, redirectTo: String? = null): AccountSignInResult = post(
+        "/auth/v1/signup${redirectQuery(redirectTo)}",
         mapOf("email" to email, "password" to password),
         AccountSignInResult.Failed,
     ) { AccountSignInResult.SignedUp }
 
     /** Asks Supabase to send the password-reset e-mail; the answer never reveals whether the address exists. */
-    fun recover(email: String): AccountSignInResult = post(
-        "/auth/v1/recover",
-        mapOf("email" to email),
+    fun recover(email: String, redirectTo: String? = null, codeChallenge: String? = null): AccountSignInResult = post(
+        "/auth/v1/recover${redirectQuery(redirectTo)}",
+        if (codeChallenge == null) mapOf("email" to email)
+        else mapOf("email" to email, "code_challenge" to codeChallenge, "code_challenge_method" to "s256"),
         AccountSignInResult.Failed,
     ) { AccountSignInResult.RecoverySent }
 
@@ -376,6 +385,9 @@ internal class AccountSignIn(
         }
     }
 
+    private fun redirectQuery(redirectTo: String?): String =
+        if (redirectTo == null) "" else "?redirect_to=" + URLEncoder.encode(redirectTo, "UTF-8")
+
     private fun origin(): String? {
         val origin = authUrl.trim().trimEnd('/')
         return origin.takeIf { it.startsWith("https://", ignoreCase = true) && publicKey.isNotBlank() }
@@ -425,33 +437,54 @@ internal class AccountSignIn(
 
     private fun mapStatus(status: Int, connection: HttpsURLConnection, rejection: AccountSignInResult): AccountSignInResult =
         when (status) {
-            400, 401, 403, 422 -> {
-                val code = runCatching {
-                    Json.decodeObject(connection.errorStream?.use { readBounded(it) }.orEmpty())["error_code"] as? String
-                }.getOrNull()
-                when (code) {
-                    "email_not_confirmed" -> AccountSignInResult.EmailNotConfirmed
-                    "weak_password" -> AccountSignInResult.WeakPassword
-                    "user_already_exists", "email_exists" -> AccountSignInResult.AlreadyRegistered
-                    "same_password" -> AccountSignInResult.SamePassword
-                    "validation_failed", "email_address_invalid" -> AccountSignInResult.InvalidEmail
-                    "over_email_send_rate_limit", "over_request_rate_limit" -> AccountSignInResult.RateLimited
-                    else -> rejection
-                }
-            }
+            400, 401, 403, 422 -> classifyRejection(status, readError(connection), rejection, credentialsAnswer = false)
             429 -> AccountSignInResult.RateLimited
             in 500..599 -> AccountSignInResult.ServerError
             else -> AccountSignInResult.Failed
         }
 
-    private fun tokenRequest(grant: String, body: Map<String, String>): AccountSignInResult {
+    private fun readError(connection: HttpsURLConnection): Map<String, Any?> = runCatching {
+        Json.decodeObject(connection.errorStream?.use { readBounded(it) }.orEmpty())
+    }.getOrDefault(emptyMap())
+
+    /**
+     * Maps the account service's machine-readable error to one result. Wrong credentials are only reported when the
+     * service says so; a rejected API key or disabled provider is a configuration problem, never a wrong password.
+     */
+    private fun classifyRejection(
+        status: Int,
+        error: Map<String, Any?>,
+        fallback: AccountSignInResult,
+        credentialsAnswer: Boolean,
+    ): AccountSignInResult {
+        val code = error["error_code"] as? String
+        val message = listOf("msg", "message", "error_description").firstNotNullOfOrNull { error[it] as? String }.orEmpty()
+        return when {
+            code == "email_not_confirmed" || message.equals("Email not confirmed", ignoreCase = true) ->
+                AccountSignInResult.EmailNotConfirmed
+            code == "weak_password" -> AccountSignInResult.WeakPassword
+            code == "user_already_exists" || code == "email_exists" -> AccountSignInResult.AlreadyRegistered
+            code == "same_password" -> AccountSignInResult.SamePassword
+            code == "validation_failed" || code == "email_address_invalid" -> AccountSignInResult.InvalidEmail
+            code == "over_email_send_rate_limit" || code == "over_request_rate_limit" -> AccountSignInResult.RateLimited
+            code in CONFIG_REJECTION_CODES || message.contains("api key", ignoreCase = true) ->
+                AccountSignInResult.ConfigRejected
+            credentialsAnswer && (code in CREDENTIAL_CODES || error["error"] == "invalid_grant") ->
+                AccountSignInResult.InvalidCredentials
+            code == null && status == 401 && fallback != AccountSignInResult.InvalidCredentials ->
+                AccountSignInResult.ConfigRejected
+            else -> fallback
+        }
+    }
+
+    private fun tokenRequest(grant: String, body: Map<String, String>, unknownRejection: AccountSignInResult): AccountSignInResult {
         val origin = origin() ?: return AccountSignInResult.NotConfigured
         var connection: HttpsURLConnection? = null
         return try {
             connection = open("$origin/auth/v1/token?grant_type=$grant")
             connection.outputStream.use { it.write(Json.encode(body).toByteArray(Charsets.UTF_8)) }
             // Only a transport failure without any HTTP response is "offline"; every answer maps to its own result.
-            when (connection.responseCode) {
+            when (val status = connection.responseCode) {
                 200 -> {
                     val json = Json.decodeObject(connection.inputStream.use { readBounded(it) })
                     val token = json["access_token"] as? String
@@ -461,13 +494,8 @@ internal class AccountSignIn(
                         AccountSignInResult.Success(token, (json["refresh_token"] as? String)?.takeIf { it.isNotBlank() })
                     }
                 }
-                400, 401, 403, 422 -> {
-                    val code = runCatching {
-                        Json.decodeObject(connection.errorStream?.use { readBounded(it) }.orEmpty())["error_code"] as? String
-                    }.getOrNull()
-                    if (code == "email_not_confirmed") AccountSignInResult.EmailNotConfirmed
-                    else AccountSignInResult.InvalidCredentials
-                }
+                400, 401, 403, 422 ->
+                    classifyRejection(status, readError(connection), unknownRejection, credentialsAnswer = grant != "pkce")
                 429 -> AccountSignInResult.RateLimited
                 in 500..599 -> AccountSignInResult.ServerError
                 else -> AccountSignInResult.Failed
@@ -500,6 +528,13 @@ internal class AccountSignIn(
     private companion object {
         const val TIMEOUT_MILLIS = 8_000
         const val MAX_RESPONSE_BYTES = 32_768
+        val CREDENTIAL_CODES = setOf(
+            "invalid_credentials", "refresh_token_not_found", "refresh_token_already_used",
+            "session_not_found", "session_expired", "bad_jwt", "user_not_found",
+        )
+        val CONFIG_REJECTION_CODES = setOf(
+            "invalid_api_key", "no_authorization", "signup_disabled", "email_provider_disabled",
+        )
         val EXPORT_USER_FIELDS = setOf(
             "id", "email", "phone", "created_at", "updated_at", "last_sign_in_at", "email_confirmed_at",
             "new_email", "app_metadata", "user_metadata",

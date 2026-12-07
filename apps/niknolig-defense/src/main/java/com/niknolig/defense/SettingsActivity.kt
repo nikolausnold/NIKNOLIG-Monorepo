@@ -148,7 +148,7 @@ class SettingsActivity : Activity() {
     private fun sendPasswordReset(address: String) {
         resetButton.isEnabled = false
         Thread({
-            val result = AccountSession.signIn().recover(address)
+            val result = requestPasswordReset(applicationContext, address)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 resetButton.isEnabled = true

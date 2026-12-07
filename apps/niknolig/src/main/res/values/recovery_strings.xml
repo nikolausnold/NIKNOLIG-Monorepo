@@ -1,0 +1,17 @@
+<resources>
+    <string name="recovery_heading">Neues Passwort festlegen</string>
+    <string name="recovery_new_password">Neues Passwort</string>
+    <string name="recovery_submit">Passwort speichern</string>
+    <string name="recovery_back_to_login">Zur Anmeldung</string>
+    <string name="recovery_checking">Link wird geprüft …</string>
+    <string name="recovery_enter_password">Link bestätigt. Lege jetzt ein neues Passwort fest.</string>
+    <string name="recovery_saving">Passwort wird gespeichert …</string>
+    <string name="recovery_done">Passwort geändert. Bitte melde dich mit dem neuen Passwort an.</string>
+    <string name="recovery_link_invalid">Der Link ist ungültig oder wurde bereits verwendet. Fordere auf dem Anmeldebildschirm über „Passwort vergessen“ einen neuen Link an.</string>
+    <string name="recovery_link_expired">Der Link ist abgelaufen. Fordere auf dem Anmeldebildschirm über „Passwort vergessen“ einen neuen Link an.</string>
+    <string name="recovery_link_other_device">Dieser Link gehört zu keiner offenen Anfrage auf diesem Gerät. Öffne ihn auf dem Gerät, auf dem du „Passwort vergessen“ ausgelöst hast, oder fordere einen neuen Link an.</string>
+    <string name="login_email_confirmed">E-Mail-Adresse bestätigt. Du kannst dich jetzt anmelden.</string>
+    <string name="login_confirm_expired">Der Bestätigungslink ist abgelaufen. Registriere dich erneut oder melde dich an, um eine neue E-Mail anzufordern.</string>
+    <string name="login_confirm_failed">Der Bestätigungslink ist ungültig. Bitte versuche es erneut.</string>
+    <string name="account_error_config_rejected">Die Kontokonfiguration dieser App wurde vom Server abgelehnt. Das Passwort ist nicht die Ursache; bitte die App aktualisieren oder den Support kontaktieren.</string>
+</resources>

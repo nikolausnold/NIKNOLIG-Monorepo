@@ -90,6 +90,72 @@ class AccountSignInTest {
     }
 
     @Test
+    fun onlyAnExplicitCredentialsAnswerIsReportedAsWrongPassword() {
+        assertEquals(AccountSignInResult.ConfigRejected, signIn {
+            FakeConnection(it, 401, """{"message":"Invalid API key","hint":"Double check your Supabase anon or service_role API key."}""")
+        })
+        assertEquals(AccountSignInResult.ConfigRejected, signIn { FakeConnection(it, 401, """{"message":"No API key found in request"}""") })
+        assertEquals(AccountSignInResult.ConfigRejected, signIn { FakeConnection(it, 401, "") })
+        assertEquals(AccountSignInResult.ConfigRejected, signIn { FakeConnection(it, 400, """{"error_code":"email_provider_disabled"}""") })
+        assertEquals(AccountSignInResult.InvalidCredentials, signIn {
+            FakeConnection(it, 400, """{"error":"invalid_grant","error_description":"Invalid login credentials"}""")
+        })
+        assertEquals(AccountSignInResult.Failed, signIn { FakeConnection(it, 400, """{"error_code":"unexpected_failure"}""") })
+        assertEquals(AccountSignInResult.EmailNotConfirmed, signIn { FakeConnection(it, 400, """{"msg":"Email not confirmed"}""") })
+    }
+
+    @Test
+    fun recoverSendsRedirectAndPkceChallengeToTheProject() {
+        var fake: FakeConnection? = null
+        val result = AccountSignIn("https://project.example.test", "public-key") {
+            FakeConnection(it, 200, "{}").also { c -> fake = c }
+        }.recover("a@example.test", "com.niknolig.app://auth/recovery", "challenge-value")
+
+        assertEquals(AccountSignInResult.RecoverySent, result)
+        assertEquals(
+            "https://project.example.test/auth/v1/recover?redirect_to=com.niknolig.app%3A%2F%2Fauth%2Frecovery",
+            fake!!.url.toString(),
+        )
+        val sent = fake!!.sent.toString(Charsets.UTF_8)
+        assertTrue(sent.contains("\"code_challenge\":\"challenge-value\""))
+        assertTrue(sent.contains("\"code_challenge_method\":\"s256\""))
+    }
+
+    @Test
+    fun exchangeCodeRedeemsThePkceCodeAndNeverReportsWrongPassword() {
+        var fake: FakeConnection? = null
+        val ok = AccountSignIn("https://project.example.test", "public-key") {
+            FakeConnection(it, 200, """{"access_token":"recovery-jwt","refresh_token":"r"}""").also { c -> fake = c }
+        }.exchangeCode("one-time-code", "verifier")
+
+        assertEquals(AccountSignInResult.Success("recovery-jwt", "r"), ok)
+        assertEquals("https://project.example.test/auth/v1/token?grant_type=pkce", fake!!.url.toString())
+        assertTrue(fake!!.sent.toString(Charsets.UTF_8).contains("\"auth_code\":\"one-time-code\""))
+        assertEquals(AccountSignInResult.Failed, AccountSignIn("https://p.test", "k") {
+            FakeConnection(it, 400, """{"error_code":"flow_state_not_found"}""")
+        }.exchangeCode("c", "v"))
+    }
+
+    @Test
+    fun pkceChallengeMatchesTheRfc7636Vector() {
+        assertEquals(
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            PkcePair.challengeFor("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+        )
+        val pair = PkcePair.create()
+        assertEquals(pair.challenge, PkcePair.challengeFor(pair.verifier))
+    }
+
+    @Test
+    fun recoveryLinksYieldACodeOrADistinctError() {
+        assertEquals(RecoveryLink.Code("abc-123"), RecoveryLink.parse("code=abc-123", null))
+        assertEquals(RecoveryLink.Expired, RecoveryLink.parse(null, "error=access_denied&error_code=otp_expired"))
+        assertEquals(RecoveryLink.Invalid, RecoveryLink.parse("error=access_denied&error_code=otp_disabled", null))
+        assertEquals(RecoveryLink.Invalid, RecoveryLink.parse(null, "access_token=stolen&type=recovery"))
+        assertEquals(RecoveryLink.Invalid, RecoveryLink.parse(null, null))
+    }
+
+    @Test
     fun signUpCreatesTheAccountInTheConfiguredProjectAndMapsRejections() {
         var fake: FakeConnection? = null
         val client = { status: Int, body: String ->

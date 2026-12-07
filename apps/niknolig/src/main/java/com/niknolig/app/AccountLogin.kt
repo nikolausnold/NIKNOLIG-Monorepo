@@ -87,6 +87,7 @@ internal fun AccountSignInResult.messageResource(): Int = when (this) {
     AccountSignInResult.EmailChangeRequested -> R.string.account_email_change_requested
     AccountSignInResult.PasswordChanged -> R.string.account_password_changed
     AccountSignInResult.SamePassword -> R.string.account_error_same_password
+    AccountSignInResult.ConfigRejected -> R.string.account_error_config_rejected
 }
 
 internal const val MIN_PASSWORD_LENGTH = 8
