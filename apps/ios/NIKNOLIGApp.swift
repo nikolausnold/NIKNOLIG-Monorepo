@@ -21,13 +21,20 @@ private enum NIKNOLIGOfficialWebsite {
 }
 
 private enum NIKNOLIGHealthState: Equatable {
+    case notChecked
     case notConfigured
     case checking
+    case live
     case ready
     case timedOut
     case networkError
     case httpError(Int)
     case invalidResponse
+}
+
+private enum NIKNOLIGHealthEndpoint: String {
+    case live
+    case ready
 }
 
 private struct NIKNOLIGHomeView: View {
@@ -271,7 +278,7 @@ private struct NIKNOLIGProfileView: View {
 }
 
 private struct NIKNOLIGSupportView: View {
-    @State private var healthState: NIKNOLIGHealthState = .notConfigured
+    @State private var healthState: NIKNOLIGHealthState = .notChecked
     @State private var showingEmailConfirmation = false
     @State private var emailMessage = ""
     @State private var question = ""
@@ -310,7 +317,9 @@ private struct NIKNOLIGSupportView: View {
             Section("Backend-Verbindung") {
                 Text(stateDescription)
                     .accessibilityAddTraits(.updatesFrequently)
-                Button("Verbindung prüfen", action: checkBackend)
+                Button("API-Erreichbarkeit prüfen (Liveness)") { checkBackend(endpoint: .live) }
+                    .disabled(healthState == .checking)
+                Button("Backend-Bereitschaft prüfen (Readiness)") { checkBackend() }
                     .disabled(healthState == .checking)
             }
             if let websiteURL = NIKNOLIGOfficialWebsite.url {
@@ -359,8 +368,10 @@ private struct NIKNOLIGSupportView: View {
 
     private var stateDescription: String {
         switch healthState {
+        case .notChecked: "Noch nicht geprüft. Die Health-Abfrage startet nur nach deiner Aktion."
         case .notConfigured: "Nicht konfiguriert. Es wurde keine Verbindung versucht."
         case .checking: "Verbindung wird geprüft …"
+        case .live: "API-Prozess erreichbar. Dies bestätigt weder Datenbankbereitschaft noch KI- oder Produktfunktionen."
         case .ready: "Backend meldet Bereitschaft. Das bestätigt weder KI- noch Produktfunktionen."
         case .timedOut: "Zeitüberschreitung. Prüfe deine Internetverbindung und versuche es erneut."
         case .networkError: "Backend nicht erreichbar. Prüfe Internetverbindung und HTTPS-Verbindung; versuche es später erneut."
@@ -369,15 +380,23 @@ private struct NIKNOLIGSupportView: View {
         }
     }
 
-    private func checkBackend() {
+    private func checkBackend(endpoint: NIKNOLIGHealthEndpoint = .ready) {
         healthState = .checking
         Task {
             let result = await NIKNOLIGHealthClient.check(
-                baseURL: Bundle.main.object(forInfoDictionaryKey: "BackendBaseURL") as? String ?? ""
+                baseURL: Bundle.main.object(forInfoDictionaryKey: "BackendBaseURL") as? String ?? "",
+                endpoint: endpoint
             )
             healthState = result
-            if result != .ready {
-                let diagnostic = result == .notConfigured ? "NOT_CONFIGURED" : "UNAVAILABLE"
+            if result != .ready && result != .live {
+                let diagnostic: String
+                switch result {
+                case .notConfigured: diagnostic = "NOT_CONFIGURED"
+                case .invalidResponse: diagnostic = "INVALID_RESPONSE"
+                case .timedOut: diagnostic = "TIMED_OUT"
+                case .httpError: diagnostic = "HTTP_ERROR"
+                default: diagnostic = "NETWORK_ERROR"
+                }
                 if let encrypted = try? payloadCipher.encrypt("") {
                     enqueue(
                         issue: "BACKEND",
@@ -549,7 +568,7 @@ private struct NIKNOLIGSupportView: View {
 }
 
 private enum NIKNOLIGHealthClient {
-    static func check(baseURL: String) async -> NIKNOLIGHealthState {
+    static func check(baseURL: String, endpoint: NIKNOLIGHealthEndpoint = .ready) async -> NIKNOLIGHealthState {
         let value = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard var components = URLComponents(string: value),
               components.scheme?.lowercased() == "https",
@@ -560,6 +579,7 @@ private enum NIKNOLIGHealthClient {
               components.path.isEmpty || components.path == "/",
               components.query == nil,
               components.fragment == nil,
+              components.port.map({ (1...65535).contains($0) }) ?? true,
               host != "localhost",
               !host.hasSuffix(".localhost"),
               host != "backend.invalid",
@@ -568,18 +588,24 @@ private enum NIKNOLIGHealthClient {
               host != "::1" else {
             return .notConfigured
         }
-        components.path = "/health/ready"
+        components.path = "/health/\(endpoint.rawValue)"
         guard let url = components.url else { return .notConfigured }
         return await withCheckedContinuation { continuation in
-            let probe = NIKNOLIGHealthProbe { state in
+            let probe = NIKNOLIGHealthProbe(endpoint: endpoint) { state in
                 continuation.resume(returning: state)
             }
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 5
             configuration.timeoutIntervalForResource = 5
+            configuration.httpShouldSetCookies = false
+            configuration.httpCookieStorage = nil
+            configuration.urlCredentialStorage = nil
+            configuration.urlCache = nil
             let session = URLSession(configuration: configuration, delegate: probe, delegateQueue: nil)
             probe.session = session
-            session.dataTask(with: url).resume()
+            var request = URLRequest(url: url)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            session.dataTask(with: request).resume()
         }
     }
 }
@@ -590,8 +616,10 @@ private final class NIKNOLIGHealthProbe: NSObject, URLSessionDataDelegate, URLSe
     private var response: HTTPURLResponse?
     private var data = Data()
     private var completed = false
+    private let endpoint: NIKNOLIGHealthEndpoint
 
-    init(completion: @escaping (NIKNOLIGHealthState) -> Void) {
+    init(endpoint: NIKNOLIGHealthEndpoint, completion: @escaping (NIKNOLIGHealthState) -> Void) {
+        self.endpoint = endpoint
         self.completion = completion
     }
 
@@ -649,11 +677,11 @@ private final class NIKNOLIGHealthProbe: NSObject, URLSessionDataDelegate, URLSe
               response?.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               object.count == 1,
-              object["status"] as? String == "ready" else {
+              object["status"] as? String == endpoint.rawValue else {
             complete(.invalidResponse)
             return
         }
-        complete(.ready)
+        complete(endpoint == .live ? .live : .ready)
     }
 
     private func complete(_ state: NIKNOLIGHealthState) {

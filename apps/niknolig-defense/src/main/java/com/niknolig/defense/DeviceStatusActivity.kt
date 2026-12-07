@@ -28,6 +28,7 @@ internal fun Context.formatTime(millis: Long): String =
         DateFormat.getTimeFormat(this).format(Date(millis))
 
 internal fun BackendHealthResult.toConnectionCode(): ConnectionCode = when (this) {
+    BackendHealthResult.Live -> ConnectionCode.LIVE
     BackendHealthResult.Ready -> ConnectionCode.READY
     BackendHealthResult.NotConfigured -> ConnectionCode.NOT_CONFIGURED
     BackendHealthResult.InvalidResponse -> ConnectionCode.INVALID_RESPONSE

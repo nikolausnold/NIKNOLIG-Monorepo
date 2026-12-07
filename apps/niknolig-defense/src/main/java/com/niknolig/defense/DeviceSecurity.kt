@@ -4,7 +4,7 @@ import android.content.Context
 import java.util.concurrent.CopyOnWriteArraySet
 
 /** Result codes only; no URLs, tokens, payloads or other secrets are ever stored. */
-internal enum class ConnectionCode { READY, NOT_CONFIGURED, INVALID_RESPONSE, TIMED_OUT, NETWORK_ERROR, HTTP_ERROR }
+internal enum class ConnectionCode { LIVE, READY, NOT_CONFIGURED, INVALID_RESPONSE, TIMED_OUT, NETWORK_ERROR, HTTP_ERROR }
 
 internal data class ConnectionFailure(val timeMillis: Long, val code: ConnectionCode)
 
@@ -73,7 +73,7 @@ internal class ConnectionLog(private val persistence: TextPersistence) {
     }
 
     fun record(code: ConnectionCode, nowMillis: Long): Boolean = synchronized(operationLock) {
-        if (code == ConnectionCode.NOT_CONFIGURED) return true
+        if (code == ConnectionCode.NOT_CONFIGURED || code == ConnectionCode.LIVE) return true
         val saved = runCatching {
             val current = readState()
             val lines = mutableListOf<String>()
