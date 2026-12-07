@@ -54,6 +54,7 @@ internal fun SystemState.statusText(context: Context): String = listOf(
         is BackendHealthResult.InvalidResponse -> context.getString(R.string.status_backend_invalid)
         is BackendHealthResult.TimedOut -> context.getString(R.string.status_backend_timeout)
         is BackendHealthResult.NetworkError -> context.getString(R.string.status_backend_down)
+        is BackendHealthResult.Live -> context.getString(R.string.support_backend_live)
     },
     context.getString(
         if (!accountConfigured) R.string.status_account_not_configured

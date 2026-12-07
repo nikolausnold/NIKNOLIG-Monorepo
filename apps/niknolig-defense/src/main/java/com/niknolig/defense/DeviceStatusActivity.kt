@@ -151,6 +151,7 @@ class DeviceStatusActivity : Activity() {
             else result?.let {
                 when (it) {
                     BackendHealthResult.Ready -> R.string.support_backend_ready
+                    BackendHealthResult.Live -> R.string.support_backend_live
                     BackendHealthResult.NotConfigured -> R.string.support_backend_not_configured
                     BackendHealthResult.InvalidResponse -> R.string.support_backend_invalid_response
                     BackendHealthResult.TimedOut -> R.string.support_backend_timeout
