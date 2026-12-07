@@ -12,10 +12,9 @@ from ai_support import (
     CloudflareWorkersAI, Limits, Principal, RuntimeControls, SupportService,
 )
 from authentication import (
-    AppAreaMismatch, AuthenticationConfigurationError, InvalidAccessToken,
+    AppAreaMismatch, AuthenticationConfigurationError, InvalidAccessToken, configured_areas,
 )
 
-AUTH_SETTINGS = ("AUTH_ISSUER", "AUTH_JWKS_URL", "AUTH_AUDIENCE")
 PROVIDER_SETTINGS = {
     # OpenAI is primary; its spend is metered in the shared ledger, so the database login is required too.
     "openai": ("OPENAI_API_KEY_FILE", "PGHOST", "PGDATABASE", "DEVICE_API_DB_USER",
@@ -55,8 +54,14 @@ def provider_name(env):
 
 
 def missing_settings(env):
-    required = PROVIDER_SETTINGS.get(provider_name(env), ("AI_PROVIDER",)) + AUTH_SETTINGS
-    return [name for name in required if not (env.get(name) or "").strip()]
+    required = PROVIDER_SETTINGS.get(provider_name(env), ("AI_PROVIDER",))
+    missing = [name for name in required if not (env.get(name) or "").strip()]
+    try:
+        if not configured_areas(env):
+            missing.append("NIKNOLIG_AUTH_*/DEFENSE_AUTH_*")
+    except AuthenticationConfigurationError:
+        missing.append("NIKNOLIG_AUTH_*/DEFENSE_AUTH_*")
+    return missing
 
 
 def _limits(env):

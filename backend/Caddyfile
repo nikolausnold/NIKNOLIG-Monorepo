@@ -70,6 +70,27 @@ https://{$BACKEND_HOSTNAME} {
 			}
 		}
 	}
+	@chat path /v1/chat /v1/chat/*
+	handle @chat {
+		request_body {
+			max_size 16384
+		}
+		reverse_proxy api:8000 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 60s
+			}
+		}
+	}
+	@account path /v1/account /v1/account/*
+	handle @account {
+		reverse_proxy api:8000 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 30s
+			}
+		}
+	}
 	handle {
 		respond 404
 	}

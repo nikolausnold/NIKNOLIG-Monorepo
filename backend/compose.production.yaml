@@ -88,10 +88,20 @@ services:
       DEVICE_API_DB_USER: backend_device_api
       DEVICE_API_DB_PASSWORD_FILE: /run/secrets/device_api_password
       DEVICE_TOKEN_SECRET_FILE: /run/secrets/device_token_secret
+      # Separate Supabase projects per app; each verifies issuer, JWKS, audience and app_area on its own.
+      NIKNOLIG_AUTH_ISSUER: ${NIKNOLIG_AUTH_ISSUER:-}
+      NIKNOLIG_AUTH_JWKS_URL: ${NIKNOLIG_AUTH_JWKS_URL:-}
+      NIKNOLIG_AUTH_AUDIENCE: ${NIKNOLIG_AUTH_AUDIENCE:-}
+      DEFENSE_AUTH_ISSUER: ${DEFENSE_AUTH_ISSUER:-}
+      DEFENSE_AUTH_JWKS_URL: ${DEFENSE_AUTH_JWKS_URL:-}
+      DEFENSE_AUTH_AUDIENCE: ${DEFENSE_AUTH_AUDIENCE:-}
+      # Legacy single-project fallback, used only for an app without its own *_AUTH_* settings.
       AUTH_ISSUER: ${AUTH_ISSUER:-}
       AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
       # Account deletion removes the Supabase user; without this key file the endpoint answers 503 and changes nothing.
       ACCOUNT_ADMIN_KEY_FILE: /run/secrets/account_admin_key
+      NIKNOLIG_ACCOUNT_ADMIN_KEY_FILE: /run/secrets/niknolig_account_admin_key
+      DEFENSE_ACCOUNT_ADMIN_KEY_FILE: /run/secrets/defense_account_admin_key
       AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
       # Elektro-Engel AI is opt-in. OpenAI (Responses API) is the primary provider; its key is read only
       # from the Docker secret file below. AI_PROVIDER=cloudflare selects the legacy Workers AI path.
@@ -107,7 +117,7 @@ services:
       CHAT_PRICE_OUTPUT_MICRO_USD_PER_MTOKEN: ${CHAT_PRICE_OUTPUT_MICRO_USD_PER_MTOKEN:-}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_AI_TOKEN_FILE: /run/secrets/cloudflare_ai_token
-    secrets: [health_password, device_api_password, device_token_secret, play_service_account, openai_api_key, cloudflare_ai_token, memory_encryption_key, chat_encryption_key, account_admin_key]
+    secrets: [health_password, device_api_password, device_token_secret, play_service_account, openai_api_key, cloudflare_ai_token, memory_encryption_key, chat_encryption_key, account_admin_key, niknolig_account_admin_key, defense_account_admin_key]
     networks: [database, edge]
     depends_on:
       migrate:
@@ -166,6 +176,10 @@ secrets:
     file: ${CHAT_ENCRYPTION_KEY_HOST_FILE:-/dev/null}
   account_admin_key:
     file: ${ACCOUNT_ADMIN_KEY_HOST_FILE:-/dev/null}
+  niknolig_account_admin_key:
+    file: ${NIKNOLIG_ACCOUNT_ADMIN_KEY_HOST_FILE:-/dev/null}
+  defense_account_admin_key:
+    file: ${DEFENSE_ACCOUNT_ADMIN_KEY_HOST_FILE:-/dev/null}
   tls_certificate:
     file: ${TLS_CERTIFICATE_FILE:?Set path to real certificate chain}
   tls_private_key:
