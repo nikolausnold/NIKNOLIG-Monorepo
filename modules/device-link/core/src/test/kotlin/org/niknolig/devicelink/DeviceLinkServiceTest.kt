@@ -217,6 +217,24 @@ class DeviceLinkServiceTest {
     }
 
     @Test
+    fun pushTokenIsRegisteredAndRemovedOnTheDeviceSession() {
+        val token = "f".repeat(30) + ":APA91b-token_1"
+        val (svc, transport) = service(
+            registered(),
+            TransportResponse(200, mapOf("status" to "registered")),
+            TransportResponse(200, mapOf("status" to "unregistered")),
+        )
+        svc.registerPushToken(token)
+        svc.unregisterPushToken()
+        assertEquals(listOf("PUT" to "/v1/devices/me/push", "DELETE" to "/v1/devices/me/push"), transport.calls.map { it.first to it.second })
+        assertEquals(mapOf("token" to token), transport.bodies[0])
+        try {
+            svc.registerPushToken("short token"); fail()
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+
+    @Test
     fun revokeThisDeviceClearsLocalStateOnlyAfterServerSuccess() {
         val failing = registered()
         val (svc, _) = service(failing, TransportResponse(500, emptyMap()))

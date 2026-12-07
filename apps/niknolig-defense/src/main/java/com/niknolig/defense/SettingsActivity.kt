@@ -99,6 +99,9 @@ class SettingsActivity : Activity() {
         root.addView(action(R.string.messages_open_button) {
             startActivity(Intent(this, MessagesActivity::class.java))
         })
+        root.addView(action(R.string.settings_background_button) {
+            startActivity(Intent(this, BackgroundSettingsActivity::class.java))
+        })
 
         root.addView(label(R.string.settings_about_heading, 18f, bold = true))
         root.addView(label(getString(R.string.settings_version, BuildConfig.VERSION_NAME), 14f))

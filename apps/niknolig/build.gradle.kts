@@ -13,6 +13,8 @@ dependencies {
     implementation(project(":device-link-core"))
     implementation("com.google.zxing:core:3.5.4")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    implementation("com.google.firebase:firebase-messaging:26.0.2")
+    implementation("androidx.work:work-runtime:2.10.0")
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -113,6 +115,35 @@ fun validatePublicAuthConfig(url: String, key: String, emulatorProbe: Boolean = 
 
 validatePublicAuthConfig(accountAuthUrl, accountAuthKey, authEmulatorProbe)
 
+// Public client identifiers of this app's own Firebase project (never a service account). All four are set together
+// or none; without them the app builds, shows "push not configured" and keeps working through periodic sync.
+val firebaseProjectId = optionalSetting("niknoligFirebaseProjectId", "NIKNOLIG_FIREBASE_PROJECT_ID")
+val firebaseAppId = optionalSetting("niknoligFirebaseAppId", "NIKNOLIG_FIREBASE_APP_ID")
+val firebaseApiKey = optionalSetting("niknoligFirebaseApiKey", "NIKNOLIG_FIREBASE_API_KEY")
+val firebaseSenderId = optionalSetting("niknoligFirebaseSenderId", "NIKNOLIG_FIREBASE_SENDER_ID")
+
+fun validateFirebaseConfig(projectId: String, appId: String, apiKey: String, senderId: String, otherProjectId: String) {
+    val values = listOf(projectId, appId, apiKey, senderId)
+    if (values.all { it.isEmpty() }) return
+    require(values.none { it.isEmpty() }) {
+        "Firebase project id, app id, API key and sender id must be set together from the same project."
+    }
+    require(projectId.matches(Regex("[a-z][a-z0-9-]{3,28}[a-z0-9]"))) { "Invalid Firebase project id." }
+    require(senderId.matches(Regex("[0-9]{6,20}"))) { "Invalid Firebase sender id." }
+    require(appId.matches(Regex("1:$senderId:android:[0-9a-f]{8,64}"))) {
+        "Firebase app id must be an Android app id of the same project (1:<sender id>:android:<hash>)."
+    }
+    require(apiKey.matches(Regex("AIza[0-9A-Za-z_-]{35}"))) {
+        "Firebase API key must be the public Android API key; service accounts and private keys must never be embedded."
+    }
+    require(projectId != otherProjectId) { "NIKNOLIG and NIKNOLIG Defense must use separate Firebase projects." }
+}
+
+validateFirebaseConfig(
+    firebaseProjectId, firebaseAppId, firebaseApiKey, firebaseSenderId,
+    System.getenv("NIKNOLIG_DEFENSE_FIREBASE_PROJECT_ID").orEmpty().trim(),
+)
+
 val updateVersionCode = providers.environmentVariable("NIKNOLIG_VERSION_CODE").orNull?.let {
     val code = requireNotNull(it.toIntOrNull()) { "Invalid NIKNOLIG_VERSION_CODE" }
     require(code in 2..2100000000) { "Invalid NIKNOLIG_VERSION_CODE" }
@@ -166,6 +197,10 @@ android {
         buildConfigField("boolean", "DEVICE_LINK_P0_APPROVED", deviceLinkP0Approved.toString())
         buildConfigField("String", "ACCOUNT_AUTH_URL", "\"$accountAuthUrl\"")
         buildConfigField("String", "ACCOUNT_AUTH_KEY", "\"$accountAuthKey\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"$firebaseAppId\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"$firebaseSenderId\"")
     }
 
     buildTypes {

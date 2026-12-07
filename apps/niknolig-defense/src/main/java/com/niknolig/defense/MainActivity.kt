@@ -106,6 +106,7 @@ class MainActivity : Activity() {
         refreshStatus()
         showUnread()
         syncMessages()
+        Thread({ runCatching { BackgroundServices.schedule(applicationContext) } }, "background-schedule").start()
     }
 
     override fun onPause() {
