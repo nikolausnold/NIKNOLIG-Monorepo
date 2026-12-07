@@ -10,6 +10,8 @@ import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
+    private val statusRetry = AutoRetry { refreshStatus() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!requireAccountSession()) return
@@ -63,7 +65,14 @@ class MainActivity : Activity() {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
 
-        findViewById<Button>(R.id.main_retry_button).setOnClickListener { refreshStatus() }
+        findViewById<Button>(R.id.messages_button).setOnClickListener {
+            startActivity(Intent(this, MessagesActivity::class.java))
+        }
+
+        findViewById<Button>(R.id.main_retry_button).setOnClickListener {
+            statusRetry.cancel()
+            refreshStatus()
+        }
 
         findViewById<Button>(R.id.sign_out_button).setOnClickListener {
             it.isEnabled = false
@@ -84,6 +93,11 @@ class MainActivity : Activity() {
         refreshStatus()
     }
 
+    override fun onPause() {
+        statusRetry.cancel()
+        super.onPause()
+    }
+
     private fun openLogin() {
         startActivity(Intent(this, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
@@ -99,6 +113,7 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 retry.isEnabled = true
+                if (profile == null) statusRetry.schedule() else statusRetry.succeeded()
                 findViewById<TextView>(R.id.system_status_text).text = state.headline(this)
                 findViewById<TextView>(R.id.account_profile_text).text = when {
                     profile == null -> getString(R.string.account_profile_unavailable)

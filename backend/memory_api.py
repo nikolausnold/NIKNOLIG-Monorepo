@@ -254,6 +254,7 @@ def install(application: FastAPI, *, service: me.MemoryService, ledger, authenti
 
     application.include_router(router)
     application.state.memory_store = service.store
+    application.state.memory_ledger = ledger
 
 
 def install_from_environment(application: FastAPI, support=None, environ=None):

@@ -334,6 +334,7 @@ class AppDesignTests(unittest.TestCase):
                 "@+id/security_dashboard_button",
                 "@+id/device_link_button",
                 "@+id/defense_access_button",
+                "@+id/messages_button",
                 "@+id/settings_button",
                 "@+id/main_retry_button",
                 "@+id/sign_out_button",

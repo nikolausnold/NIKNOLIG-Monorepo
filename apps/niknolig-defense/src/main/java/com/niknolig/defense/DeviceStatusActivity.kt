@@ -44,6 +44,7 @@ class DeviceStatusActivity : Activity() {
     private lateinit var pairingState: TextView
     private lateinit var checkButton: Button
     private var pairingRefreshGeneration = 0L
+    private val reconnect = AutoRetry { checkConnection() }
     private val logListener = {
         runOnUiThread {
             if (::lastConnection.isInitialized && !isFinishing && !isDestroyed) showLastSuccess()
@@ -100,10 +101,12 @@ class DeviceStatusActivity : Activity() {
             log.addListener(logListener)
             ConnectionCheckCoordinator.observe(checkObserver)
             refreshPairingState()
+            checkConnection()
         }
     }
 
     override fun onPause() {
+        reconnect.cancel()
         log.removeListener(logListener)
         ConnectionCheckCoordinator.remove(checkObserver)
         super.onPause()
@@ -161,6 +164,11 @@ class DeviceStatusActivity : Activity() {
             } ?: R.string.device_status_network_unchecked,
         )
         showLastSuccess()
+        if (!state.isChecking && result != null) {
+            val transient = result == BackendHealthResult.TimedOut || result == BackendHealthResult.NetworkError ||
+                (result is BackendHealthResult.HttpError && result.statusCode >= 500)
+            if (transient) reconnect.schedule() else reconnect.succeeded()
+        }
     }
 
     private fun showPairingBlockers(gate: PairingGate.Blocked?) {

@@ -268,6 +268,9 @@ internal sealed class AccountSignInResult {
     data object WeakPassword : AccountSignInResult()
     data object InvalidEmail : AccountSignInResult()
     data object AlreadyRegistered : AccountSignInResult()
+    data object EmailChangeRequested : AccountSignInResult()
+    data object PasswordChanged : AccountSignInResult()
+    data object SamePassword : AccountSignInResult()
 }
 
 internal data class AccountProfile(val id: String, val email: String, val emailVerified: Boolean)
@@ -299,6 +302,41 @@ internal class AccountSignIn(
         AccountSignInResult.Failed,
     ) { AccountSignInResult.RecoverySent }
 
+    /** Asks Supabase to change the address; it sends confirmation mails and keeps the old address until confirmed. */
+    fun changeEmail(accessToken: String, newEmail: String): AccountSignInResult = post(
+        "/auth/v1/user",
+        mapOf("email" to newEmail),
+        AccountSignInResult.Failed,
+        method = "PUT",
+        bearer = accessToken,
+    ) { AccountSignInResult.EmailChangeRequested }
+
+    fun changePassword(accessToken: String, newPassword: String): AccountSignInResult = post(
+        "/auth/v1/user",
+        mapOf("password" to newPassword),
+        AccountSignInResult.Failed,
+        method = "PUT",
+        bearer = accessToken,
+    ) { AccountSignInResult.PasswordChanged }
+
+    /** The signed-in user's own account record as the account service holds it, for the data export. */
+    fun userRecord(accessToken: String): Map<String, Any?>? {
+        val origin = origin() ?: return null
+        var connection: HttpsURLConnection? = null
+        return try {
+            connection = open("$origin/auth/v1/user", "GET")
+            connection.setRequestProperty("Authorization", "Bearer $accessToken")
+            if (connection.responseCode != 200) return null
+            Json.decodeObject(connection.inputStream.use { readBounded(it) }).filterKeys { it in EXPORT_USER_FIELDS }
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     /** Loads the signed-in user's profile from the account service; null when it cannot be read. */
     fun profile(accessToken: String): AccountProfile? {
         val origin = origin() ?: return null
@@ -321,11 +359,11 @@ internal class AccountSignIn(
     }
 
     /** Revokes the session server-side; returns false when the server could not be reached or refused. */
-    fun signOut(accessToken: String): Boolean {
+    fun signOut(accessToken: String, scope: SignOutScope = SignOutScope.LOCAL): Boolean {
         val origin = origin() ?: return false
         var connection: HttpsURLConnection? = null
         return try {
-            connection = open("$origin/auth/v1/logout?scope=local")
+            connection = open("$origin/auth/v1/logout?scope=${scope.value}")
             connection.setRequestProperty("Authorization", "Bearer $accessToken")
             connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
             connection.responseCode in 200..204
@@ -350,7 +388,7 @@ internal class AccountSignIn(
         connection.requestMethod = method
         connection.instanceFollowRedirects = false
         connection.useCaches = false
-        connection.doOutput = method == "POST"
+        connection.doOutput = method == "POST" || method == "PUT"
         connection.setRequestProperty("apikey", publicKey)
         connection.setRequestProperty("Content-Type", "application/json")
         return connection
@@ -360,12 +398,15 @@ internal class AccountSignIn(
         path: String,
         body: Map<String, String>,
         rejection: AccountSignInResult,
+        method: String = "POST",
+        bearer: String? = null,
         onSuccess: () -> AccountSignInResult,
     ): AccountSignInResult {
         val origin = origin() ?: return AccountSignInResult.NotConfigured
         var connection: HttpsURLConnection? = null
         return try {
-            connection = open("$origin$path")
+            connection = open("$origin$path", method)
+            if (bearer != null) connection.setRequestProperty("Authorization", "Bearer $bearer")
             connection.outputStream.use { it.write(Json.encode(body).toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             if (status == 200) onSuccess() else mapStatus(status, connection, rejection)
@@ -392,6 +433,7 @@ internal class AccountSignIn(
                     "email_not_confirmed" -> AccountSignInResult.EmailNotConfirmed
                     "weak_password" -> AccountSignInResult.WeakPassword
                     "user_already_exists", "email_exists" -> AccountSignInResult.AlreadyRegistered
+                    "same_password" -> AccountSignInResult.SamePassword
                     "validation_failed", "email_address_invalid" -> AccountSignInResult.InvalidEmail
                     "over_email_send_rate_limit", "over_request_rate_limit" -> AccountSignInResult.RateLimited
                     else -> rejection
@@ -458,8 +500,15 @@ internal class AccountSignIn(
     private companion object {
         const val TIMEOUT_MILLIS = 8_000
         const val MAX_RESPONSE_BYTES = 32_768
+        val EXPORT_USER_FIELDS = setOf(
+            "id", "email", "phone", "created_at", "updated_at", "last_sign_in_at", "email_confirmed_at",
+            "new_email", "app_metadata", "user_metadata",
+        )
     }
 }
+
+/** Which of the account's sessions a sign-out ends: this one, every other one, or all of them. */
+internal enum class SignOutScope(val value: String) { LOCAL("local"), OTHERS("others"), GLOBAL("global") }
 
 /** Maps failures to the string resource shown to the user; no raw server or exception text is displayed. */
 internal fun Throwable.deviceLinkMessage(): Int = when (this) {

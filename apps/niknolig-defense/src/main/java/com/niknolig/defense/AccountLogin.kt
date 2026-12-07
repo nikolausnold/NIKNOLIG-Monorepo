@@ -84,6 +84,9 @@ internal fun AccountSignInResult.messageResource(): Int = when (this) {
     AccountSignInResult.WeakPassword -> R.string.account_error_weak_password
     AccountSignInResult.InvalidEmail -> R.string.account_error_invalid_email
     AccountSignInResult.AlreadyRegistered -> R.string.account_error_already_registered
+    AccountSignInResult.EmailChangeRequested -> R.string.account_email_change_requested
+    AccountSignInResult.PasswordChanged -> R.string.account_password_changed
+    AccountSignInResult.SamePassword -> R.string.account_error_same_password
 }
 
 internal const val MIN_PASSWORD_LENGTH = 8

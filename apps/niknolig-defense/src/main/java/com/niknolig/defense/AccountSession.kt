@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.util.Base64
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import org.niknolig.devicelink.AppAreaClaim
 import org.niknolig.devicelink.Json
 
@@ -35,6 +38,13 @@ internal class RefreshTokenStore(context: Context, alias: String) {
     }
 }
 
+/** Seconds to wait before renewing a token that expires at [expiresAtSeconds]: renew a minute and a half early. */
+internal fun renewalDelaySeconds(expiresAtSeconds: Long, nowSeconds: Long): Long =
+    (expiresAtSeconds - nowSeconds - RENEW_MARGIN_SECONDS).coerceAtLeast(MIN_RENEW_DELAY_SECONDS)
+
+private const val RENEW_MARGIN_SECONDS = 90L
+private const val MIN_RENEW_DELAY_SECONDS = 15L
+
 /** Account session of this app only: the access token lives in memory, the refresh token in sealed storage. */
 internal object AccountSession {
     private const val KEY_ALIAS = "niknolig_defense_account_session_v1"
@@ -44,6 +54,11 @@ internal object AccountSession {
     private var logoutGeneration = 0L
     private var accessToken: String? = null
     private var restoreOperation: RestoreOperation? = null
+    private var renewal: ScheduledFuture<*>? = null
+    private val renewalBackoff = ReconnectBackoff(baseMillis = 5_000, maxMillis = 60_000)
+    private val scheduler by lazy {
+        Executors.newSingleThreadScheduledExecutor { Thread(it, "account-renewal").apply { isDaemon = true } }
+    }
 
     private class RestoreOperation(val attempt: Long, val logoutGeneration: Long) {
         val completed = CountDownLatch(1)
@@ -91,6 +106,7 @@ internal object AccountSession {
                 val store = RefreshTokenStore(context, KEY_ALIAS)
                 result.refreshToken?.let { runCatching { store.save(it) } } ?: store.clear()
                 accessToken = result.accessToken
+                if (result.refreshToken != null) scheduleRenewal(context.applicationContext, result.accessToken)
                 true
             }
         }
@@ -159,11 +175,60 @@ internal object AccountSession {
         return result
     }
 
+    /**
+     * Renews the access token shortly before it expires so open screens never fall back to the sign-in. A rejected
+     * refresh token ends the stored session; transport and server failures retry with a growing delay.
+     */
+    private fun scheduleRenewal(context: Context, token: String, delaySeconds: Long? = null) = synchronized(lock) {
+        renewal?.cancel(false)
+        val delay = delaySeconds ?: runCatching {
+            val payload = token.split('.')[1]
+            val claims = Json.decodeObject(
+                String(Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8),
+            )
+            renewalDelaySeconds((claims["exp"] as Number).toLong(), System.currentTimeMillis() / 1000)
+        }.getOrDefault(MIN_RENEW_DELAY_SECONDS)
+        val scheduledGeneration = generation
+        renewal = scheduler.schedule({ renew(context, scheduledGeneration) }, delay, TimeUnit.SECONDS)
+    }
+
+    private fun renew(context: Context, scheduledGeneration: Long) {
+        var current: String? = null
+        var attempt = 0L
+        var logouts = 0L
+        synchronized(lock) {
+            if (scheduledGeneration != generation) return
+            current = accessToken
+            attempt = ++generation
+            logouts = logoutGeneration
+        }
+        val token = current ?: return
+        val stored = RefreshTokenStore(context, KEY_ALIAS).load() ?: return
+        when (val result = signIn().refresh(stored)) {
+            is AccountSignInResult.Success -> {
+                renewalBackoff.reset()
+                if (!establish(context, result, attempt, revokeOnRejection = false) &&
+                    synchronized(lock) { logoutGeneration != logouts }
+                ) {
+                    signIn().signOut(result.accessToken)
+                }
+            }
+            AccountSignInResult.InvalidCredentials -> clearIfCurrent(context, attempt)
+            else -> synchronized(lock) {
+                if (attempt == generation) {
+                    scheduleRenewal(context, token, renewalBackoff.nextDelayMillis() / 1000)
+                }
+            }
+        }
+    }
+
     /** Forgets the session locally right away; the server-side revocation is best effort (run off the main thread). */
     fun end(context: Context) {
         val previous = synchronized(lock) {
             generation++
             logoutGeneration++
+            renewal?.cancel(false)
+            renewal = null
             accessToken.also {
                 accessToken = null
                 RefreshTokenStore(context, KEY_ALIAS).clear()

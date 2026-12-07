@@ -36,6 +36,15 @@ data class StatusInfo(val state: String, val detail: String?, val reportedAt: St
 
 data class PeerEvent(val kind: String, val detail: String?, val createdAt: String?)
 
+/** An entry of this device's own event log; [sourceDeviceId] is the sending device for messages from a peer. */
+data class DeviceEvent(
+    val kind: String,
+    val detail: String?,
+    val createdAt: String?,
+    val linkId: String?,
+    val sourceDeviceId: String?,
+)
+
 object DeviceLinkScopes {
     const val STATUS_READ = "status:read"
     const val EVENTS_READ = "events:read"
@@ -113,6 +122,18 @@ class DeviceLinkService(
     fun peerEvents(linkId: String, limit: Int = 20): List<PeerEvent> =
         call("GET", "/v1/links/${segment(linkId)}/peer/events?limit=$limit", null, 200).list("events").map {
             PeerEvent(it.str("kind"), it["detail"] as? String, it["createdAt"] as? String)
+        }
+
+    /** This device's own event log, newest first; includes notices and alerts that linked devices sent to it. */
+    fun events(limit: Int = 50): List<DeviceEvent> =
+        call("GET", "/v1/events?limit=$limit", null, 200).list("events").map {
+            DeviceEvent(
+                it.str("kind"),
+                it["detail"] as? String,
+                it["createdAt"] as? String,
+                it["linkId"] as? String,
+                it["sourceDeviceId"] as? String,
+            )
         }
 
     fun sendAlert(linkId: String, kind: String, detail: String?) {

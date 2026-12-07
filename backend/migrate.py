@@ -160,10 +160,11 @@ DEVICE_API_TABLES = (
     "device_pairings", "device_grants", "device_status", "device_events",
     "device_refresh_history",
 )
-# Audit and token history are append-only for the API login; only challenges are pruned.
+# Audit and token history are never updated by the API login. Only challenges are pruned and audit rows are
+# deleted solely by account erasure, because their detail can hold user-written notices.
 DEVICE_API_PRIVILEGES = {
     "defense_hardship_access": "SELECT, INSERT",
-    "device_events": "SELECT, INSERT",
+    "device_events": "SELECT, INSERT, DELETE",
     "device_refresh_history": "SELECT, INSERT",
     "memory_records": "SELECT, INSERT, UPDATE, DELETE",
     "device_challenges": "SELECT, INSERT, UPDATE, DELETE",

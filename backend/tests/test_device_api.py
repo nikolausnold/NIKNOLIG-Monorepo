@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import account_api
 import asgi
 import device_api
 import device_security as sec
@@ -308,6 +309,76 @@ class DeviceApiTests(unittest.TestCase):
         done = b.post(f"/v1/pairings/{pairing['pairingId']}/confirm").json()
         self.assertEqual(done["state"], "confirmed")
         return done["linkId"]
+
+    # ---- account export and deletion ------------------------------------
+    def account_client(self, admin):
+        def principal(token):
+            kind, _, rest = token.partition(":")
+            sub, _, area = rest.partition(":")
+            if kind != "principal" or not sub or area not in ("niknolig", "niknolig-defense"):
+                raise InvalidAccessToken
+            return sub, area
+
+        application = asgi.create_app(readiness_probe=lambda *_: None, environment="production")
+        device_api.install(application, store=self.store, secret=SECRET, authenticate_principal=principal)
+        account_api.install(application, store=self.store, authenticate_principal=principal, admin=admin)
+        return TestClient(application)
+
+    def test_account_export_and_erasure_are_scoped_idempotent_and_remove_content(self):
+        class Admin:
+            def __init__(self):
+                self.deleted, self.fail = [], True
+
+            def delete_user(self, user_id):
+                if self.fail:
+                    raise account_api.AccountAdminError
+                self.deleted.append(user_id)
+
+        admin = Admin()
+        client = self.account_client(admin)
+        sub = f"user-{uuid.uuid4()}"
+        phone = Phone(client, "niknolig", sub, "Mein Handy")
+        self.assertEqual(phone.post("/v1/events", {"kind": "info", "detail": "private note"}).status_code, 201)
+        auth = {"Authorization": f"Bearer principal:{sub}:niknolig"}
+        other_area = {"Authorization": f"Bearer principal:{sub}:niknolig-defense"}
+
+        export = client.get("/v1/account/export", headers=auth)
+        self.assertEqual(export.status_code, 200)
+        self.assertEqual(export.json()["account"], {"id": sub})
+        device = export.json()["devices"][0]
+        self.assertEqual(device["displayName"], "Mein Handy")
+        self.assertIn("private note", [event["detail"] for event in device["events"]])
+        self.assertEqual(client.get("/v1/account/export", headers=other_area).json()["devices"], [])
+        self.assertEqual(client.get("/v1/account/export").status_code, 401)
+
+        confirm = {"confirm": "DELETE_ACCOUNT"}
+        self.assertEqual(client.request("DELETE", "/v1/account", json=confirm).status_code, 401)
+        self.assertEqual(client.request("DELETE", "/v1/account", json={"confirm": "no"}, headers=auth).status_code, 400)
+        self.assertEqual(phone.get("/v1/devices/me").status_code, 200)
+
+        failed = client.request("DELETE", "/v1/account", json=confirm, headers=auth)
+        self.assertEqual(failed.status_code, 503)
+        self.assertEqual(failed.json()["error"]["code"], "ACCOUNT_DELETION_UNAVAILABLE")
+        admin.fail = False
+        done = client.request("DELETE", "/v1/account", json=confirm, headers=auth)
+        self.assertEqual((done.status_code, done.json()), (200, {"status": "deleted"}))
+        self.assertEqual(admin.deleted, [sub])
+        self.assertEqual(phone.get("/v1/devices/me").status_code, 401)
+        self.assertEqual(client.get("/v1/account/export", headers=auth).json()["devices"], [])
+        with psycopg.connect(**self.params) as connection:
+            row = connection.execute(
+                "SELECT principal_reference, display_name, identity_state FROM device_installations WHERE id = %s",
+                (phone.device_id,)).fetchone()
+            events = connection.execute(
+                "SELECT count(*) FROM device_events WHERE device_id = %s", (phone.device_id,)).fetchone()[0]
+        self.assertEqual(row, (f"erased:{phone.device_id}", None, "revoked"))
+        self.assertEqual(events, 0)
+
+    def test_account_deletion_is_unavailable_without_admin_configuration(self):
+        client = self.account_client(None)
+        response = client.request("DELETE", "/v1/account", json={"confirm": "DELETE_ACCOUNT"},
+                                  headers={"Authorization": "Bearer principal:u:niknolig"})
+        self.assertEqual(response.status_code, 503)
 
     # ---- identity and sessions -----------------------------------------
     def test_registration_requires_valid_principal_and_proof_of_possession(self):
@@ -873,7 +944,7 @@ class DeviceApiTests(unittest.TestCase):
             with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
                 admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
 
-    def test_device_api_role_cannot_delete_audit_events_or_alter_schema(self):
+    def test_device_api_role_can_only_delete_audit_events_for_erasure_and_not_alter_schema(self):
         import tempfile
         password = "role-password-different-from-admin"
         with tempfile.NamedTemporaryFile("w") as handle, psycopg.connect(**self.params) as connection:
@@ -898,7 +969,7 @@ class DeviceApiTests(unittest.TestCase):
                 "has_table_privilege('backend_device_api', 'device_refresh_history', 'UPDATE'), "
                 "has_table_privilege('backend_device_api', 'backend_schema_migrations', 'SELECT'), "
                 "has_schema_privilege('backend_device_api', 'public', 'CREATE')").fetchone()
-        self.assertEqual(role, (False, True, False, False, False, False, False))
+        self.assertEqual(role, (True, True, False, False, False, False, False))
         try:
             with psycopg.connect(**self.params, autocommit=True) as admin:
                 admin.execute("GRANT DELETE ON device_sessions TO backend_device_api")

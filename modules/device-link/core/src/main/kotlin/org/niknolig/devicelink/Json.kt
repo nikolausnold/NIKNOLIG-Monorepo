@@ -25,6 +25,14 @@ object Json {
                 }
                 out.append('}')
             }
+            is List<*> -> {
+                out.append('[')
+                value.forEachIndexed { index, item ->
+                    if (index > 0) out.append(',')
+                    write(out, item)
+                }
+                out.append(']')
+            }
             else -> throw IllegalArgumentException("Unsupported JSON value")
         }
     }

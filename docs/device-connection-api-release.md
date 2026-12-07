@@ -261,3 +261,32 @@ realen WLANs) wurde nicht durchgeführt und ist **kein Mergeblocker**. Der Andro
 den Python-Zwei-Client-Test am echten Backend-Protokoll abgesichert; ein Lauf des Kotlin-Clients gegen ein Backend
 (`device-staging.yml`) bleibt manuell. Produktive Aktivierung erfordert weiterhin die Variablen/Secrets aus Abschnitt 10
 im Environment `android-release`; deren Vorhandensein konnte hier nicht geprüft werden (keine Berechtigung).
+
+## 12. Kontoverwaltung (Export, Löschung, Konto- und Sitzungsverwaltung)
+
+**Backend** (`backend/account_api.py`, nur wenn die Geräte-API aktiv ist; gleiche Authentifizierung und `app_area`-Trennung):
+
+- `GET /v1/account/export` – Geräte, Status, Sitzungen und Ereignisse (max. 500) des angemeldeten Kontos in diesem
+  Bereich, dazu Berechtigungsstatus (nur Defense) sowie Gedächtnis-Einwilligung und -Einträge. 6 Abrufe/Stunde.
+- `DELETE /v1/account` mit Body `{"confirm":"DELETE_ACCOUNT"}` – widerruft alle Geräte des Kontos, löscht deren
+  Ereignisse, anonymisiert Gerätenamen/Konto-Referenz und Status, widerruft die Gedächtnis-Einwilligung und löscht
+  danach den Supabase-Benutzer (`ACCOUNT_ADMIN_KEY_FILE` + `AUTH_ISSUER`). Idempotent; bei jedem Fehler 503, die App
+  wiederholt. Ohne Admin-Schlüssel: 503 `ACCOUNT_DELETION_UNAVAILABLE`, **vor** jeder Datenänderung. 5 Aufrufe/Stunde.
+- Die Datenbankrolle der API erhält zusätzlich `DELETE` auf `device_events` (Auditlöschung bei Kontolöschung);
+  Schema-Änderungen bleiben verboten (`migrate.py`, Privilegientest).
+- **Bewusst behalten:** Berechtigungs-/Kaufdaten (`defense_entitlements`, Missbrauchsschutz) und die widerrufene
+  Einwilligungszeile; bereits ausgestellte Zugriffstoken bleiben bis zu ihrem Ablauf gültig.
+- Betrieb: Secret `account_admin_key` (Supabase-Service-Role-Key, Host-Datei `ACCOUNT_ADMIN_KEY_HOST_FILE`) im
+  Production-Compose. Aktivierung bleibt Eigentümerfreigabe.
+
+**Android (beide Apps, jeweils eigene Quellen und Schlüssel-Aliase):** Einstellungen bieten E-Mail ändern und Passwort
+ändern (jeweils mit erneuter Passwortbestätigung; Supabase sendet eine Bestätigungs-Mail), Datenexport (Backend +
+Konto-Datensatz, Speichern über den Systemdialog), Abmelden auf anderen Geräten/überall und Kontolöschung (Passwort,
+Backend-Löschung, danach lokales Löschen von Sitzung, Gerätekey und Einstellungen). Zugriffstokens werden 90 s vor
+Ablauf automatisch erneuert. „Empfangene Nachrichten“ zeigt das eigene Ereignisprotokoll (von verbundenen Geräten
+gesendet) als Karten. Fehler sind verständlich und mit „Erneut versuchen“; Verbindungs-, Profil- und Nachrichtenabruf
+wiederholen sich bei vorübergehenden Fehlern automatisch mit Backoff (kein `ACCESS_NETWORK_STATE`; `INTERNET` bleibt
+die einzige Berechtigung). minSdk bleibt 26.
+
+**Validierung:** Backend-Tests laufen in `backend-contracts.yml`, Android-Build und JVM-Tests in `android-build.yml`.
+Nicht getestet: realer Supabase-Löschlauf und Zwei-Geräte-Hardware (kein Mergeblocker).
