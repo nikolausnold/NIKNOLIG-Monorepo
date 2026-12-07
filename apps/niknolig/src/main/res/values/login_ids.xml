@@ -4,4 +4,9 @@
     <item name="login_password_toggle" type="id" />
     <item name="login_submit" type="id" />
     <item name="login_status" type="id" />
+    <item name="login_password_confirm" type="id" />
+    <item name="login_create_account" type="id" />
+    <item name="login_forgot_password" type="id" />
+    <item name="login_reconnect" type="id" />
+    <item name="login_server_status" type="id" />
 </resources>

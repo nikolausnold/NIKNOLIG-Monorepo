@@ -263,7 +263,14 @@ internal sealed class AccountSignInResult {
     data object TimedOut : AccountSignInResult()
     data object NetworkError : AccountSignInResult()
     data object Failed : AccountSignInResult()
+    data object SignedUp : AccountSignInResult()
+    data object RecoverySent : AccountSignInResult()
+    data object WeakPassword : AccountSignInResult()
+    data object InvalidEmail : AccountSignInResult()
+    data object AlreadyRegistered : AccountSignInResult()
 }
+
+internal data class AccountProfile(val id: String, val email: String, val emailVerified: Boolean)
 
 /** Supabase password sign-in, session refresh and logout. Passwords are used once and never persisted. */
 internal class AccountSignIn(
@@ -277,6 +284,41 @@ internal class AccountSignIn(
     /** A rejected refresh token maps to [AccountSignInResult.InvalidCredentials]; only real transport loss is offline. */
     fun refresh(refreshToken: String): AccountSignInResult =
         tokenRequest("refresh_token", mapOf("refresh_token" to refreshToken))
+
+    /** Creates the account in this app's Supabase project; the project sends the verification e-mail. */
+    fun signUp(email: String, password: String): AccountSignInResult = post(
+        "/auth/v1/signup",
+        mapOf("email" to email, "password" to password),
+        AccountSignInResult.Failed,
+    ) { AccountSignInResult.SignedUp }
+
+    /** Asks Supabase to send the password-reset e-mail; the answer never reveals whether the address exists. */
+    fun recover(email: String): AccountSignInResult = post(
+        "/auth/v1/recover",
+        mapOf("email" to email),
+        AccountSignInResult.Failed,
+    ) { AccountSignInResult.RecoverySent }
+
+    /** Loads the signed-in user's profile from the account service; null when it cannot be read. */
+    fun profile(accessToken: String): AccountProfile? {
+        val origin = origin() ?: return null
+        var connection: HttpsURLConnection? = null
+        return try {
+            connection = open("$origin/auth/v1/user", "GET")
+            connection.setRequestProperty("Authorization", "Bearer $accessToken")
+            if (connection.responseCode != 200) return null
+            val json = Json.decodeObject(connection.inputStream.use { readBounded(it) })
+            val id = json["id"] as? String ?: return null
+            val email = json["email"] as? String ?: return null
+            AccountProfile(id, email, !(json["email_confirmed_at"] as? String).isNullOrBlank())
+        } catch (_: IOException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
 
     /** Revokes the session server-side; returns false when the server could not be reached or refused. */
     fun signOut(accessToken: String): Boolean {
@@ -301,18 +343,64 @@ internal class AccountSignIn(
         return origin.takeIf { it.startsWith("https://", ignoreCase = true) && publicKey.isNotBlank() }
     }
 
-    private fun open(url: String): HttpsURLConnection {
+    private fun open(url: String, method: String = "POST"): HttpsURLConnection {
         val connection = openConnection(URL(url))
         connection.connectTimeout = TIMEOUT_MILLIS
         connection.readTimeout = TIMEOUT_MILLIS
-        connection.requestMethod = "POST"
+        connection.requestMethod = method
         connection.instanceFollowRedirects = false
         connection.useCaches = false
-        connection.doOutput = true
+        connection.doOutput = method == "POST"
         connection.setRequestProperty("apikey", publicKey)
         connection.setRequestProperty("Content-Type", "application/json")
         return connection
     }
+
+    private fun post(
+        path: String,
+        body: Map<String, String>,
+        rejection: AccountSignInResult,
+        onSuccess: () -> AccountSignInResult,
+    ): AccountSignInResult {
+        val origin = origin() ?: return AccountSignInResult.NotConfigured
+        var connection: HttpsURLConnection? = null
+        return try {
+            connection = open("$origin$path")
+            connection.outputStream.use { it.write(Json.encode(body).toByteArray(Charsets.UTF_8)) }
+            val status = connection.responseCode
+            if (status == 200) onSuccess() else mapStatus(status, connection, rejection)
+        } catch (_: SocketTimeoutException) {
+            AccountSignInResult.TimedOut
+        } catch (_: SSLException) {
+            AccountSignInResult.TlsError
+        } catch (_: IOException) {
+            AccountSignInResult.NetworkError
+        } catch (_: IllegalArgumentException) {
+            AccountSignInResult.Failed
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun mapStatus(status: Int, connection: HttpsURLConnection, rejection: AccountSignInResult): AccountSignInResult =
+        when (status) {
+            400, 401, 403, 422 -> {
+                val code = runCatching {
+                    Json.decodeObject(connection.errorStream?.use { readBounded(it) }.orEmpty())["error_code"] as? String
+                }.getOrNull()
+                when (code) {
+                    "email_not_confirmed" -> AccountSignInResult.EmailNotConfirmed
+                    "weak_password" -> AccountSignInResult.WeakPassword
+                    "user_already_exists", "email_exists" -> AccountSignInResult.AlreadyRegistered
+                    "validation_failed", "email_address_invalid" -> AccountSignInResult.InvalidEmail
+                    "over_email_send_rate_limit", "over_request_rate_limit" -> AccountSignInResult.RateLimited
+                    else -> rejection
+                }
+            }
+            429 -> AccountSignInResult.RateLimited
+            in 500..599 -> AccountSignInResult.ServerError
+            else -> AccountSignInResult.Failed
+        }
 
     private fun tokenRequest(grant: String, body: Map<String, String>): AccountSignInResult {
         val origin = origin() ?: return AccountSignInResult.NotConfigured

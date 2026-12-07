@@ -14,19 +14,30 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Launcher screen: restores the stored session or signs in against this app's own Supabase project. */
+/**
+ * Launcher screen: shows the server status, restores the stored session, signs in, registers a new account or
+ * requests a password reset against this app's own Supabase project. The screen never blocks on the network.
+ */
 class LoginActivity : Activity() {
     private lateinit var email: EditText
     private lateinit var password: PasswordField
     private lateinit var submit: Button
     private lateinit var status: TextView
     private lateinit var progress: ProgressBar
+    private lateinit var passwordConfirm: PasswordField
+    private lateinit var createAccount: Button
+    private lateinit var forgotPassword: Button
+    private lateinit var serverStatus: TextView
+    private lateinit var reconnect: Button
     private var busy = false
+    private var registering = false
+    private var serverProbeId = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         buildContent()
+        checkServer()
         when {
             AccountSession.token() != null -> openMain()
             AccountSession.hasStoredSession(this) -> restoreSession()
@@ -61,10 +72,40 @@ class LoginActivity : Activity() {
                 (action == EditorInfo.IME_ACTION_DONE).also { done -> if (done) submit() }
             }
         }
+        passwordConfirm = PasswordField(this, R.string.login_password_confirm) {
+            it.id = R.id.login_password_confirm
+            it.setTextColor(primary)
+            it.setHintTextColor(getColor(R.color.text_secondary))
+            it.imeOptions = EditorInfo.IME_ACTION_DONE
+            it.setOnEditorActionListener { _, action, _ ->
+                (action == EditorInfo.IME_ACTION_DONE).also { done -> if (done) submit() }
+            }
+        }.apply { visibility = View.GONE }
         submit = Button(this).apply {
             id = R.id.login_submit
             setText(R.string.assistant_signin_confirm)
             setOnClickListener { submit() }
+        }
+        createAccount = Button(this).apply {
+            id = R.id.login_create_account
+            setText(R.string.login_create_account)
+            setOnClickListener { setRegistering(!registering) }
+        }
+        forgotPassword = Button(this).apply {
+            id = R.id.login_forgot_password
+            setText(R.string.login_forgot_password)
+            setOnClickListener { recover() }
+        }
+        serverStatus = TextView(this).apply {
+            id = R.id.login_server_status
+            setTextColor(getColor(R.color.text_secondary))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setText(R.string.login_server_checking)
+        }
+        reconnect = Button(this).apply {
+            id = R.id.login_reconnect
+            setText(R.string.login_reconnect)
+            setOnClickListener { checkServer() }
         }
         val offlineTasks = Button(this).apply {
             setText(R.string.login_offline_tasks)
@@ -82,9 +123,14 @@ class LoginActivity : Activity() {
             addView(title)
             addView(email, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
             addView(password)
+            addView(passwordConfirm)
             addView(submit, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
+            addView(createAccount, LinearLayout.LayoutParams(-1, -2))
+            addView(forgotPassword, LinearLayout.LayoutParams(-1, -2))
             addView(offlineTasks, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
             addView(progress)
+            addView(serverStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
+            addView(reconnect, LinearLayout.LayoutParams(-1, -2))
             addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
         }
         setContentView(ScrollView(this).apply {
@@ -98,8 +144,90 @@ class LoginActivity : Activity() {
         busy = value
         progress.visibility = if (value) View.VISIBLE else View.GONE
         submit.isEnabled = !value
+        createAccount.isEnabled = !value
+        forgotPassword.isEnabled = !value
         email.isEnabled = !value
         password.input.isEnabled = !value
+        passwordConfirm.input.isEnabled = !value
+    }
+
+    private fun setRegistering(value: Boolean) {
+        registering = value
+        passwordConfirm.visibility = if (value) View.VISIBLE else View.GONE
+        passwordConfirm.input.setText("")
+        password.input.imeOptions = if (value) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_DONE
+        submit.setText(if (value) R.string.login_register_submit else R.string.assistant_signin_confirm)
+        createAccount.setText(if (value) R.string.login_back_to_signin else R.string.login_create_account)
+        forgotPassword.visibility = if (value) View.GONE else View.VISIBLE
+        status.text = ""
+    }
+
+    /** Measures the real backend state off the main thread; a failure leaves the screen fully usable. */
+    private fun checkServer() {
+        val probe = ++serverProbeId
+        serverStatus.setText(R.string.login_server_checking)
+        reconnect.isEnabled = false
+        Thread({
+            val health = runCatching { BackendHealthClient(BuildConfig.BACKEND_BASE_URL).check() }
+                .getOrDefault(BackendHealthResult.NetworkError)
+            val authConfigured = BuildConfig.ACCOUNT_AUTH_URL.startsWith("https://", ignoreCase = true) &&
+                BuildConfig.ACCOUNT_AUTH_KEY.isNotBlank()
+            val headline = getString(
+                when {
+                    !authConfigured -> R.string.status_account_not_configured
+                    health is BackendHealthResult.Ready -> R.string.status_backend_ok
+                    health is BackendHealthResult.NotConfigured -> R.string.status_backend_not_configured
+                    else -> R.string.status_backend_down
+                },
+            )
+            runOnUiThread {
+                if (isFinishing || isDestroyed || probe != serverProbeId) return@runOnUiThread
+                serverStatus.text = headline
+                reconnect.isEnabled = true
+            }
+        }, "login-server-status").start()
+    }
+
+    private fun recover() {
+        if (busy) return
+        val address = email.text.toString().trim()
+        if (address.isEmpty()) {
+            status.setText(R.string.login_recover_email_missing)
+            return
+        }
+        setBusy(true)
+        status.setText(R.string.login_recover_running)
+        Thread({
+            val result = AccountSession.signIn().recover(address)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                setBusy(false)
+                status.setText(result.messageResource())
+            }
+        }, "account-recover").start()
+    }
+
+    private fun register() {
+        val address = email.text.toString().trim()
+        val secret = password.input.text.toString()
+        registrationInputError(address, secret, passwordConfirm.input.text.toString())?.let {
+            status.setText(it)
+            return
+        }
+        setBusy(true)
+        status.setText(R.string.login_register_running)
+        Thread({
+            val result = AccountSession.signIn().signUp(address, secret)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                setBusy(false)
+                if (result is AccountSignInResult.SignedUp) {
+                    password.input.setText("")
+                    setRegistering(false)
+                }
+                status.setText(result.messageResource())
+            }
+        }, "account-sign-up").start()
     }
 
     private fun restoreSession() {
@@ -125,6 +253,7 @@ class LoginActivity : Activity() {
 
     private fun submit() {
         if (busy) return
+        if (registering) return register()
         val address = email.text.toString().trim()
         val secret = password.input.text.toString()
         if (address.isEmpty() || secret.isEmpty()) {
