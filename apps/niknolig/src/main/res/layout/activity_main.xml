@@ -186,6 +186,13 @@
                     android:textSize="14sp" />
 
                 <Button
+                    android:id="@+id/main_retry_button"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_small"
+                    android:text="@string/main_retry_button" />
+
+                <Button
                     android:id="@+id/learning_profile_button"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -198,6 +205,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_small"
                 android:text="@string/device_link_button" />
+
+            <Button
+                android:id="@+id/settings_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_small"
+                android:text="@string/settings_button" />
 
             <Button
                 android:id="@+id/sign_out_button"

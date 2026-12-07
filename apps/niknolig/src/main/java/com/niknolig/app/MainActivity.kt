@@ -51,6 +51,12 @@ class MainActivity : Activity() {
             startActivity(Intent(this, DeviceLinkActivity::class.java))
         }
 
+        findViewById<Button>(R.id.settings_button).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+
+        findViewById<Button>(R.id.main_retry_button).setOnClickListener { refreshStatus() }
+
         findViewById<Button>(R.id.sign_out_button).setOnClickListener {
             it.isEnabled = false
             Thread({
@@ -76,12 +82,15 @@ class MainActivity : Activity() {
     }
 
     private fun refreshStatus() {
+        val retry = findViewById<Button>(R.id.main_retry_button)
+        retry.isEnabled = false
         Thread({
             val state = SystemState.probe(applicationContext)
             val diagnosis = DeviceLinkProfile.statusReport(applicationContext)?.second
             val profile = AccountSession.token()?.let { AccountSession.signIn().profile(it) }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
+                retry.isEnabled = true
                 findViewById<TextView>(R.id.system_status_text).text = state.headline(this)
                 findViewById<TextView>(R.id.account_profile_text).text = when {
                     profile == null -> getString(R.string.account_profile_unavailable)
