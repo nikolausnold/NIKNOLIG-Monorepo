@@ -235,6 +235,7 @@ internal object AccountSession {
             }
         }
         LocalMessaging.clear(context)
+        runCatching { MemoryConsentStore(context).clear() }
         if (previous != null) signIn().signOut(previous)
     }
 

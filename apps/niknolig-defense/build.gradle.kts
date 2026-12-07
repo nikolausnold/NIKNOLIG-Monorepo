@@ -73,13 +73,34 @@ fun optionalSetting(property: String, environment: String): String =
 
 val accountAuthUrl = optionalSetting("niknoligDefenseAccountAuthUrl", "NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL")
 val accountAuthKey = optionalSetting("niknoligDefenseAccountAuthKey", "NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY")
-require(accountAuthUrl.isEmpty() || accountAuthUrl.startsWith("https://")) {
-    "Account auth URL must be an HTTPS origin."
+val requireAuthConfig = optionalSetting("niknoligRequireAuthConfig", "NIKNOLIG_REQUIRE_AUTH_CONFIG") == "true"
+
+/** Only the public client key of this app's own Supabase project may be embedded; administrative keys never. */
+fun validatePublicAuthConfig(url: String, key: String) {
+    require(url.isEmpty() == key.isEmpty()) {
+        "Account auth URL and key must be set together from the same project."
+    }
+    if (url.isEmpty()) return
+    val uri = runCatching { URI(url) }.getOrNull() ?: error("Account auth URL must be an absolute HTTPS origin.")
+    val host = uri.host?.lowercase()?.trimEnd('.')
+    require(uri.scheme.equals("https", ignoreCase = true) && host != null && host.endsWith(".supabase.co") &&
+        uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
+        uri.path in listOf("", "/") && uri.port == -1
+    ) { "Account auth URL must be the https://<project>.supabase.co origin without credentials, path, query or fragment." }
+    require(key.none { it == '"' || it == '\\' || it.isWhitespace() || it.isISOControl() }) { "Invalid account auth key." }
+    val publicKey = key.startsWith("sb_publishable_") || run {
+        val parts = key.split('.')
+        parts.size == 3 && runCatching {
+            val claims = String(java.util.Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8)
+            Regex("\"role\"\\s*:\\s*\"([^\"]+)\"").find(claims)?.groupValues?.get(1) == "anon"
+        }.getOrDefault(false)
+    }
+    require(publicKey) {
+        "Account auth key must be the public Supabase anon/publishable key; secret, service-role and provider keys must never be embedded."
+    }
 }
-require(accountAuthUrl.isEmpty() == accountAuthKey.isEmpty()) {
-    "Account auth URL and key must be set together from the same project."
-}
-require(!accountAuthKey.contains('"') && !accountAuthKey.contains('\\')) { "Invalid account auth key." }
+
+validatePublicAuthConfig(accountAuthUrl, accountAuthKey)
 
 val playProductId = optionalSetting("niknoligDefensePlayProductId", "NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID")
     .ifEmpty { "defense_unlock" }
@@ -163,9 +184,23 @@ val verifyReleaseBackendUrl = tasks.register("verifyReleaseBackendUrl") {
     }
 }
 
+// Release builds always need the account service; CI sets NIKNOLIG_REQUIRE_AUTH_CONFIG=true so debug APKs do too.
+val verifyAuthConfig = tasks.register("verifyAuthConfig") {
+    val configured = accountAuthUrl.isNotEmpty() && accountAuthKey.isNotEmpty()
+    doLast {
+        require(configured) {
+            "Missing account configuration: set NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL and NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY to this app's public Supabase URL and anon key; the APK would otherwise be unusable."
+        }
+    }
+}
+
 tasks.configureEach {
     if (name in setOf("preReleaseBuild", "assembleRelease", "bundleRelease", "installRelease")) {
         dependsOn(verifyReleaseBackendUrl)
+        dependsOn(verifyAuthConfig)
+    }
+    if (requireAuthConfig && name == "preDebugBuild") {
+        dependsOn(verifyAuthConfig)
     }
 }
 

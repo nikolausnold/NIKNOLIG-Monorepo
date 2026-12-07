@@ -18,8 +18,22 @@ class HttpsTransport(
         require(origin.startsWith("https://", ignoreCase = true)) { "Backend URL must use HTTPS" }
     }
 
-    override fun request(method: String, path: String, bearer: String?, body: Map<String, Any?>?): TransportResponse {
+    override fun request(method: String, path: String, bearer: String?, body: Map<String, Any?>?): TransportResponse =
+        request(method, path, bearer, body, emptyMap())
+
+    override fun request(
+        method: String,
+        path: String,
+        bearer: String?,
+        body: Map<String, Any?>?,
+        headers: Map<String, String>,
+    ): TransportResponse {
         require(path.startsWith("/v1/")) { "Unexpected path" }
+        headers.forEach { (name, value) ->
+            require(name.matches(HEADER_NAME) && value.length <= 256 && value.all { it in ' '..'~' }) {
+                "Invalid request header"
+            }
+        }
         var connection: HttpsURLConnection? = null
         try {
             connection = openConnection(URL(origin + path))
@@ -30,6 +44,7 @@ class HttpsTransport(
             connection.useCaches = false
             connection.setRequestProperty("Accept", "application/json")
             if (bearer != null) connection.setRequestProperty("Authorization", "Bearer $bearer")
+            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             if (body != null) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
@@ -64,5 +79,6 @@ class HttpsTransport(
 
     private companion object {
         const val MAX_RESPONSE_BYTES = 65_536
+        val HEADER_NAME = Regex("X-[A-Za-z0-9-]{1,48}")
     }
 }

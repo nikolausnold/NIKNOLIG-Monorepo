@@ -24,10 +24,10 @@ class LearningProfileActivity : Activity() {
     private lateinit var sessionSummaryInput: EditText
     private lateinit var sessionSummaryStatus: TextView
     private var isResettingLearningProfile = false
+    private lateinit var memorySection: MemorySection
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!requireAccountSession()) return
         setContentView(R.layout.activity_learning_profile)
 
         learningEnabledSwitch = findViewById(R.id.learning_enabled_switch)
@@ -81,11 +81,12 @@ class LearningProfileActivity : Activity() {
 
         updateResponsePreview(responseStyleGroup.checkedRadioButtonId)
         updateLearningControls()
+        memorySection = MemorySection(this, findViewById(R.id.memory_card))
     }
 
     override fun onResume() {
         super.onResume()
-        if (!requireAccountSession()) return
+        memorySection.refresh()
     }
 
     private fun updateLearningControls() {

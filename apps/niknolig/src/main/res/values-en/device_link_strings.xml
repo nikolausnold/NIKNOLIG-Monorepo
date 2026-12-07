@@ -86,7 +86,7 @@
     <string name="account_signed_out">Signed out. The session was cleared from this device.</string>
     <string name="login_restoring">Restoring session …</string>
     <string name="login_session_expired">Your session has expired. Please sign in again.</string>
-    <string name="login_offline_tasks">Open local tasks offline</string>
+    <string name="login_offline_tasks">Continue without an account (offline features)</string>
     <string name="login_create_account">Create new account</string>
     <string name="login_back_to_signin">Back to sign in</string>
     <string name="login_forgot_password">Forgot password</string>
@@ -222,4 +222,28 @@
     <string name="device_link_message_send_button">Write message</string>
     <string name="device_link_alerts_grant_button">Allow messages for 24 hours</string>
     <string name="device_link_send_notice_invalid">The notice is empty or too long.</string>
+    <string name="main_sign_in_button">Sign in</string>
+    <string name="main_sign_in_required">This feature needs an account. Please sign in.</string>
+    <string name="main_offline_mode">Offline mode: you are not signed in. Local features are available.</string>
+    <string name="memory_heading">AI memory</string>
+    <string name="memory_description">Optional: facts you save here are stored on the server and used for AI answers. Only with your explicit consent; deletable at any time.</string>
+    <string name="memory_input_hint">Save a fact (max. 500 characters)</string>
+    <string name="memory_save_button">Save</string>
+    <string name="memory_delete_button">Delete</string>
+    <string name="memory_clear_button">Delete all memory</string>
+    <string name="memory_clear_title">Delete memory?</string>
+    <string name="memory_clear_message">All saved entries are permanently deleted on the server.</string>
+    <string name="memory_grant_button">Consent</string>
+    <string name="memory_grant_title">Enable AI memory?</string>
+    <string name="memory_grant_message">Saved facts are stored on the server and passed to AI requests as context. You can withdraw consent at any time.</string>
+    <string name="memory_withdraw_button">Withdraw consent</string>
+    <string name="memory_withdraw_title">Withdraw consent?</string>
+    <string name="memory_withdraw_message">All saved entries are deleted in the process.</string>
+    <string name="memory_consent_on">AI memory is on.</string>
+    <string name="memory_consent_off">AI memory is off.</string>
+    <string name="memory_receipt_missing">Consent is not present on this device. Please consent again.</string>
+    <string name="memory_sign_in_required">Sign in to use AI memory.</string>
+    <string name="memory_limit_reached">Memory is full. Please delete entries.</string>
+    <string name="memory_offline">Server unreachable.</string>
+    <string name="memory_unavailable">AI memory is currently unavailable.</string>
 </resources>

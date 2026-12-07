@@ -109,7 +109,7 @@ class LoginActivity : Activity() {
         }
         val offlineTasks = Button(this).apply {
             setText(R.string.login_offline_tasks)
-            setOnClickListener { startActivity(Intent(this@LoginActivity, TasksActivity::class.java)) }
+            setOnClickListener { openMain() }
         }
         progress = ProgressBar(this).apply { isIndeterminate = true }
         status = TextView(this).apply {
@@ -172,14 +172,10 @@ class LoginActivity : Activity() {
                 .getOrDefault(BackendHealthResult.NetworkError)
             val authConfigured = BuildConfig.ACCOUNT_AUTH_URL.startsWith("https://", ignoreCase = true) &&
                 BuildConfig.ACCOUNT_AUTH_KEY.isNotBlank()
-            val headline = getString(
-                when {
-                    !authConfigured -> R.string.status_account_not_configured
-                    health is BackendHealthResult.Ready -> R.string.status_backend_ok
-                    health is BackendHealthResult.NotConfigured -> R.string.status_backend_not_configured
-                    else -> R.string.status_backend_down
-                },
-            )
+            val headline = listOfNotNull(
+                health.statusLine(this),
+                getString(R.string.status_account_not_configured).takeIf { !authConfigured },
+            ).joinToString("\n")
             runOnUiThread {
                 if (isFinishing || isDestroyed || probe != serverProbeId) return@runOnUiThread
                 serverStatus.text = headline
@@ -291,7 +287,14 @@ class LoginActivity : Activity() {
 
     private fun openMain() {
         if (isFinishing || isDestroyed) return
-        startActivity(Intent(this, MainActivity::class.java))
+        if (!intent.getBooleanExtra(EXTRA_RETURN_TO_CALLER, false)) {
+            startActivity(Intent(this, MainActivity::class.java))
+        }
         finish()
+    }
+
+    companion object {
+        /** Set when the main screen opened this sign-in; finishing returns there instead of stacking a second main screen. */
+        const val EXTRA_RETURN_TO_CALLER = "return_to_caller"
     }
 }

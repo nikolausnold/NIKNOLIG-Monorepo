@@ -58,7 +58,6 @@ class DeviceStatusActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!requireAccountSession()) return
         setContentView(R.layout.activity_device_status)
         networkStatus = findViewById(R.id.device_network_status)
         lastConnection = findViewById(R.id.device_last_connection)
@@ -95,7 +94,6 @@ class DeviceStatusActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!requireAccountSession()) return
         if (::lastConnection.isInitialized) {
             showLastSuccess()
             log.addListener(logListener)

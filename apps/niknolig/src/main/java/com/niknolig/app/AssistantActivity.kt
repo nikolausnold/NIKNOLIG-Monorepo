@@ -34,7 +34,6 @@ class AssistantActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!requireAccountSession()) return
         setContentView(R.layout.activity_assistant)
 
         findViewById<Button>(R.id.assistant_close_button).setOnClickListener { finish() }
@@ -108,7 +107,6 @@ class AssistantActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!requireAccountSession()) return
         if (::taskStore.isInitialized) {
             tasks = taskStore.load()
             renderTasks()
@@ -153,6 +151,7 @@ class AssistantActivity : Activity() {
                 BackendAnalysisAdapter(
                     HttpsTransport(BuildConfig.BACKEND_BASE_URL),
                     DeviceLinkProfile.APP_AREA,
+                    memoryConsent = { MemoryConsentStore(applicationContext).load() },
                 ) { AccountSession.token() }.analyze(request)
             }.getOrElse { AnalysisOutcome.Failure(AnalysisFailure.PROVIDER_UNAVAILABLE) }
             runOnUiThread {

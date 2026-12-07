@@ -43,6 +43,18 @@ class DeviceLinkNetworkException(val timedOut: Boolean, cause: Throwable? = null
 interface DeviceLinkTransport {
     /** Implementations must throw [DeviceLinkNetworkException] for failures without an HTTP response. */
     fun request(method: String, path: String, bearer: String?, body: Map<String, Any?>?): TransportResponse
+
+    /** Variant with extra request headers; a transport that cannot send them must refuse instead of dropping them. */
+    fun request(
+        method: String,
+        path: String,
+        bearer: String?,
+        body: Map<String, Any?>?,
+        headers: Map<String, String>,
+    ): TransportResponse {
+        if (headers.isEmpty()) return request(method, path, bearer, body)
+        throw UnsupportedOperationException("Transport does not support request headers")
+    }
 }
 
 data class DeviceSession(val accessToken: String, val refreshToken: String)

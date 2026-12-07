@@ -14,7 +14,6 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!requireAccountSession()) return
         setContentView(R.layout.activity_main)
 
         findViewById<Button>(R.id.support_contact_button).setOnClickListener {
@@ -50,7 +49,7 @@ class MainActivity : Activity() {
         }
 
         findViewById<Button>(R.id.chat_button).setOnClickListener {
-            startActivity(Intent(this, ChatActivity::class.java))
+            openProtected(ChatActivity::class.java)
         }
 
         findViewById<Button>(R.id.security_dashboard_button).setOnClickListener {
@@ -58,23 +57,23 @@ class MainActivity : Activity() {
         }
 
         findViewById<Button>(R.id.device_link_button).setOnClickListener {
-            startActivity(Intent(this, DeviceLinkActivity::class.java))
+            openProtected(DeviceLinkActivity::class.java)
         }
 
         findViewById<Button>(R.id.defense_access_button).setOnClickListener {
-            startActivity(Intent(this, EntitlementActivity::class.java))
+            openProtected(EntitlementActivity::class.java)
         }
 
         findViewById<Button>(R.id.settings_button).setOnClickListener {
-            startActivity(Intent(this, SettingsActivity::class.java))
+            openProtected(SettingsActivity::class.java)
         }
 
         findViewById<Button>(R.id.messages_button).setOnClickListener {
-            startActivity(Intent(this, MessagesActivity::class.java))
+            openProtected(MessagesActivity::class.java)
         }
 
         findViewById<Button>(R.id.notifications_button).setOnClickListener {
-            startActivity(Intent(this, NotificationsActivity::class.java))
+            openProtected(NotificationsActivity::class.java)
         }
 
         findViewById<Button>(R.id.main_retry_button).setOnClickListener {
@@ -83,6 +82,10 @@ class MainActivity : Activity() {
         }
 
         findViewById<Button>(R.id.sign_out_button).setOnClickListener {
+            if (AccountSession.token() == null) {
+                openSignIn()
+                return@setOnClickListener
+            }
             it.isEnabled = false
             Thread({
                 AccountSession.end(applicationContext)
@@ -96,8 +99,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!requireAccountSession()) return
-        // Every feature behind this screen requires a signed-in session.
+        // Local features work without an account; protected ones ask for a session when opened.
+        findViewById<Button>(R.id.sign_out_button).setText(
+            if (AccountSession.token() != null) R.string.account_sign_out_button else R.string.main_sign_in_button,
+        )
         refreshStatus()
         showUnread()
         syncMessages()
@@ -122,6 +127,20 @@ class MainActivity : Activity() {
             if (unread > 0) getString(R.string.notifications_open_button_unread, unread) else getString(R.string.notifications_open_button)
     }
 
+    /** Opens a feature that needs the account; without a session the sign-in opens first and returns here. */
+    private fun openProtected(screen: Class<*>) {
+        if (AccountSession.token() != null) {
+            startActivity(Intent(this, screen))
+        } else {
+            Toast.makeText(this, R.string.main_sign_in_required, Toast.LENGTH_LONG).show()
+            openSignIn()
+        }
+    }
+
+    private fun openSignIn() {
+        startActivity(Intent(this, LoginActivity::class.java).putExtra(LoginActivity.EXTRA_RETURN_TO_CALLER, true))
+    }
+
     private fun openLogin() {
         startActivity(Intent(this, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
@@ -133,13 +152,15 @@ class MainActivity : Activity() {
         Thread({
             val state = SystemState.probe(applicationContext)
             val diagnosis = DeviceLinkProfile.statusReport(applicationContext)?.second
-            val profile = AccountSession.token()?.let { AccountSession.signIn().profile(it) }
+            val token = AccountSession.token()
+            val profile = token?.let { AccountSession.signIn().profile(it) }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 retry.isEnabled = true
-                if (profile == null) statusRetry.schedule() else statusRetry.succeeded()
+                if (token != null && profile == null) statusRetry.schedule() else statusRetry.succeeded()
                 findViewById<TextView>(R.id.system_status_text).text = state.headline(this)
                 findViewById<TextView>(R.id.account_profile_text).text = when {
+                    token == null -> getString(R.string.main_offline_mode)
                     profile == null -> getString(R.string.account_profile_unavailable)
                     profile.emailVerified -> getString(R.string.account_profile_signed_in_as, profile.email)
                     else -> getString(R.string.account_profile_signed_in_as, profile.email) +

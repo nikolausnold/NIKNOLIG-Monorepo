@@ -29,7 +29,6 @@ class SecurityActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!requireAccountSession()) return
         setContentView(R.layout.activity_security)
         content = findViewById(R.id.security_content)
         findViewById<Button>(R.id.security_close_button).setOnClickListener { finish() }
@@ -47,7 +46,6 @@ class SecurityActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!requireAccountSession()) return
         connectionPreferences.registerOnSharedPreferenceChangeListener(connectionListener)
         log.addListener(logListener)
         render()

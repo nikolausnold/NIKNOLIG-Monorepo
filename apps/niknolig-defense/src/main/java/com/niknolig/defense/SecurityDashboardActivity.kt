@@ -38,7 +38,6 @@ class SecurityDashboardActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!requireAccountSession()) return
         setContentView(R.layout.activity_security_dashboard)
         factsView = findViewById(R.id.security_facts)
         findingsView = findViewById(R.id.security_findings)
@@ -89,7 +88,6 @@ class SecurityDashboardActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (!requireAccountSession()) return
         isStarted = true
         if (!isClearingEvents) {
             showEvents(eventStore.events())

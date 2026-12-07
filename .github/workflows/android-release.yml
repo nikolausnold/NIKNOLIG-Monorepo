@@ -283,6 +283,21 @@ jobs:
           printf 'NIKNOLIG_RELEASE_STORE_FILE=%s\n' "$keystore_dir/niknolig-release.p12" >> "$GITHUB_ENV"
           printf 'NIKNOLIG_DEFENSE_RELEASE_STORE_FILE=%s\n' "$keystore_dir/niknolig-defense-release.p12" >> "$GITHUB_ENV"
 
+      - name: Require distinct production account projects
+        shell: bash
+        env:
+          NIKNOLIG_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL }}
+        run: |
+          set -euo pipefail
+          for name in NIKNOLIG_ACCOUNT_AUTH_URL NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL; do
+            [[ -n "${!name}" ]] || { echo "::error::Missing production configuration: $name"; exit 1; }
+          done
+          if [[ "$NIKNOLIG_ACCOUNT_AUTH_URL" == "$NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL" ]]; then
+            echo "::error::NIKNOLIG and NIKNOLIG Defense must use separate Supabase projects."
+            exit 1
+          fi
+
       - name: Assemble both signed release APKs and store bundles
         shell: bash
         env:
@@ -292,9 +307,9 @@ jobs:
           # enabled by default in both apps; NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED=false closes it for NIKNOLIG.
           NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED: ${{ vars.NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED }}
           NIKNOLIG_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
-          NIKNOLIG_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_ACCOUNT_AUTH_KEY: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
           NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL }}
-          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY }}
           NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID: ${{ vars.NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID }}
           NIKNOLIG_RELEASE_STORE_PASSWORD: ${{ secrets.NIKNOLIG_RELEASE_STORE_PASSWORD }}
           NIKNOLIG_RELEASE_KEY_ALIAS: niknolig
