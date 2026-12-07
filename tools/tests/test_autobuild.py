@@ -145,6 +145,59 @@ class AutobuildTests(unittest.TestCase):
                             ],
                         )
 
+    def test_release_url_validation_retries_only_kotlin_plugin_resolution(self):
+        workflow = (ROOT / ".github/workflows/android-release.yml").read_text()
+        validation = workflow.split(
+            "- name: Validate approved production backend URLs", 1
+        )[1].split("- name: Verify validation results for release commit", 1)[0]
+        script = textwrap.dedent(validation.split("run: |\n", 1)[1])
+        for failure, failures, expected_status, attempts in (
+            ("plugin", 1, 0, 2),
+            ("plugin", 3, 23, 3),
+            ("other", 1, 23, 1),
+        ):
+            with self.subTest(failure=failure, failures=failures):
+                with tempfile.TemporaryDirectory(dir="/tmp", prefix=".release-retry-") as directory:
+                    workdir = Path(directory)
+                    gradlew = workdir / "gradlew"
+                    gradlew.write_text(
+                        "#!/bin/bash\n"
+                        'echo "$*" >> invocations\n'
+                        'attempt=$(wc -l < invocations)\n'
+                        'if (( attempt <= FAILURES )); then\n'
+                        '  if [[ "$FAILURE" == plugin ]]; then\n'
+                        '    echo "Plugin [id: \'org.jetbrains.kotlin.android\', version: '
+                        '\'2.4.21\', apply: false] was not found in any of the following sources:"\n'
+                        '  else\n'
+                        '    echo "Invalid production backend URL"\n'
+                        '  fi\n'
+                        '  exit 23\n'
+                        'fi\n'
+                    )
+                    gradlew.chmod(0o755)
+                    sleep = workdir / "sleep"
+                    sleep.write_text("#!/bin/bash\nexit 0\n")
+                    sleep.chmod(0o755)
+                    env = {
+                        **os.environ,
+                        "PATH": f"{workdir}:{os.environ['PATH']}",
+                        "NIKNOLIG_BACKEND_URL": "https://api.example.com",
+                        "NIKNOLIG_DEFENSE_BACKEND_URL": "https://defense.example.com",
+                        "FAILURE": failure,
+                        "FAILURES": str(failures),
+                    }
+                    result = subprocess.run(
+                        ["bash"], input=script, text=True, capture_output=True,
+                        cwd=workdir, env=env, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
+                    invocations = (workdir / "invocations").read_text().splitlines()
+                    self.assertEqual(len(invocations), attempts)
+                    self.assertNotIn("--refresh-dependencies", invocations[0])
+                    for invocation in invocations[1:]:
+                        self.assertIn("--refresh-dependencies", invocation)
+                    self.assertEqual(result.stdout.count("retrying Gradle"), attempts - 1)
+
     def test_both_apps_keep_local_versions_and_validate_update_versions(self):
         for app in ("niknolig", "niknolig-defense"):
             build = (ROOT / "apps" / app / "build.gradle.kts").read_text()
@@ -175,10 +228,94 @@ class AutobuildTests(unittest.TestCase):
         for workflow_name in ("android-build.yml", "android-release.yml"):
             workflow = (ROOT / ".github/workflows" / workflow_name).read_text()
             with self.subTest(workflow=workflow_name):
-                self.assertNotIn("python3 -m unittest", workflow)
+                self.assertNotIn("python3 -m unittest discover -s tools/tests", workflow)
                 self.assertNotIn("tools.system_updates", workflow)
         build_workflow = (ROOT / ".github/workflows/android-build.yml").read_text()
+        self.assertNotIn("python3 -m unittest", build_workflow)
         self.assertIn("./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug", build_workflow)
+
+    def test_debug_assembly_retries_only_kotlin_plugin_resolution(self):
+        workflow = (ROOT / ".github/workflows/android-build.yml").read_text()
+        assembly = workflow.split("- name: Assemble both debug APKs", 1)[1].split(
+            "- name: Run unit tests", 1
+        )[0]
+        script = textwrap.dedent(assembly.split("run: |\n", 1)[1])
+        for failure, failures, expected_status, attempts in (
+            ("plugin", 0, 0, 1),
+            ("plugin", 1, 0, 2),
+            ("plugin", 3, 0, 4),
+            ("plugin", 4, 0, 5),
+            ("plugin", 5, 23, 5),
+            ("other", 1, 23, 1),
+        ):
+            with self.subTest(failure=failure, failures=failures):
+                with tempfile.TemporaryDirectory(dir="/tmp", prefix=".debug-retry-") as directory:
+                    workdir = Path(directory)
+                    gradlew = workdir / "gradlew"
+                    gradlew.write_text(
+                        "#!/bin/bash\n"
+                        'echo "$*" >> invocations\n'
+                        'attempt=$(wc -l < invocations)\n'
+                        'if (( attempt <= FAILURES )); then\n'
+                        '  if [[ "$FAILURE" == plugin ]]; then\n'
+                        '    echo "Plugin [id: \'org.jetbrains.kotlin.android\', version: '
+                        '\'2.4.21\', apply: false] was not found in any of the following sources:"\n'
+                        '  else\n'
+                        '    echo "Compilation failed"\n'
+                        '  fi\n'
+                        '  exit 23\n'
+                        'fi\n'
+                    )
+                    gradlew.chmod(0o755)
+                    sleep = workdir / "sleep"
+                    sleep.write_text("#!/bin/bash\nexit 0\n")
+                    sleep.chmod(0o755)
+                    env = {
+                        **os.environ,
+                        "PATH": f"{workdir}:{os.environ['PATH']}",
+                        "FAILURE": failure,
+                        "FAILURES": str(failures),
+                    }
+                    result = subprocess.run(
+                        ["bash", "-e"], input=script, text=True, capture_output=True,
+                        cwd=workdir, env=env, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, expected_status, result.stdout + result.stderr)
+                    invocations = (workdir / "invocations").read_text().splitlines()
+                    self.assertEqual(len(invocations), attempts)
+                    command = ":niknolig:assembleDebug :niknolig-defense:assembleDebug --no-daemon"
+                    self.assertEqual(invocations[0], command)
+                    for invocation in invocations[1:]:
+                        self.assertEqual(invocation, f"{command} --refresh-dependencies")
+                    self.assertEqual(result.stdout.count("retrying Gradle"), attempts - 1)
+
+    def test_android_emulator_disables_keyguard_before_smoke_tests(self):
+        workflow = (ROOT / ".github/workflows/android-build.yml").read_text()
+        emulator_setup = workflow.split("- name: Start Android 17 emulator", 1)[1].split(
+            "- name: Install both apps and exercise Android 17 flows", 1
+        )[0]
+        self.assertIn("adb shell locksettings set-disabled true", emulator_setup)
+
+    def test_android_smoke_apks_are_built_before_starting_the_emulator(self):
+        workflow = (ROOT / ".github/workflows/android-build.yml").read_text()
+        build = workflow.index("- name: Build smoke APKs")
+        emulator = workflow.index("- name: Start Android 17 emulator")
+        smoke = workflow.index("- name: Install both apps and exercise Android 17 flows")
+
+        self.assertLess(build, emulator)
+        self.assertLess(emulator, smoke)
+
+    def test_manual_release_installs_backend_dependencies_before_regression_tests(self):
+        workflow = (ROOT / ".github/workflows/android-release.yml").read_text()
+        install = workflow.index("- name: Install backend test dependencies")
+        tests = workflow.index("- name: Run contract regression tests for manual builds")
+        signing = workflow.index("- name: Validate and stage release keystores")
+        self.assertLess(install, tests)
+        self.assertLess(tests, signing)
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", workflow[install:tests])
+        self.assertIn("pip install --user -r backend/requirements-test.txt", workflow[install:tests])
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", workflow[tests:signing])
+        self.assertIn("python3 -m unittest discover -s backend/tests", workflow[tests:signing])
 
     def test_android_client_reports_are_preserved_without_claiming_missing_test_success(self):
         workflow = (ROOT / ".github/workflows/android-build.yml").read_text()

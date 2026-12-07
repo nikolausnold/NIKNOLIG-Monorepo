@@ -1,6 +1,7 @@
 import unittest
 import json
 import copy
+import base64
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -15,17 +16,18 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 class BackendContractTests(unittest.TestCase):
-    def test_openapi_only_exposes_non_sensitive_health_operations(self):
+    def test_openapi_exposes_health_and_configured_authentication_operations(self):
         contract = (BACKEND / "openapi.yaml").read_text(encoding="utf-8")
         self.assertIn("openapi: 3.1.0", contract)
         self.assertIn("/health/live:", contract)
         self.assertIn("/health/ready:", contract)
+        self.assertIn("/v1/session:", contract)
         self.assertIn("security: []", contract)
         self.assertIn("AUTHENTICATION_REQUIRED", contract)
         self.assertIn("APP_AREA_MISMATCH", contract)
         self.assertIn("REPLAY_DETECTED", contract)
-        self.assertNotIn("/v1/", contract)
-        self.assertIn("specified or implemented", contract)
+        self.assertIn("JWT is verified against the configured Supabase JWKS", contract)
+        self.assertIn("no operational app, device, profile", contract)
 
     def test_migration_separates_app_domains_and_does_not_store_private_keys(self):
         migration = (BACKEND / "migrations/001_initial_contract.sql").read_text(
@@ -44,11 +46,11 @@ class BackendContractTests(unittest.TestCase):
     def test_compose_is_loopback_only_and_requires_local_password(self):
         compose = (BACKEND / "compose.yaml").read_text(encoding="utf-8")
         self.assertIn("127.0.0.1:${POSTGRES_PORT:-54329}:5432", compose)
+        self.assertNotIn("  api:", compose)
         self.assertIn("${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD", compose)
         self.assertIn("internal: true", compose)
         self.assertIn("pg_isready", compose)
         self.assertNotIn("0.0.0.0:", compose)
-        self.assertNotIn("api:", compose)
 
     def test_example_configuration_contains_no_password_value(self):
         example = (BACKEND / ".env.example").read_text(encoding="utf-8")
@@ -125,6 +127,45 @@ class BackendContractTests(unittest.TestCase):
         self.assertNotIn("payload", schema["properties"])
         self.assertNotIn("notes", schema["properties"])
 
+    def test_device_link_message_contract_is_bounded_and_fails_closed(self):
+        schema = json.loads(
+            (BACKEND / "contracts/device-link-message-v1.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual("1.0", schema["properties"]["contractVersion"]["const"])
+        self.assertEqual(
+            {"consent.accepted", "session.heartbeat", "session.revoke"},
+            set(schema["properties"]["eventType"]["enum"]),
+        )
+        self.assertEqual(
+            {"niknolig", "niknolig-defense"},
+            set(schema["properties"]["senderAppArea"]["enum"]),
+        )
+        self.assertNotIn("payload", schema["properties"])
+        self.assertIn("signature", schema["required"])
+        self.assertIn("nonce", schema["required"])
+
+    @unittest.skipIf(Draft202012Validator is None, "jsonschema is optional")
+    def test_device_link_signature_size_boundary(self):
+        schema = json.loads(
+            (BACKEND / "contracts/device-link-message-v1.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        validator = Draft202012Validator(schema["properties"]["signature"])
+        for size, accepted in (
+            (31, False), (32, True), (33, True), (34, True), (512, True), (513, False)
+        ):
+            signature = base64.urlsafe_b64encode(bytes(size)).rstrip(b"=").decode("ascii")
+            with self.subTest(signature_bytes=size):
+                self.assertEqual(accepted, validator.is_valid(signature))
+        for length in (45, 49, 681):
+            with self.subTest(encoded_length=length):
+                self.assertFalse(validator.is_valid("A" * length))
+        self.assertFalse(validator.is_valid("A" * 44 + "\n"))
+
     def test_sensor_and_device_plan_keeps_p0_and_app_boundaries(self):
         plan = (
             BACKEND.parent / "docs/electro-engel-multidevice-sensors.md"
@@ -149,7 +190,9 @@ class BackendContractTests(unittest.TestCase):
         self.assertIn('implementation(project(":electro-engel-core"))', niknolig_build)
         self.assertIn('implementation(project(":support-core"))', niknolig_build)
         self.assertIn('implementation(project(":support-core"))', defense_build)
-        self.assertNotIn('project(":electro-engel-core")', defense_build)
+        self.assertIn('implementation(project(":electro-engel-core"))', defense_build)
+        self.assertNotIn('implementation(project(":niknolig-defense"))', niknolig_build)
+        self.assertNotIn('implementation(project(":niknolig"))', defense_build)
 
         core = root / "modules/electro-engel/core"
         core_source = (
@@ -447,11 +490,26 @@ class BackendContractTests(unittest.TestCase):
                 "unit": "m",
             },
         }
+        link_message = {
+            "contractVersion": "1.0",
+            "messageId": "00000000-0000-4000-8000-000000000011",
+            "sessionId": "00000000-0000-4000-8000-000000000012",
+            "senderInstallationId": "00000000-0000-4000-8000-000000000013",
+            "senderAppArea": "niknolig",
+            "recipientAppArea": "niknolig-defense",
+            "sequence": 1,
+            "eventType": "session.heartbeat",
+            "issuedAt": "2026-10-16T00:00:00Z",
+            "expiresAt": "2026-10-16T00:01:00Z",
+            "nonce": "A" * 22,
+            "signature": "B" * 86,
+        }
         valid_instances = {
             "device-consent-v1": consent,
             "consent-audit-event-v1": event,
             "sensor-capability-v1": capability,
             "sensor-summary-v1": summary,
+            "device-link-message-v1": link_message,
         }
         invalid_instances = {
             "device-consent-v1": [
@@ -478,6 +536,13 @@ class BackendContractTests(unittest.TestCase):
                 {key: value for key, value in summary.items() if key != "consentId"},
                 {**summary, "dataClass": "derived_environment_summary"},
                 {**summary, "rawImage": "base64-data"},
+            ],
+            "device-link-message-v1": [
+                {**link_message, "contractVersion": "2.0"},
+                {**link_message, "sequence": 0},
+                {**link_message, "eventType": "device.unlock"},
+                {**link_message, "extra": "not allowed"},
+                {key: value for key, value in link_message.items() if key != "signature"},
             ],
         }
         for name, instance in valid_instances.items():

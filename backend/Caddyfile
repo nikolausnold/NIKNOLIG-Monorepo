@@ -43,6 +43,33 @@ https://{$BACKEND_HOSTNAME} {
 			}
 		}
 	}
+	@device_api path /v1/devices /v1/devices/* /v1/sessions /v1/sessions/* /v1/pairings /v1/pairings/* /v1/links /v1/links/* /v1/grants/* /v1/status /v1/events
+	handle @device_api {
+		reverse_proxy api:8000 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 10s
+			}
+		}
+	}
+	@entitlements path /v1/entitlements/defense /v1/entitlements/defense/trial /v1/entitlements/defense/hardship /v1/entitlements/defense/purchase
+	handle @entitlements {
+		reverse_proxy api:8000 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 20s
+			}
+		}
+	}
+	@memory path /v1/memory /v1/memory/* /v1/ai/memory-assist
+	handle @memory {
+		reverse_proxy api:8000 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 20s
+			}
+		}
+	}
 	handle {
 		respond 404
 	}

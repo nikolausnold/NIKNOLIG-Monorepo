@@ -11,6 +11,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":device-link-core"))
     testImplementation("junit:junit:4.13.2")
 }
 
