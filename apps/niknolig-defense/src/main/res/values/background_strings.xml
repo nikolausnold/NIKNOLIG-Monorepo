@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_background_button">Hintergrundaktivität und Push</string>
+
+    <string name="channel_security_name">Sicherheitswarnungen</string>
+    <string name="channel_security_description">Warnungen zu Sicherheitsproblemen dieses Geräts und Ihres Kontos.</string>
+    <string name="channel_activity_name">Geräteaktivität</string>
+    <string name="channel_activity_description">Neue Nachrichten und Ereignisse Ihrer verbundenen Geräte.</string>
+    <string name="notif_security_title">Sicherheitswarnung</string>
+    <string name="notif_security_count">%d neue Sicherheitsereignisse. Zum Ansehen öffnen.</string>
+    <string name="notif_activity_title">Neue Aktivität</string>
+    <string name="notif_activity_count">%d neue Ereignisse Ihrer Geräte.</string>
+    <string name="notif_message_title">Neue Nachricht</string>
+    <string name="notif_message_count">%d neue Nachrichten von verbundenen Geräten.</string>
+    <string name="notif_local_security_title">Sicherheitsprüfung dieses Geräts</string>
+    <string name="notif_local_security_count">%d neue Sicherheitsprobleme gefunden. Zum Ansehen öffnen.</string>
+    <string name="notif_public_text">Neue Mitteilung. Nach dem Entsperren ansehen.</string>
+
+    <string name="background_heading">Hintergrundaktivität und Push</string>
+    <string name="background_firebase_heading">Firebase-Konfiguration</string>
+    <string name="background_firebase_ok">Firebase ist für diese App konfiguriert.</string>
+    <string name="background_firebase_missing">Push ist nicht verfügbar: Diese Version enthält keine vollständige Firebase-Konfiguration. Es fehlt: %s.</string>
+    <string name="background_notifications_heading">Benachrichtigungen</string>
+    <string name="background_notifications_on">Benachrichtigungen sind erlaubt.</string>
+    <string name="background_notifications_permission_needed">Die Berechtigung für Benachrichtigungen fehlt. Ohne sie zeigt Android keine Warnungen an, solange die App geschlossen ist.</string>
+    <string name="background_notifications_off">Benachrichtigungen sind in den Systemeinstellungen ausgeschaltet. Warnungen erscheinen so nicht.</string>
+    <string name="background_notifications_allow">Benachrichtigungen erlauben</string>
+    <string name="background_push_heading">Push-Benachrichtigungen</string>
+    <string name="background_push_switch">Push-Benachrichtigungen verwenden</string>
+    <string name="background_sync_heading">Hintergrundsynchronisation</string>
+    <string name="background_sync_switch">Regelmäßig im Hintergrund synchronisieren</string>
+    <string name="background_sync_now">Jetzt synchronisieren</string>
+    <string name="background_last_sync">Letzte erfolgreiche Synchronisation: %s</string>
+    <string name="background_never_synced">Noch nicht erfolgreich synchronisiert.</string>
+    <string name="background_security_heading">Sicherheitsprüfung im Hintergrund</string>
+    <string name="background_security_switch">Dieses Gerät regelmäßig prüfen und warnen</string>
+    <string name="background_limits_heading">Grenzen von Android</string>
+    <string name="background_limits_text">Android entscheidet über den Zeitpunkt von Hintergrundarbeit; sie läuft nur ungefähr stündlich und mit Netzverbindung. Ein erzwungenes Beenden der App in den Systemeinstellungen stoppt alle Hintergrundaufgaben und Push, bis Sie die App wieder öffnen. Energiesparmodi mancher Hersteller können Meldungen verzögern. Diese App fordert keine Ausnahme von der Akkuoptimierung an.</string>
+    <string name="background_app_settings">App-Einstellungen von Android öffnen</string>
+
+    <string name="status_gate_closed">Gesperrt: Die Gerätekopplung ist bis zur Freigabe der Sicherheitsprüfung (SecurityChain-P0) nicht aktiv. Es werden keine Geräteverbindungen aufgebaut.</string>
+    <string name="status_unsupported_android">Nicht verfügbar: Die Gerätekopplung braucht Android 13 oder neuer. Lokale Warnungen funktionieren weiterhin.</string>
+    <string name="status_not_registered">Dieses Gerät ist noch nicht gekoppelt. Registrieren Sie es in der Gerätekopplung.</string>
+    <string name="status_offline">Keine Verbindung zum Server. Android versucht es automatisch erneut, sobald ein Netz verfügbar ist.</string>
+    <string name="status_failed">Fehlgeschlagen. Der nächste Versuch erfolgt automatisch.</string>
+    <string name="push_status_unknown">Noch nicht geprüft.</string>
+    <string name="push_status_not_configured">Push ist nicht eingerichtet, weil die Firebase-Konfiguration fehlt.</string>
+    <string name="push_status_disabled">Push ist ausgeschaltet; die Registrierung wurde beim Server entfernt.</string>
+    <string name="push_status_token_unavailable">Firebase hat kein Push-Token geliefert. Es wird erneut versucht.</string>
+    <string name="push_status_backend_unavailable">Der Server hat Push für diese App nicht eingerichtet.</string>
+    <string name="push_status_registered">Push ist registriert; das Token wird automatisch aktualisiert.</string>
+    <string name="sync_status_never">Noch nicht ausgeführt.</string>
+    <string name="sync_status_ok">Zuletzt erfolgreich synchronisiert.</string>
+    <string name="sync_status_signed_out">Nicht angemeldet.</string>
+    <string name="sync_status_disabled">Hintergrundsynchronisation ist ausgeschaltet.</string>
+    <string name="security_checks_disabled">Die Sicherheitsprüfung im Hintergrund ist ausgeschaltet.</string>
+    <string name="security_checks_last">Letzte Prüfung: %s</string>
+    <string name="security_checks_pending">Noch keine Prüfung im Hintergrund durchgeführt.</string>
+</resources>

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_background_button">Background activity and push</string>
+
+    <string name="channel_security_name">Security alerts</string>
+    <string name="channel_security_description">Warnings about security events of your account and connected devices.</string>
+    <string name="channel_activity_name">Device activity</string>
+    <string name="channel_activity_description">New messages and events from your connected devices.</string>
+    <string name="notif_security_title">Security alert</string>
+    <string name="notif_security_count">%d new security events. Open to review.</string>
+    <string name="notif_activity_title">New activity</string>
+    <string name="notif_activity_count">%d new events from your devices.</string>
+    <string name="notif_message_title">New message</string>
+    <string name="notif_message_count">%d new messages from connected devices.</string>
+    <string name="notif_public_text">New notification. View after unlocking.</string>
+
+    <string name="background_heading">Background activity and push</string>
+    <string name="background_firebase_heading">Firebase configuration</string>
+    <string name="background_firebase_ok">Firebase is configured for this app.</string>
+    <string name="background_firebase_missing">Push is unavailable: this build has no complete Firebase configuration. Missing: %s.</string>
+    <string name="background_notifications_heading">Notifications</string>
+    <string name="background_notifications_on">Notifications are allowed.</string>
+    <string name="background_notifications_permission_needed">The notification permission is missing. Without it Android shows nothing while the app is closed.</string>
+    <string name="background_notifications_off">Notifications are turned off in the system settings, so nothing will appear.</string>
+    <string name="background_notifications_allow">Allow notifications</string>
+    <string name="background_push_heading">Push notifications</string>
+    <string name="background_push_switch">Use push notifications</string>
+    <string name="background_sync_heading">Background synchronisation</string>
+    <string name="background_sync_switch">Synchronise regularly in the background</string>
+    <string name="background_sync_now">Synchronise now</string>
+    <string name="background_last_sync">Last successful synchronisation: %s</string>
+    <string name="background_never_synced">Not synchronised successfully yet.</string>
+    <string name="background_limits_heading">Android limits</string>
+    <string name="background_limits_text">Android decides when background work runs; it runs roughly hourly and needs a network connection. Force-stopping the app in the system settings stops all background tasks and push until you open the app again. Battery savers of some manufacturers can delay messages. This app does not request an exemption from battery optimisation.</string>
+    <string name="background_app_settings">Open Android app settings</string>
+
+    <string name="status_gate_closed">Locked: device linking is inactive until the security review (SecurityChain-P0) is approved. No device connections are made.</string>
+    <string name="status_unsupported_android">Unavailable: device linking needs Android 13 or newer.</string>
+    <string name="status_not_registered">This device is not linked yet. Register it in device linking.</string>
+    <string name="status_offline">No connection to the server. Android retries automatically once a network is available.</string>
+    <string name="status_failed">Failed. The next attempt happens automatically.</string>
+    <string name="push_status_unknown">Not checked yet.</string>
+    <string name="push_status_not_configured">Push is not set up because the Firebase configuration is missing.</string>
+    <string name="push_status_disabled">Push is off; the registration was removed from the server.</string>
+    <string name="push_status_token_unavailable">Firebase returned no push token. Retrying.</string>
+    <string name="push_status_backend_unavailable">The server has no push set up for this app.</string>
+    <string name="push_status_registered">Push is registered; the token is refreshed automatically.</string>
+    <string name="sync_status_never">Not run yet.</string>
+    <string name="sync_status_ok">Last synchronised successfully.</string>
+    <string name="sync_status_signed_out">Not signed in.</string>
+    <string name="sync_status_disabled">Background synchronisation is off.</string>
+</resources>

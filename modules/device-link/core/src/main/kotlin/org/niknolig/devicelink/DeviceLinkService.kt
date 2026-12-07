@@ -159,6 +159,16 @@ class DeviceLinkService(
             ThisDevice(it.str("id"), it.str("displayName"), it.str("state"))
         }
 
+    /** Registers the Firebase Cloud Messaging token of this installation; the backend answers 503 when push is not configured. */
+    fun registerPushToken(token: String) {
+        require(token.length in 20..2048 && token.all { it.isLetterOrDigit() || it in "_:.-" }) { "Invalid push token" }
+        call("PUT", "/v1/devices/me/push", mapOf("token" to token), 200)
+    }
+
+    fun unregisterPushToken() {
+        call("DELETE", "/v1/devices/me/push", null, 200)
+    }
+
     /** Revokes this device on the server (all links and sessions), then forgets local state. */
     fun revokeThisDevice() {
         val id = store.deviceId() ?: return

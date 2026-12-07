@@ -290,11 +290,6 @@ class SecurityDashboardActivity : Activity() {
 
     private companion object {
         val scanExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-        val UNCERTAIN_FINDINGS = setOf(
-            SecurityFinding.SCREEN_LOCK_STATE_UNKNOWN,
-            SecurityFinding.BUILD_STATE_UNKNOWN,
-            SecurityFinding.SECURITY_PATCH_UNKNOWN,
-        )
     }
 
     private fun showEvents(events: List<SecurityEvent>) {
@@ -313,16 +308,23 @@ class SecurityDashboardActivity : Activity() {
             }
         }
     }
-
-    private fun SecurityFinding.messageResource(): Int = when (this) {
-        SecurityFinding.NO_SECURE_SCREEN_LOCK -> R.string.security_finding_no_lock
-        SecurityFinding.SCREEN_LOCK_STATE_UNKNOWN -> R.string.security_finding_lock_unknown
-        SecurityFinding.DEBUGGABLE_BUILD -> R.string.security_finding_debug_build
-        SecurityFinding.BUILD_STATE_UNKNOWN -> R.string.security_finding_build_unknown
-        SecurityFinding.SECURITY_PATCH_UNKNOWN -> R.string.security_finding_patch_unknown
-        SecurityFinding.SECURITY_PATCH_OUTDATED -> R.string.security_finding_patch_outdated
-        SecurityFinding.USB_DEBUGGING_ENABLED -> R.string.security_finding_usb_debugging
-        SecurityFinding.TEST_KEYS_BUILD -> R.string.security_finding_test_keys
-        SecurityFinding.SU_BINARY_PRESENT -> R.string.security_finding_su_binary
-    }
 }
+
+internal fun SecurityFinding.messageResource(): Int = when (this) {
+    SecurityFinding.NO_SECURE_SCREEN_LOCK -> R.string.security_finding_no_lock
+    SecurityFinding.SCREEN_LOCK_STATE_UNKNOWN -> R.string.security_finding_lock_unknown
+    SecurityFinding.DEBUGGABLE_BUILD -> R.string.security_finding_debug_build
+    SecurityFinding.BUILD_STATE_UNKNOWN -> R.string.security_finding_build_unknown
+    SecurityFinding.SECURITY_PATCH_UNKNOWN -> R.string.security_finding_patch_unknown
+    SecurityFinding.SECURITY_PATCH_OUTDATED -> R.string.security_finding_patch_outdated
+    SecurityFinding.USB_DEBUGGING_ENABLED -> R.string.security_finding_usb_debugging
+    SecurityFinding.TEST_KEYS_BUILD -> R.string.security_finding_test_keys
+    SecurityFinding.SU_BINARY_PRESENT -> R.string.security_finding_su_binary
+}
+
+/** Findings that only say a state could not be read; they are shown but never announced or reported. */
+internal val UNCERTAIN_FINDINGS = setOf(
+    SecurityFinding.SCREEN_LOCK_STATE_UNKNOWN,
+    SecurityFinding.BUILD_STATE_UNKNOWN,
+    SecurityFinding.SECURITY_PATCH_UNKNOWN,
+)
