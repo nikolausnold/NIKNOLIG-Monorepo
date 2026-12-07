@@ -32,26 +32,38 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Require production account configuration
+      - name: Check production account configuration
+        id: auth
         shell: bash
         run: |
           set -euo pipefail
           missing=0
           for name in NIKNOLIG_ACCOUNT_AUTH_URL NIKNOLIG_ACCOUNT_AUTH_KEY \
                       NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing Actions configuration for $name. Set the repository variables NIKNOLIG_PRODUCTION_AUTH_URL/_KEY and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL/_KEY (public Supabase URL and anon key only); APKs without them cannot sign in."
-              missing=1
-            fi
+            if [[ -z "${!name:-}" ]]; then missing=1; fi
           done
-          (( missing == 0 )) || exit 1
-          if [[ "$NIKNOLIG_ACCOUNT_AUTH_URL" == "$NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL" ]]; then
-            echo "::error::NIKNOLIG and NIKNOLIG Defense must use separate Supabase projects."
-            exit 1
-          fi
-          if [[ "$NIKNOLIG_ACCOUNT_AUTH_KEY" == "$NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY" ]]; then
-            echo "::error::NIKNOLIG and NIKNOLIG Defense must not share a client key."
-            exit 1
+          if (( missing == 0 )); then
+            if [[ "$NIKNOLIG_ACCOUNT_AUTH_URL" == "$NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL" ]]; then
+              echo "::error::NIKNOLIG and NIKNOLIG Defense must use separate Supabase projects."
+              exit 1
+            fi
+            if [[ "$NIKNOLIG_ACCOUNT_AUTH_KEY" == "$NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY" ]]; then
+              echo "::error::NIKNOLIG and NIKNOLIG Defense must not share a client key."
+              exit 1
+            fi
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            # Compile, unit-test and lint still run. The resulting APKs cannot sign in, so they are not published.
+            echo "::warning::Account configuration (NIKNOLIG_PRODUCTION_AUTH_URL/_KEY and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL/_KEY, public Supabase URL and anon key only) is not set; building compile-verification APKs without installable artifacts."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "NIKNOLIG_REQUIRE_AUTH_CONFIG=false"
+              echo "NIKNOLIG_ACCOUNT_AUTH_URL=https://localhost:18444"
+              echo "NIKNOLIG_ACCOUNT_AUTH_KEY=compile-check-only"
+              echo "NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL=https://localhost:18444"
+              echo "NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY=compile-check-only"
+              echo "NIKNOLIG_AUTH_EMULATOR_PROBE=true"
+            } >> "$GITHUB_ENV"
           fi
       - name: Assemble both debug APKs
         shell: bash
@@ -126,6 +138,7 @@ jobs:
           verify_apk niknolig com.niknolig.app
           verify_apk niknolig-defense com.niknolig.defense
       - name: Upload NIKNOLIG debug APK
+        if: steps.auth.outputs.configured == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: niknolig-debug-apk
@@ -134,6 +147,7 @@ jobs:
           retention-days: 7
 
       - name: Upload NIKNOLIG Defense debug APK
+        if: steps.auth.outputs.configured == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: niknolig-defense-debug-apk
@@ -218,6 +232,7 @@ jobs:
             refresh=()
             if (( attempt > 1 )); then refresh=(--refresh-dependencies); fi
             if ./gradlew :niknolig:assembleDebug :niknolig-defense:assembleDebug \
+              -PniknoligAuthEmulatorProbe=true \
               -PniknoligDebugBackendUrl=https://127.0.0.1:18443 \
               -PniknoligDefenseDebugBackendUrl=https://127.0.0.1:18443 \
               -PniknoligAccountAuthUrl=https://localhost:18444 \
