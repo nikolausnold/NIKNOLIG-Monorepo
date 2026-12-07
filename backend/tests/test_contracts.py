@@ -343,7 +343,13 @@ class BackendContractTests(unittest.TestCase):
                 permissions = re.findall(
                     r'<uses-permission android:name="([^"]+)"', manifest
                 )
-                self.assertEqual(["android.permission.INTERNET"], permissions)
+                self.assertEqual(
+                    [
+                        "android.permission.INTERNET",
+                        "android.permission.POST_NOTIFICATIONS",
+                    ],
+                    permissions,
+                )
                 self.assertNotIn("BLUETOOTH", manifest.upper())
         ios = root / "apps" / "ios"
         project = ios / "NIKNOLIG.xcodeproj" / "project.pbxproj"

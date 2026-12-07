@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 
 /** Periodic and push-triggered background synchronisation through WorkManager (Doze- and battery-friendly). */
 class SyncWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-    override fun doWork(): Result = BackgroundServices.runSync(applicationContext, runAttemptCount)
+    override fun doWork(): Result = BackgroundServices.runSync(applicationContext)
 }
 
 internal object BackgroundServices {
@@ -26,7 +26,6 @@ internal object BackgroundServices {
     private const val SYNC_NOW = "niknolig-sync-now"
     private const val SYNC_INTERVAL_MINUTES = 60L
     private const val RETRY_BACKOFF_SECONDS = 30L
-    private const val MAX_ATTEMPTS = 6
     private val syncLock = Any()
 
     private val connected = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -88,7 +87,7 @@ internal object BackgroundServices {
         BackgroundPrefs(app).clearRuntimeState()
     }
 
-    fun runSync(app: Context, attempt: Int): ListenableWorker.Result = synchronized(syncLock) {
+    fun runSync(app: Context): ListenableWorker.Result = synchronized(syncLock) {
         val prefs = BackgroundPrefs(app)
         if (!AccountSession.hasStoredSession(app)) {
             prefs.syncStatus = SyncStatus.SIGNED_OUT
@@ -112,7 +111,7 @@ internal object BackgroundServices {
                 announceNew(app, prefs)
             }
         }
-        if (retry && attempt < MAX_ATTEMPTS) ListenableWorker.Result.retry() else ListenableWorker.Result.success()
+        if (retry) ListenableWorker.Result.retry() else ListenableWorker.Result.success()
     }
 
     private fun synchronise(app: Context): SyncStatus = when (openLinkAccess(app)) {

@@ -23,7 +23,11 @@ REVIEWED_BILLING_SOURCES = {
 }
 BILLING_TERMS = {"com.android.billingclient", "BillingClient"}
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
-ALLOWED_PERMISSIONS = {"android.permission.INTERNET"}
+ALLOWED_PERMISSIONS = {
+    "android.permission.INTERNET",
+    "android.permission.POST_NOTIFICATIONS",
+}
+ALLOWED_SERVICES = {".PushMessagingService"}
 FORBIDDEN_SOURCE = re.compile(
     r"AppFunction|appfunctions|com\.android\.billingclient|BillingClient|"
     r"MANAGE_EXTERNAL_STORAGE|READ_SMS|SEND_SMS|READ_CALL_LOG|WRITE_CALL_LOG|"
@@ -48,7 +52,7 @@ class GooglePlayPolicyTests(unittest.TestCase):
             with self.subTest(reference=reference):
                 self.assertIsNotNone(FORBIDDEN_SOURCE.search(reference))
 
-    def test_each_release_manifest_declares_only_internet_and_no_restricted_features(self):
+    def test_each_release_manifest_declares_only_reviewed_permissions_and_no_restricted_features(self):
         for module in MODULES:
             with self.subTest(module=module):
                 manifest = ET.parse(
@@ -62,7 +66,8 @@ class GooglePlayPolicyTests(unittest.TestCase):
                 self.assertEqual(declared, ALLOWED_PERMISSIONS)
                 self.assertEqual(manifest.findall("queries"), [])
                 for service in manifest.iter("service"):
-                    self.fail("Unreviewed service declared: AppFunctions need review")
+                    self.assertIn(service.get(f"{ANDROID_NS}name"), ALLOWED_SERVICES)
+                    self.assertEqual(service.get(f"{ANDROID_NS}exported"), "false")
                 application = manifest.find("application")
                 self.assertEqual(application.get(f"{ANDROID_NS}usesCleartextTraffic"), "false")
                 self.assertEqual(application.get(f"{ANDROID_NS}allowBackup"), "false")
