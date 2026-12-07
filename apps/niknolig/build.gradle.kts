@@ -1,5 +1,6 @@
 import java.net.InetAddress
 import java.net.URI
+import java.util.Base64
 
 plugins {
     id("com.android.application")
@@ -72,16 +73,27 @@ fun optionalSetting(property: String, environment: String): String =
 
 val accountAuthUrl = optionalSetting("niknoligAccountAuthUrl", "NIKNOLIG_ACCOUNT_AUTH_URL")
 val accountAuthKey = optionalSetting("niknoligAccountAuthKey", "NIKNOLIG_ACCOUNT_AUTH_KEY")
+// Debug-only emulator smoke test: the fake account server runs on https://localhost:<port>. Never allowed for release.
+val authEmulatorProbe = optionalSetting("niknoligAuthEmulatorProbe", "NIKNOLIG_AUTH_EMULATOR_PROBE") == "true"
 val requireAuthConfig = optionalSetting("niknoligRequireAuthConfig", "NIKNOLIG_REQUIRE_AUTH_CONFIG") == "true"
 
 /** Only the public client key of this app's own Supabase project may be embedded; administrative keys never. */
-fun validatePublicAuthConfig(url: String, key: String) {
+fun validatePublicAuthConfig(url: String, key: String, emulatorProbe: Boolean = false) {
     require(url.isEmpty() == key.isEmpty()) {
         "Account auth URL and key must be set together from the same project."
     }
     if (url.isEmpty()) return
     val uri = runCatching { URI(url) }.getOrNull() ?: error("Account auth URL must be an absolute HTTPS origin.")
     val host = uri.host?.lowercase()?.trimEnd('.')
+    if (emulatorProbe) {
+        require(uri.scheme.equals("https", ignoreCase = true) && host == "localhost" && uri.port in 1..65535 &&
+            uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && uri.path in listOf("", "/")
+        ) { "The emulator probe auth URL must be https://localhost:<port> without credentials, path, query or fragment." }
+        require(key.isNotEmpty() && key.none { it == '"' || it == '\\' || it.isWhitespace() || it.isISOControl() }) {
+            "Invalid account auth key."
+        }
+        return
+    }
     require(uri.scheme.equals("https", ignoreCase = true) && host != null && host.endsWith(".supabase.co") &&
         uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
         uri.path in listOf("", "/") && uri.port == -1
@@ -90,7 +102,7 @@ fun validatePublicAuthConfig(url: String, key: String) {
     val publicKey = key.startsWith("sb_publishable_") || run {
         val parts = key.split('.')
         parts.size == 3 && runCatching {
-            val claims = String(java.util.Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8)
+            val claims = String(Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8)
             Regex("\"role\"\\s*:\\s*\"([^\"]+)\"").find(claims)?.groupValues?.get(1) == "anon"
         }.getOrDefault(false)
     }
@@ -99,7 +111,7 @@ fun validatePublicAuthConfig(url: String, key: String) {
     }
 }
 
-validatePublicAuthConfig(accountAuthUrl, accountAuthKey)
+validatePublicAuthConfig(accountAuthUrl, accountAuthKey, authEmulatorProbe)
 
 val updateVersionCode = providers.environmentVariable("NIKNOLIG_VERSION_CODE").orNull?.let {
     val code = requireNotNull(it.toIntOrNull()) { "Invalid NIKNOLIG_VERSION_CODE" }
@@ -188,8 +200,14 @@ val verifyAuthConfig = tasks.register("verifyAuthConfig") {
     }
 }
 
+val verifyNoEmulatorProbe = tasks.register("verifyNoEmulatorProbe") {
+    val probe = authEmulatorProbe
+    doLast { require(!probe) { "niknoligAuthEmulatorProbe is for debug emulator builds only and must never reach a release." } }
+}
+
 tasks.configureEach {
     if (name in setOf("preReleaseBuild", "assembleRelease", "bundleRelease", "installRelease")) {
+        dependsOn(verifyNoEmulatorProbe)
         dependsOn(verifyReleaseBackendUrl)
         dependsOn(verifyAuthConfig)
     }
