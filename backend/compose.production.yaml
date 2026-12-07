@@ -53,6 +53,7 @@ services:
       APPROVE_ENTITLEMENTS_SCHEMA: ${APPROVE_ENTITLEMENTS_SCHEMA:-0}
       APPROVE_MEMORY_SCHEMA: ${APPROVE_MEMORY_SCHEMA:-0}
       APPROVE_AI_CHAT_SCHEMA: ${APPROVE_AI_CHAT_SCHEMA:-0}
+      APPROVE_DEVICE_PUSH_SCHEMA: ${APPROVE_DEVICE_PUSH_SCHEMA:-0}
     secrets: [postgres_password, health_password, device_api_password]
     networks: [database]
     depends_on:
@@ -85,6 +86,10 @@ services:
       PLAY_SERVICE_ACCOUNT_FILE: /run/secrets/play_service_account
       PLAY_PACKAGE_NAME: ${PLAY_PACKAGE_NAME:-com.niknolig.defense}
       PLAY_PRODUCT_ID: ${PLAY_PRODUCT_ID:-}
+      # Push (Firebase Cloud Messaging) is opt-in per app: each app has its own Firebase project and service account
+      # file; it needs migration 008. Without a valid file the app's push registration answers 503.
+      PUSH_FCM_NIKNOLIG_SERVICE_ACCOUNT_FILE: /run/secrets/niknolig_fcm_service_account
+      PUSH_FCM_DEFENSE_SERVICE_ACCOUNT_FILE: /run/secrets/defense_fcm_service_account
       DEVICE_API_DB_USER: backend_device_api
       DEVICE_API_DB_PASSWORD_FILE: /run/secrets/device_api_password
       DEVICE_TOKEN_SECRET_FILE: /run/secrets/device_token_secret
@@ -117,7 +122,7 @@ services:
       CHAT_PRICE_OUTPUT_MICRO_USD_PER_MTOKEN: ${CHAT_PRICE_OUTPUT_MICRO_USD_PER_MTOKEN:-}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_AI_TOKEN_FILE: /run/secrets/cloudflare_ai_token
-    secrets: [health_password, device_api_password, device_token_secret, play_service_account, openai_api_key, cloudflare_ai_token, memory_encryption_key, chat_encryption_key, account_admin_key, niknolig_account_admin_key, defense_account_admin_key]
+    secrets: [health_password, device_api_password, device_token_secret, play_service_account, openai_api_key, cloudflare_ai_token, memory_encryption_key, chat_encryption_key, account_admin_key, niknolig_account_admin_key, defense_account_admin_key, niknolig_fcm_service_account, defense_fcm_service_account]
     networks: [database, edge]
     depends_on:
       migrate:
@@ -180,6 +185,10 @@ secrets:
     file: ${NIKNOLIG_ACCOUNT_ADMIN_KEY_HOST_FILE:-/dev/null}
   defense_account_admin_key:
     file: ${DEFENSE_ACCOUNT_ADMIN_KEY_HOST_FILE:-/dev/null}
+  niknolig_fcm_service_account:
+    file: ${NIKNOLIG_FCM_SERVICE_ACCOUNT_HOST_FILE:-/dev/null}
+  defense_fcm_service_account:
+    file: ${DEFENSE_FCM_SERVICE_ACCOUNT_HOST_FILE:-/dev/null}
   tls_certificate:
     file: ${TLS_CERTIFICATE_FILE:?Set path to real certificate chain}
   tls_private_key:
