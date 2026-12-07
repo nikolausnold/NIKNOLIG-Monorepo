@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from ai_support import error_response
+import account_api
 import ai_runtime
 import database
 import device_api
@@ -182,6 +183,7 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
     device_api.install_from_environment(application)
     entitlements.install_from_environment(application)
     memory_api.install_from_environment(application, support=support)
+    account_api.install_from_environment(application)
     return application
 
 

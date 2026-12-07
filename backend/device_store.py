@@ -193,6 +193,63 @@ class DeviceStore:
                 self._event(cur, peer, "link_revoked", link_id=link["id"], detail="peer device revoked")
             self._event(cur, device_id, "device_revoked")
 
+    # ---- account data (export and erasure) ------------------------------
+    EXPORT_EVENT_LIMIT = 500
+
+    def export_principal(self, area, principal):
+        """Every device row of this account in this app area, with status, links and recent events."""
+        with self._tx() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM device_installations WHERE app_area = %s AND principal_reference = %s "
+                "ORDER BY created_at, id", (area, principal))
+            devices = []
+            for row in cur.fetchall():
+                device_id = row["id"]
+                cur.execute(
+                    "SELECT created_at, expires_at, revoked_at FROM device_sessions "
+                    "WHERE device_id = %s ORDER BY created_at DESC LIMIT 100", (device_id,))
+                sessions = [{"createdAt": s["created_at"].isoformat(),
+                             "expiresAt": s["expires_at"].isoformat(),
+                             "revokedAt": s["revoked_at"].isoformat() if s["revoked_at"] else None}
+                            for s in cur.fetchall()]
+                devices.append({
+                    **_device_view(row),
+                    "installationId": str(row["installation_reference"]),
+                    "createdAt": row["created_at"].isoformat(),
+                    "revokedAt": row["revoked_at"].isoformat() if row["revoked_at"] else None,
+                    "status": self._status_row(cur, device_id),
+                    "sessions": sessions,
+                    "events": self._events(cur, device_id, 2**62, self.EXPORT_EVENT_LIMIT),
+                })
+            return devices
+
+    def erase_principal(self, area, principal):
+        """Revokes every device of the account, then removes content and detaches the account reference.
+
+        Idempotent: a repeated call finds no rows. Audit rows are deleted because their detail may hold
+        user-written notices; revoked device rows remain only as anonymous, unusable key records.
+        """
+        with self._tx() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM device_installations WHERE app_area = %s AND principal_reference = %s",
+                (area, principal))
+            device_ids = [row["id"] for row in cur.fetchall()]
+        for device_id in device_ids:
+            self.revoke_device(device_id)
+        if not device_ids:
+            return 0
+        with self._tx() as conn, conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM device_events WHERE device_id = ANY(%s) OR source_device_id = ANY(%s)",
+                (device_ids, device_ids))
+            cur.execute(
+                "UPDATE device_status SET state = 'unknown', detail = NULL WHERE device_id = ANY(%s)",
+                (device_ids,))
+            cur.execute(
+                "UPDATE device_installations SET principal_reference = 'erased:' || id::text, "
+                "display_name = NULL WHERE id = ANY(%s)", (device_ids,))
+        return len(device_ids)
+
     # ---- sessions -------------------------------------------------------
     def create_challenge(self, device_id):
         nonce = sec.new_secret_token()

@@ -86,13 +86,15 @@ services:
       DEVICE_TOKEN_SECRET_FILE: /run/secrets/device_token_secret
       AUTH_ISSUER: ${AUTH_ISSUER:-}
       AUTH_AUDIENCE: ${AUTH_AUDIENCE:-}
+      # Account deletion removes the Supabase user; without this key file the endpoint answers 503 and changes nothing.
+      ACCOUNT_ADMIN_KEY_FILE: /run/secrets/account_admin_key
       AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
       # Elektro-Engel AI is opt-in; it needs the Cloudflare account ID and a server-side token file.
       AI_ENABLED: ${AI_ENABLED:-0}
       AI_KILL_SWITCH: ${AI_KILL_SWITCH:-0}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_AI_TOKEN_FILE: /run/secrets/cloudflare_ai_token
-    secrets: [health_password, device_api_password, device_token_secret, play_service_account, cloudflare_ai_token, memory_encryption_key]
+    secrets: [health_password, device_api_password, device_token_secret, play_service_account, cloudflare_ai_token, memory_encryption_key, account_admin_key]
     networks: [database, edge]
     depends_on:
       migrate:
@@ -145,6 +147,8 @@ secrets:
     file: ${CLOUDFLARE_AI_TOKEN_HOST_FILE:-/dev/null}
   memory_encryption_key:
     file: ${MEMORY_ENCRYPTION_KEY_HOST_FILE:-/dev/null}
+  account_admin_key:
+    file: ${ACCOUNT_ADMIN_KEY_HOST_FILE:-/dev/null}
   tls_certificate:
     file: ${TLS_CERTIFICATE_FILE:?Set path to real certificate chain}
   tls_private_key:
