@@ -334,14 +334,18 @@ dazu; die Kopplung bleibt deaktiviert.
 | --- | --- |
 | SecurityChain-P0 nicht genehmigt | Spezifikation v0.6 „Reviewentwurf, noch nicht genehmigt“ |
 | D-02–D-06, D-08–D-12 offen; D-03, D-11 blockiert | `securitychain-d01-d12-abschlussstatus.md` |
-| Kein Transport freigegeben (BLE nur mit separater Freigabe) | D-07; keine BLE-/Netzwerkrechte in den Manifesten |
+| Kein Transport freigegeben (BLE nur mit separater Freigabe) | D-07; beide Android-Manifeste deklarieren `INTERNET`, aber keine BLE-Berechtigungen. Die bestehende Internet-Berechtigung ist keine Freigabe für Geräteverknüpfung oder Transport. |
 | Keine Identitäts-/Registrierungsruntime, kein Audit-Sink | D-03, D-05, D-10 |
 | `:device-link-core` nicht freigegeben | Abschnitt 3 |
 | Kein unabhängiger Review, keine Zwei-Geräte-Abnahme | D-12 |
 
 ### 8.4 Nächste Aktion
 
-Verantwortliche entscheiden schriftlich D-04, D-05, D-06, D-07 und D-12 gemäß
-Abschnitt 2 (Vorschlag oben annehmen, ändern oder ablehnen). Erst danach
-beginnt die Implementierung in kleinen PRs: zuerst `:device-link-core`
-(reine Zustandsmaschine/Validierung mit Tests), dann App-Integration.
+Die schriftlichen Entscheidungen zu D-04, D-05, D-06, D-07 und D-12 gemäß
+Abschnitt 2 (Vorschlag oben annehmen, ändern oder ablehnen) sind nur der nächste
+Entscheidungsschritt und keine vollständige Implementierungsfreigabe. Die
+Implementierung bleibt blockiert, bis sämtliche Voraussetzungen aus Abschnitt 2
+erfüllt sind, einschließlich der genehmigten SecurityChain-P0-Kriterien und aller
+einschlägigen Produkt-/Sicherheitsentscheidungen. Erst dann beginnt die
+Implementierung in kleinen PRs: zuerst `:device-link-core` (reine
+Zustandsmaschine/Validierung mit Tests), dann App-Integration.
