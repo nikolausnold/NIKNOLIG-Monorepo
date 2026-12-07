@@ -1,9 +1,25 @@
 # Android-/iOS-Architektur und Integrationsplan
 
-**Status:** Architektur- und Vertragsplanung. Keine iOS-App, kein neuer
-API-Endpunkt, kein produktiver Backend-Dienst und keine Änderung an den
-separaten Android-Quell-Repositories. SecurityChain P0 bleibt ein verbindliches
-Stop-Gate.
+**Status:** Architekturplanung, gesperrte KI-Support-Vorbereitung und bestehende
+lokale iOS-Vorschauziele. Die separaten NIKNOLIG- und Defense-iOS-Projekte
+liegen im externen Repository
+[`nikolausnold/nikolausnold-NIKNOLIG-iOS-Monorepo`](https://github.com/nikolausnold/nikolausnold-NIKNOLIG-iOS-Monorepo);
+dieses Monorepo überwacht es nur lesend. Das Repository
+[`nikolausnold/NIKNOLIG`](https://github.com/nikolausnold/NIKNOLIG) enthält
+ebenfalls einen `ios/`-Ordner; das Verhältnis der externen Ablagen ist nicht
+nachgewiesen. Die Inventarisierung richtet keine operative App-/Backend-Verbindung
+ein. Kein freigegebener API-Endpunkt oder produktiver Dienst. SecurityChain P0
+bleibt ein verbindliches Stop-Gate.
+
+**Implementierungsstand 22.10.2026:** Dieses Monorepo enthält zusätzlich die
+bestehenden lokalen Vorschauziele in `apps/ios/NIKNOLIG.xcodeproj`; deren
+Vorhandensein ändert nicht die externen Projektablagen. NIKNOLIG enthält hier
+außerdem die lokale, regelbasierte
+Elektro-Engel-Wirklichkeitsanalyse aus `modules/electro-engel/ios`; sie ist keine
+generative KI und prüft keine Quellen. Es gibt keine Geräte-, Sensor- oder
+Notfallintegration. iOS 16.0 ist vorläufige technische Projekteinstellung,
+keine genehmigte Plattformmatrix. Android-Module, deren Gradle-Builds und
+Application IDs bleiben davon getrennt und unverändert.
 
 ## 1. Bestand: wiederverwenden statt duplizieren
 
@@ -11,6 +27,12 @@ Die Android-Apps sind die bestehenden Gradle-Module `:niknolig` und
 `:niknolig-defense` unter `apps/`. Sie haben getrennte Application IDs und
 bleiben in ihrer Zuständigkeit unverändert. Dieses Dokument autorisiert keine
 Änderung in den Android-Quell-Repositories.
+
+Beide Module verwenden die gemeinsame Bibliothek `:electro-engel-core` für den
+lokalen Elektro-Engel-Analyzer und `:support-core` für gemeinsame Support-
+Komponenten. Die App-Module hängen nicht voneinander ab; Bibliotheksteilung
+überträgt weder Identitäten noch Daten oder Berechtigungen. Der gemeinsame
+Analyzer ist deterministische lokale Logik, kein KI-Gateway-Client.
 
 `backend/` ist bereits die gemeinsame, plattformneutrale Vertragsquelle:
 
@@ -21,7 +43,7 @@ bleiben in ihrer Zuständigkeit unverändert. Dieses Dokument autorisiert keine
 | `backend/contracts/consent-audit-event-v1.schema.json` | Minimierte Metadaten für Consent-Ereignisse | Keine Nachrichten-, Sensor- oder sonstigen Nutzdaten. |
 | `backend/contracts/sensor-capability-v1.schema.json` und `sensor-summary-v1.schema.json` | Laufzeitfähigkeit und abgeleitete Sensordaten | Deklarative Verträge, keine Sensor-Runtime und keine Übertragungsfreigabe. |
 | `backend/migrations/001_initial_contract.sql` | Vorschlag für App-Bereiche, Installationen und Geräte-Link-Lifecycle | Nicht angewendet; ein Link verleiht keine appübergreifende Aktionserlaubnis. |
-| `backend/tests/test_contracts.py` | Statische Invarianten und optionale JSON-Schema-2020-12-Validierung | Kein Authentifizierungs-, Server-, Plattform- oder Geräteintegrationstest. |
+| `backend/tests/test_contracts.py` | Statische Invarianten und optionale JSON-Schema-2020-12-Validierung | Zusätzliche KI-Mock-/HTTP-Tests sind keine Plattform-/Geräte- oder Produktivabnahme. |
 
 Die Fehlercodes in OpenAPI und ihre HTTP-Zuordnung sind in
 [`backend/README.md`](../backend/README.md) dokumentiert. Das Elektro-Engel-
@@ -35,8 +57,51 @@ bilden noch keine vollständigen NIKNOLIG-, Defense- oder Elektro-Engel-Produkt-
 APIs. Es fehlen insbesondere freigegebene Geschäftsressourcen, Operationen,
 Identitäts-/Login-Fluss und Synchronisationsregeln. Diese dürfen erst nach
 fachlicher und Security-Freigabe als neue versionierte Verträge ergänzt werden.
-Elektro-Engel ist aktuell eine NIKNOLIG-Systemfunktion, kein dritter App-Bereich
-und keine eigene Sicherheitsdomäne.
+Elektro-Engel ist eine Systemfunktion, kein dritter App-Bereich und keine eigene
+Sicherheitsdomäne. Die bestätigten
+[D-01-Produktgrenzen](securitychain-p0-specification.md#d-01-prüfprotokoll-bestätigte-produktgrenzen-und-offene-detailfreigaben)
+trennen allgemeine Systemfunktionen in NIKNOLIG von zusätzlichen Sicherheits-
+und Notfallfunktionen in Defense. Infrastruktur-Erkennung und Reparaturhinweise
+durch Elektro-Engel gehören ausschließlich zu Defense; keine Infrastruktur-
+Erkennung in der normalen NIKNOLIG-App. Lokale Assistenzvorschau ist keine
+Infrastruktur-Erkennung. Datenzugriffe, Berechtigungen, automatische Aktionen
+und Datenschutzdetails bleiben offen; D-01 ist nicht abgeschlossen.
+
+**Gemeinsame KI-Schnittstelle – vorbereitet, nicht produktiv freigegeben:**
+`backend/ai-support.openapi.yaml` beschreibt zwei getrennte Requestformate:
+`POST /support` akzeptiert genau `app` und `message` und setzt `feature=support`;
+`POST /v1/ai/support` akzeptiert `app`, `feature` und `prompt` und kann auch
+`electro-engel` auswählen. Die Pfade sind keine Payload-Aliase. ASGI und Caddy
+registrieren die Routen; der standardmäßige
+`SupportService` ist jedoch deaktiviert und hat weder einen aktiven Provider noch
+einen Authenticator, der Anfragen akzeptiert. Ein registrierter HTTP-Pfad ist
+weder ein produktiver Authentifizierungsdienst noch eine P0-Freigabe.
+
+Der bestehende Contract begrenzt Requests, verlangt einen unabhängig verifizierten
+Bearer-Principal, prüft serverseitig `principal.app == request.app` und
+`ai:<feature>` für genau diesen App-Bereich und gibt nur untrusted Plain Text
+oder generische Fehlercodes zurück. Bei fehlender Authentifizierung/
+Autorisierung, Provider-, Audit- oder Quota-Fehlern wird kontrolliert abgebrochen;
+es gibt keinen synthetischen KI-Fallback. Audit-Metadaten dürfen keine Prompts,
+Antworten, Tokens oder Subject-IDs enthalten. Der App-Wert im JSON ist eine Scope-Angabe,
+kein Identitätsnachweis. Ein späterer Client muss sein eigenes, app-gebundenes
+Zugriffstoken verwenden; Tokens, Providerzugänge und Nutzerkennungen dürfen nicht
+in die andere App, den Request-Body, Logs oder Git übertragen werden. TLS,
+kurze Timeouts, begrenzte Payloads, keine automatischen Wiederholungen und eine
+sichtbare Fehler-/Eskalationsmeldung sind Voraussetzungen; eine lokale
+regelbasierte Antwort darf nicht als KI-Ergebnis ausgegeben werden.
+
+Die Android-`AssistantActivity`-Flows rufen derzeit ausschließlich den lokalen,
+deterministischen `ElectroEngelAnalyzer` auf; sie sind keine generative KI.
+`SupportActivity` erzeugt lokale Supporthinweise und prüft separat nur
+`GET /health/ready`; in keiner App existiert ein Gateway-Client oder Login.
+Damit ist die gemeinsame Backend-Schnittstelle noch nicht in Android integriert.
+`backend/openapi.yaml` bleibt der Health-Vertrag; der separate AI-Contract erteilt
+keine Betriebsfreigabe. Der konkrete Integrationsschritt bleibt blockiert, bis
+SecurityChain-P0, Token-Aussteller/Audience/Widerruf, Audit- und Kostenkontrollen,
+Datenschutz und Betreiberfreigabe nachgewiesen sind. Danach sind Clients und
+Vertragstests je App separat zu integrieren; keine gemeinsame Identität oder
+gegenseitige Datenrechte.
 
 ## 2. Gemeinsame Vertrags- und Backend-Architektur
 
@@ -48,10 +113,12 @@ und keine eigene Sicherheitsdomäne.
   diese Quellen konsumieren oder dagegen geprüft werden; keine App pflegt
   abweichende Kopien als eigene Wahrheit.
 - Das vorhandene `app_area`-Modell kennt `niknolig` und `niknolig-defense`.
-  Elektro-Engel-Funktionalität wird nur über eine ausdrücklich freigegebene
-  NIKNOLIG-Operation und Berechtigung abgebildet, nicht über einen erfundenen
-  dritten Bereich. Eine spätere Produktentscheidung für eine andere Grenze
-  verlangt eine neue Sicherheits- und Vertragsprüfung.
+  Elektro-Engel-Funktionalität benötigt eine ausdrücklich freigegebene
+  Operation und Berechtigung des zuständigen App-Bereichs, keinen dritten
+  Bereich. Infrastruktur-Erkennung und Reparaturhinweise sind ausschließlich
+  `niknolig-defense` zuzuordnen, nicht `niknolig`. Eine Umsetzung benötigt
+  weiterhin eine gesonderte Sicherheits- und Vertragsprüfung; bestehende
+  Schema-Versionen werden durch die Produktentscheidung nicht umgedeutet.
 - Beibehaltene, kompatible Felder und optionale Erweiterungen dürfen bestehende
   Verbraucher nicht brechen. Inkompatible Änderung bedeutet neue
   Vertragsversion bzw. neue versionierte Route; alte Verbraucher und Verträge
@@ -229,26 +296,32 @@ Kein neues Repository wird im Rahmen dieser Vorbereitung erstellt.
    Monorepo-Module behalten Ownership und App-Identität. Eine spätere Anbindung
    wird von den zuständigen Teams separat geplant, reviewed und freigegeben;
    dieses Dokument ändert sie nicht.
-5. **iOS-Repository NIKNOLIG-iOS:** Erst nach Freigabe separat erstellen. Es
-   enthält NIKNOLIG-Oberfläche, eigenes Bundle-/Signing-/Release-Setup,
-   App-scoped Authentifizierung und iOS-Adapter. Es konsumiert ausschließlich
-   die genehmigten gemeinsamen Verträge; kein Defense-Schlüssel, keine
+5. **NIKNOLIG iOS:** Das Projekt liegt bereits in einem separaten iOS-Monorepo.
+   Es benötigt ein eigenes Bundle-/Signing-/Release-Setup, app-scoped
+   Authentifizierung und iOS-Adapter. Es konsumiert ausschließlich die
+   genehmigten gemeinsamen Verträge; kein Defense-Schlüssel, keine
    Android-Runtime und kein impliziter Elektro-Engel-Berechtigungsbereich.
-6. **iOS-Repository NIKNOLIG-Defense-iOS:** Ebenfalls separat und mit eigenem
-   Bundle, Signing, Release, Identität, Authentifizierung und Test-/Consent-
-   Fluss. Keine gemeinsame App-Sandbox, Credentials oder implizite Rechte mit
-   NIKNOLIG-iOS oder den Android-Apps.
+6. **NIKNOLIG Defense iOS:** Das Projekt liegt im selben iOS-Monorepo, bleibt
+   aber mit eigenem Bundle, Signing, Release, Identität, Authentifizierung und
+   Test-/Consent-Fluss getrennt. Keine gemeinsame App-Sandbox, Credentials oder
+   implizite Rechte mit NIKNOLIG iOS oder den Android-Apps.
 7. **Parität und Übergang:** Für jeden iOS-Verbraucher Schema-/Fehler-Fixtures,
    App-Bereich, Widerruf, Permission-Nein/Widerruf und Release-Artefakte
    verifizieren. Verträge werden nur nach einer dokumentierten Consumer-
    Migration und Kompatibilitätsprüfung ausgebaut oder abgekündigt.
 
-Technisch sinnvoll werden getrennte iOS-Repositories, wenn Verantwortliche,
-Bundle-IDs, Signierung, Releasezyklen und unabhängige Wartung feststehen und
-die gemeinsamen Verträge versioniert, automatisiert geprüft und von Android
-und Backend konsumiert werden. Davor vermeidet ein Vertragsinventar im
-Monorepo unnötige Duplikation. Produktive Umsetzung bleibt unabhängig davon
-SecurityChain-P0-blockiert.
+Die bestehenden lokalen iOS-Vorschauziele und ihre separate CI-Konfiguration
+bleiben unverändert; Android-Builds bauen keine iOS-Projekte. Vor geschützten
+Funktionen sind Plattformmatrix, OS-Berechtigungen, Identität, Datenflüsse und
+Lösch-/Widerrufsregeln pro App schriftlich freizugeben. Signierung,
+Store-Metadaten und TestFlight benötigen separate Apple-Account- und
+Releasefreigaben.
+
+Das vorhandene iOS-Monorepo wird in diesem Monorepo nur als externe Quelle
+inventarisiert; das bestätigt weder seinen Build noch eine Laufzeitintegration.
+Unabhängig von der Repository-Aufteilung erfordern produktive API- und
+Geräteintegration freigegebene, versionierte Verträge und bleiben bis zur
+SecurityChain-P0- sowie erforderlichen Plattform- und Betreiberfreigabe blockiert.
 
 ## 7. Offene Entscheidungen und Stop-Gate
 
