@@ -25,6 +25,10 @@
             android:name=".LearningProfileActivity"
             android:exported="false" />
         <activity
+            android:name=".ChatActivity"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+        <activity
             android:name=".AssistantActivity"
             android:exported="false" />
         <activity

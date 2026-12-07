@@ -211,6 +211,13 @@
                 android:text="@string/learning_profile_button" />
 
             <Button
+                android:id="@+id/chat_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_medium"
+                android:text="@string/chat_button" />
+
+            <Button
                 android:id="@+id/security_dashboard_button"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

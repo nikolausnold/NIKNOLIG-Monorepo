@@ -49,6 +49,10 @@ class MainActivity : Activity() {
             }
         }
 
+        findViewById<Button>(R.id.chat_button).setOnClickListener {
+            startActivity(Intent(this, ChatActivity::class.java))
+        }
+
         findViewById<Button>(R.id.security_dashboard_button).setOnClickListener {
             startActivity(Intent(this, SecurityDashboardActivity::class.java))
         }

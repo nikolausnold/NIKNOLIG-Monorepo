@@ -33,7 +33,7 @@ services:
   migrate:
     <<: *backend
     # Staging only: applies 001-006 (the approvals are explicit here and never inherited by production).
-    command: ["python", "migrate.py", "--approve-contract-schema", "--approve-device-api-schema", "--approve-entitlements-schema", "--approve-memory-schema"]
+    command: ["python", "migrate.py", "--approve-contract-schema", "--approve-device-api-schema", "--approve-entitlements-schema", "--approve-memory-schema", "--approve-ai-chat-schema"]
     environment:
       PGHOST: postgres
       PGPORT: "5432"
@@ -65,13 +65,15 @@ services:
       DEVICE_API_ENABLED: "1"
       MEMORY_ENABLED: "1"
       MEMORY_ENCRYPTION_KEY_FILE: /run/secrets/memory_encryption_key
+      CHAT_ENABLED: "1"
+      CHAT_ENCRYPTION_KEY_FILE: /run/secrets/chat_encryption_key
       DEVICE_API_DB_USER: backend_device_api
       DEVICE_API_DB_PASSWORD_FILE: /run/secrets/device_api_password
       DEVICE_TOKEN_SECRET_FILE: /run/secrets/device_token_secret
       AUTH_ISSUER: ${AUTH_ISSUER:?Set the Supabase STAGING project issuer (https://<ref>.supabase.co/auth/v1)}
       AUTH_AUDIENCE: ${AUTH_AUDIENCE:?Set the Supabase audience}
       AUTH_JWKS_URL: ${AUTH_JWKS_URL:?Set the Supabase STAGING JWKS URL}
-    secrets: [health_password, device_api_password, device_token_secret, memory_encryption_key]
+    secrets: [health_password, device_api_password, device_token_secret, memory_encryption_key, chat_encryption_key]
     # Loopback only: the host Caddy terminates TLS for staging-api.niknolig.com.
     ports: ["127.0.0.1:8001:8000"]
     networks: [database, edge]
@@ -99,3 +101,5 @@ secrets:
     file: ${STAGING_SECRETS_DIR:?Set the staging secrets directory}/device_token_secret
   memory_encryption_key:
     file: ${STAGING_SECRETS_DIR:?Set the staging secrets directory}/memory_encryption_key
+  chat_encryption_key:
+    file: ${STAGING_SECRETS_DIR:?Set the staging secrets directory}/chat_encryption_key
