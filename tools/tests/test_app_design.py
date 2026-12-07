@@ -55,6 +55,21 @@ def contrast(first, second):
 
 
 class AppDesignTests(unittest.TestCase):
+    def test_android_resource_names_are_unique_per_locale(self):
+        resource_tags = {"bool", "color", "dimen", "integer", "plurals", "string", "string-array", "style"}
+        for app in APPS:
+            for locale in ("values", "values-en"):
+                directory = resources(app) / locale
+                names = {}
+                for path in directory.glob("*.xml"):
+                    for item in ET.parse(path).getroot():
+                        key = (item.tag, item.get("name"))
+                        if item.tag not in resource_tags or key[1] is None:
+                            continue
+                        with self.subTest(app=app, locale=locale, resource=key):
+                            self.assertNotIn(key, names, f"{path.name} duplicates {names.get(key)}")
+                        names[key] = path.name
+
     def test_product_palettes_and_panel_geometry_are_distinct(self):
         expected = {
             "niknolig": ("#101A14", "#1B2A20", "#C8F169", "20dp", "24dp"),
@@ -177,6 +192,20 @@ class AppDesignTests(unittest.TestCase):
                         self.assertIsNone(button.get(ANDROID + "background"))
                         self.assertIsNone(button.get(ANDROID + "textColor"))
 
+    def test_private_preferences_are_excluded_from_backup_and_device_transfer(self):
+        for app in APPS:
+            rules = ET.parse(resources(app) / "xml/data_extraction_rules.xml").getroot()
+            for section in ("cloud-backup", "device-transfer"):
+                with self.subTest(app=app, section=section):
+                    exclusions = rules.find(section).findall("exclude")
+                    self.assertIn(
+                        ("sharedpref", "."),
+                        {
+                            (exclude.get("domain"), exclude.get("path"))
+                            for exclude in exclusions
+                        },
+                    )
+
     def test_landing_titles_preserve_personal_and_defense_identities(self):
         personal = ET.parse(resources("niknolig") / "layout/activity_main.xml")
         defense = ET.parse(resources("niknolig-defense") / "layout/activity_main.xml")
@@ -272,11 +301,10 @@ class AppDesignTests(unittest.TestCase):
                     self.assertIn(f"case .{state}", text)
                 self.assertIn("Das bestätigt weder KI- noch Produktfunktionen.", text)
 
-    def test_defense_preview_access_copy_is_consistent_and_noninteractive(self):
+    def test_defense_android_access_copy_matches_entitlement_rules(self):
         german = values("niknolig-defense", "strings.xml")["defense_access_notice"]
-        swift = (ROOT / "apps/ios/NIKNOLIGDefenseApp.swift").read_text()
-        for paragraph in german.split("\\n\\n"):
-            self.assertIn(f'Text("{paragraph}")', swift)
+        for phrase in ("0,75 €", "Kein Abo", "fünf", "NIKNOLIG bleibt kostenlos", "Notrufnummer"):
+            self.assertIn(phrase, german)
         english = {
             element.attrib["name"]: element.text
             for element in ET.parse(
@@ -284,12 +312,8 @@ class AppDesignTests(unittest.TestCase):
             ).getroot()
         }["defense_access_notice"]
         for phrase in (
-            "five consecutive 24-hour periods", "No payment method required",
-            "separate 48 hours of free Defense access",
-            "not be blocked solely because the trial expired or payment is missing",
-            "Neither a trial nor emergency access starts here",
-            "one-time €0.75", "No subscription",
-            "NIKNOLIG remains usable without the upgrade",
+            "five consecutive 24-hour periods", "one-time €0.75", "No subscription",
+            "NIKNOLIG remains free", "local emergency number",
         ):
             self.assertIn(phrase, english)
         layout = ET.parse(resources("niknolig-defense") / "layout/activity_main.xml")
@@ -303,6 +327,14 @@ class AppDesignTests(unittest.TestCase):
                 "@+id/support_contact_button",
                 "@+id/learning_profile_button",
                 "@+id/assistant_button",
+                "@+id/tasks_button",
+                "@+id/device_status_button",
+                "@+id/warnings_button",
+                "@+id/website_button",
+                "@+id/security_dashboard_button",
+                "@+id/device_link_button",
+                "@+id/defense_access_button",
+                "@+id/sign_out_button",
             },
             {button.get(ANDROID + "id") for button in layout.iter("Button")},
         )

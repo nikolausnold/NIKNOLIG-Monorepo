@@ -35,8 +35,8 @@
       "evidence": [
         {
           "path": "README.md",
-          "startLine": 114,
-          "endLine": 117,
+          "startLine": 118,
+          "endLine": 120,
           "excerpt": "Zusätzlich laufen\ndie Android-Health-Client-Unit-Tests beider Module. Sie verwenden simulierte\nHTTPS-Verbindungen und ersetzen keinen realen Server- oder Gerätetest.",
           "state": "hypothesis"
         }
@@ -79,16 +79,16 @@
       "evidence": [
         {
           "path": ".github/workflows/android-build.yml",
-          "startLine": 30,
-          "endLine": 31,
-          "excerpt": "      - name: Test both backend health clients\n        run: ./gradlew :electro-engel-core:test :support-core:test :niknolig:testDebugUnitTest :niknolig-defense:testDebugUnitTest --no-daemon",
+          "startLine": 49,
+          "endLine": 50,
+          "excerpt": "      - name: Run unit tests\n        run: ./gradlew :electro-engel-core:test :support-core:test :device-link-core:test :niknolig:testDebugUnitTest :niknolig-defense:testDebugUnitTest --no-daemon",
           "state": "verified"
         },
         {
           "path": "backend/README.md",
-          "startLine": 570,
-          "endLine": 572,
-          "excerpt": "`python3 -m unittest discover -s backend/tests` prüft Vertragsinvarianten,\nHealthchecks und die gesperrte lokale Support-Route. KI-Mocks werden ebenfalls\ngeprüft.",
+          "startLine": 596,
+          "endLine": 601,
+          "excerpt": "`python3 -m unittest discover -s backend/tests` prüft Vertragsinvarianten,\nsynthetisch signierte JWTs, App-Bereichstrennung, entfernte JWKS-Schlüssel und\nReadiness-Zustände einschließlich DB-Timeout sowie die gesperrte lokale\nSupport-Route und KI-Mocks. Die JWT-Tests verwenden\nsynthetische Schlüssel; sie bestätigen keine Verbindung zu einem echten\nSupabase-Projekt. Sofern Docker Compose installiert ist, kann die",
           "state": "verified"
         }
       ]

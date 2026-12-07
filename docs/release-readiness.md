@@ -2,6 +2,21 @@
 
 **Ergebnis: BLOCKED**
 
+## Aktueller Sicherheits- und Fingerprint-Nachweis (2026-10-17)
+
+Der aktuelle Stand der Signatur-Fingerprints, P0-Abnahmekriterien,
+Zuständigkeiten und plattformgetrennten Geräte-Testvorbereitung ist in
+[`security-release-readiness-2026-10-17.md`](security-release-readiness-2026-10-17.md)
+dokumentiert. Die Release-Läufe #70 und #71 bestätigen jeweils nur die
+Übereinstimmung zwischen APK und Keystore derselben CI-Vertrauenskette. Beide
+Fingerprints bleiben **UNVERIFIED**, bis sie gegen eine unabhängig
+vertrauenswürdige Referenz bestätigt wurden. P0-Abnahmen und physische
+Zwei-Geräte-Tests sind weiterhin **PENDING**; eine Geräteverbindung und
+Produktionsfreigabe bleiben **BLOCKED**.
+
+Der nachfolgende Bericht ist ein historischer Prüfstand vom 2026-10-15/16 und
+wird nicht als aktueller Build- oder Geräte-Testnachweis ausgegeben.
+
 **Audit-Baseline:** 2026-10-15, Bestandsaufnahme ab 15:03 UTC
 **Letzte Aktualisierung:** 2026-10-23 (zusätzliche Notfallzugangsregel)
 
@@ -10,6 +25,29 @@
 **Baseline-Prüfstand:** Commit `37b2f163312bc9611ed1bf4d2fa2056b4108777d` (erfolgreicher `main`-Build)
 
 **Audit-Branch:** `copilot/audit-release-integration`
+
+## Android 17 / PR #190 – Stand 2026-11-06
+
+**Ergebnis: BLOCKED.** Im Android-Workflow-Lauf
+[42243314703](https://github.com/nikolausnold/NIKNOLIG-Monorepo/actions/runs/42243314703)
+(Commit `f6e3336`) waren Build beider Debug-APKs, Unit-Tests, Lint sowie
+Paketidentitäts- und APK-Signaturprüfung erfolgreich. Der separate
+Backend-Workflow [42243318786](https://github.com/nikolausnold/NIKNOLIG-Monorepo/actions/runs/42243318786)
+war ebenfalls erfolgreich.
+
+Der Job **Android 17 emulator** scheiterte vor dem Start des Emulators: Im
+GitHub-Runner-SDK-Repository war auch im Preview-Kanal 3 kein Android-17-
+x86_64-System-Image verfügbar. Emulatorstart und Smoke-Tests wurden daher
+übersprungen. App-Start, Netzwerkzugriffe und Grundfunktionen sind auf Android
+17 folglich **nicht verifiziert**; der grüne SDK-37-Build ersetzt diesen
+Laufzeitnachweis nicht. Der Job protokolliert den Fehler und bewahrt die
+SDK-Paketdiagnose als Workflow-Artefakt auf.
+
+PR #190 bleibt offen; es wurde weder manuell zusammengeführt noch die
+Auto-Merge-Konfiguration geändert. Die bestehenden signierten Release-Pfade
+wurden für diesen PR nicht ausgelöst; der Lauf erzeugte nur Debug-Artefakte.
+Es wurde nichts veröffentlicht. Eine Veröffentlichung bleibt bis zur
+bestätigten Freigabe in der Play Console gesperrt.
 
 ## Release-Audit v1.0.0 – Stand 2026-11-01 (09:30 UTC)
 

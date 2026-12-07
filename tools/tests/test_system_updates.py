@@ -69,6 +69,7 @@ class SystemUpdatesTests(unittest.TestCase):
             lambda data: data.update(repositories=[]),
             lambda data: data["repositories"].pop(0),
             lambda data: data["repositories"][0].update(repository="nikolausnold/other"),
+            lambda data: data["repositories"][3].update(repository="other/fake-ios"),
             lambda data: data["repositories"][3].update(baseline="not-a-sha"),
             lambda data: data["repositories"][1].update(kind="automatic"),
         ]

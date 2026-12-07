@@ -84,11 +84,23 @@ class ProductionRuntimeTests(unittest.TestCase):
     def test_production_api_service_builds_and_runs_the_exported_asgi_app(self):
         dockerfile = (BACKEND / "Dockerfile").read_text()
         compose = (BACKEND / "compose.production.yaml").read_text()
+        staging = (BACKEND / "compose.staging.yaml").read_text()
         self.assertIn("COPY asgi.py", dockerfile)
         self.assertIn('CMD ["uvicorn", "asgi:app"', dockerfile)
         self.assertIn("api:", compose)
         self.assertIn("build:", compose)
         self.assertIn("context: .", compose)
+        production_image = next(
+            line.split(":", 1)[1].strip()
+            for line in compose.splitlines()
+            if line.startswith("  image:")
+        )
+        staging_image = next(
+            line.split(":", 1)[1].strip()
+            for line in staging.splitlines()
+            if line.startswith("  image:")
+        )
+        self.assertNotEqual(production_image, staging_image)
 
     def test_proxy_support_handlers_are_siblings_of_health_not_nested(self):
         config = (BACKEND / "Caddyfile").read_text()
@@ -303,7 +315,7 @@ class ProductionRuntimeTests(unittest.TestCase):
 
     def test_readiness_checks_database_and_migration_invariants(self):
         self.assertEqual((200, {"status": "ready"}), self.request("/health/ready"))
-        self.factory.assert_awaited_once_with(migrate.check_health_ready_async)
+        self.factory.assert_awaited_once_with(migrate.check_health_ready_async, health_login=True)
 
     def test_unavailable_database_returns_generic_503(self):
         self.factory.side_effect = psycopg.OperationalError("password and internal address")
@@ -339,7 +351,7 @@ class ProductionRuntimeTests(unittest.TestCase):
                 self.assertNotIn(str(failure), json.dumps(body))
 
     def test_liveness_remains_responsive_during_concurrent_readiness_timeouts(self):
-        async def stalled(check):
+        async def stalled(check, *, health_login=False):
             await asyncio.sleep(0.3)
             raise TimeoutError("private database")
 
@@ -524,6 +536,19 @@ class MigrationUnitTests(unittest.TestCase):
 
 
 class AsyncDeadlineTests(unittest.IsolatedAsyncioTestCase):
+    def test_device_api_readiness_checks_runtime_identity_and_live_privileges(self):
+        connection = MagicMock()
+        connection.execute.return_value.fetchone.return_value = ("postgres", "postgres")
+        with self.assertRaisesRegex(RuntimeError, "dedicated device API login"):
+            migrate.check_device_api_ready(connection)
+
+        connection.execute.return_value.fetchone.return_value = (
+            "backend_device_api", "backend_device_api",
+        )
+        with patch("migrate._run_checks") as checks:
+            migrate.check_device_api_ready(connection)
+        self.assertEqual(3, checks.call_count)
+
     async def test_probe_enforces_read_only_without_changing_migration_connections(self):
         connection = AsyncMock()
         with patch("database.connection_parameters", return_value=("", {
@@ -583,6 +608,41 @@ class AsyncDeadlineTests(unittest.IsolatedAsyncioTestCase):
         ), patch("database.READINESS_TIMEOUT", 0.05):
             with self.assertRaises(TimeoutError):
                 await database.probe(migrate.check_ready_async)
+
+    async def test_repeated_cancellation_does_not_interrupt_probe_cleanup(self):
+        connection_opening = asyncio.Event()
+        connection_cancelled = asyncio.Event()
+        finish_connection = asyncio.Event()
+        connection_closed = asyncio.Event()
+        connection = AsyncMock()
+
+        async def close():
+            connection_closed.set()
+
+        connection.close.side_effect = close
+
+        async def connect(*args, **kwargs):
+            connection_opening.set()
+            try:
+                await finish_connection.wait()
+            except asyncio.CancelledError:
+                connection_cancelled.set()
+                await finish_connection.wait()
+            return connection
+
+        with patch("database.connection_parameters", return_value=("", {})), patch(
+            "database.psycopg.AsyncConnection.connect", side_effect=connect,
+        ), patch("database.READINESS_TIMEOUT", 0.05):
+            probe = asyncio.create_task(database.probe(migrate.check_ready_async))
+            await connection_opening.wait()
+            await connection_cancelled.wait()
+            probe.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await probe
+            finish_connection.set()
+            await asyncio.wait_for(connection_closed.wait(), timeout=1)
+
+        connection.close.assert_awaited_once()
 
 
 class DeploymentTests(unittest.TestCase):
@@ -778,7 +838,8 @@ class PostgreSQLIntegrationTests(unittest.TestCase):
     def test_async_health_role_readiness_accepts_valid_schema_and_rejects_drift(self):
         from psycopg.conninfo import make_conninfo
         with patch("database.read_secret", return_value="integration-test-only"):
-            migrate.migrate(self.connection, approve_contract=True, health_secret_path="mock-only")
+            migrate.migrate(self.connection, approve_contract=True, approve_device_api=True,
+                            health_secret_path="mock-only")
         dsn = make_conninfo(
             os.environ["BACKEND_TEST_DATABASE_URL"], user="backend_health",
             **{"password": "integration-test-only"},
@@ -1041,12 +1102,12 @@ class PostgreSQLIntegrationTests(unittest.TestCase):
         proxy_thread.start()
         connections = []
 
-        async def probe(check):
+        async def probe(check, *, health_login=False):
             async def drop_then_check(connection):
                 connections.append(connection)
                 blackhole.set()
                 await check(connection)
-            await database.probe(drop_then_check)
+            await database.probe(drop_then_check, health_login=health_login)
 
         app_socket = socket.socket()
         app_socket.bind(("127.0.0.1", 0))

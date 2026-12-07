@@ -349,3 +349,12 @@ erfüllt sind, einschließlich der genehmigten SecurityChain-P0-Kriterien und al
 einschlägigen Produkt-/Sicherheitsentscheidungen. Erst dann beginnt die
 Implementierung in kleinen PRs: zuerst `:device-link-core` (reine
 Zustandsmaschine/Validierung mit Tests), dann App-Integration.
+
+## Begleitdokumente (Entwürfe, keine Freigabe)
+## Begleitdokumente (Entwürfe, keine Freigabe)
+
+- [Blocker-Inventar](device-link-blocker-inventory.md)
+- [Protokoll und Lebenszyklus](device-link-protocol-and-lifecycle.md)
+- [Transportbewertung](device-link-transport-decision.md)
+- [Zwei-Geräte-Abnahmetest (OFFEN)](device-link-acceptance-test.md)
+- Inerte Referenzimplementierung: `modules/device-link-reference/`

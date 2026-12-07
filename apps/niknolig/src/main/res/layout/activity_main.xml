@@ -113,6 +113,30 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/space_large"
                 android:text="@string/assistant_open_button" />
+            <Button
+                android:id="@+id/tasks_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_medium"
+                android:text="@string/main_tasks_button" />
+            <Button
+                android:id="@+id/device_status_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_medium"
+                android:text="@string/main_device_button" />
+            <Button
+                android:id="@+id/warnings_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_medium"
+                android:text="@string/main_warnings_button" />
+            <Button
+                android:id="@+id/website_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_medium"
+                android:text="@string/support_website_button" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -135,6 +159,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/space_small"
+                    android:id="@+id/system_status_text"
+                    android:accessibilityLiveRegion="polite"
                     android:text="@string/system_status"
                     android:textColor="@color/text_primary"
                     android:textSize="20sp"
@@ -144,6 +170,8 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/space_small"
+                    android:id="@+id/device_status_text"
+                    android:accessibilityLiveRegion="polite"
                     android:text="@string/device_status"
                     android:textColor="@color/text_primary"
                     android:textSize="16sp" />
@@ -154,17 +182,22 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/space_medium"
                     android:text="@string/learning_profile_button" />
-            </LinearLayout>
 
-            <TextView
+            <Button
+                android:id="@+id/device_link_button"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/space_large"
-                android:background="@drawable/card_surface"
-                android:padding="@dimen/card_padding"
-                android:text="@string/demo_notice"
-                android:textColor="@color/text_primary"
-                android:textSize="14sp" />
+                android:layout_marginTop="@dimen/space_small"
+                android:text="@string/device_link_button" />
+
+            <Button
+                android:id="@+id/sign_out_button"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/space_small"
+                android:text="@string/account_sign_out_button" />
+            </LinearLayout>
+
         </LinearLayout>
     </ScrollView>
 </FrameLayout>

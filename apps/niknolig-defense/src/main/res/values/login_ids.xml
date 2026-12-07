@@ -1,0 +1,7 @@
+<resources>
+    <item name="login_email" type="id" />
+    <item name="login_password" type="id" />
+    <item name="login_password_toggle" type="id" />
+    <item name="login_submit" type="id" />
+    <item name="login_status" type="id" />
+</resources>
