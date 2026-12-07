@@ -29,6 +29,10 @@ class MainActivity : Activity() {
             startActivity(Intent(this, AssistantActivity::class.java))
         }
 
+        findViewById<Button>(R.id.chat_button).setOnClickListener {
+            startActivity(Intent(this, ChatActivity::class.java))
+        }
+
         mapOf(
             R.id.tasks_button to TasksActivity::class.java,
             R.id.device_status_button to DeviceStatusActivity::class.java,

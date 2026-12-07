@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException
 from ai_support import error_response
 import account_api
 import ai_runtime
+import chat_api
 import database
 import device_api
 import entitlements
@@ -118,6 +119,9 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
                 memory_store = getattr(application.state, "memory_store", None)
                 if memory_store is not None:
                     await memory_store.ping_bounded()
+                chat_store = getattr(application.state, "chat_store", None)
+                if chat_store is not None:
+                    await chat_store.ping_bounded()
                 entitlement_store = getattr(application.state, "entitlement_store", None)
                 if entitlement_store is not None:
                     ping = getattr(entitlement_store, "ping_bounded", None)
@@ -180,6 +184,8 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
             status, body = error_response(503, "SERVICE_UNAVAILABLE", escalate=True)
         return JSONResponse(body, status_code=status, headers=HEADERS)
 
+    # Installed first so the validation handler of the older APIs keeps taking precedence.
+    chat_api.install_from_environment(application)
     device_api.install_from_environment(application)
     entitlements.install_from_environment(application)
     memory_api.install_from_environment(application, support=support)

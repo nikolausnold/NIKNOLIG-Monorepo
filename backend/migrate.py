@@ -18,6 +18,7 @@ ENTITLEMENTS = "003_defense_entitlements"
 ENTITLEMENTS_REVOCATION = "004_defense_entitlements_revocation"
 HARDSHIP_ACCESS = "005_defense_hardship_access"
 MEMORY_ENGINE = "006_memory_engine"
+AI_CHAT = "007_ai_chat"
 # Checksum of 003 as first released in #230 (it already contained the 004 columns); #232 slimmed
 # 003 and moved those columns into 004. Databases that applied the first release keep working.
 LEGACY_ENTITLEMENTS_CHECKSUM = "4304c1b8411980a1416815bf6e6e691ddecee20b90bada22368235bf64ae133f"
@@ -32,6 +33,7 @@ ALTER TABLE defense_entitlements
 """
 ENTITLEMENT_TABLES = ("defense_entitlements", "defense_hardship_access")
 MEMORY_TABLES = ("memory_consents", "memory_records")
+AI_CHAT_TABLES = ("ai_conversations", "ai_messages", "ai_usage")
 _MEMORY_APP_CHECK = "CHECK (app = ANY (ARRAY['niknolig'::text, 'niknolig-defense'::text]))"
 _MEMORY_SUBJECT_CHECK = "CHECK (length(subject) >= 1 AND length(subject) <= 128)"
 MEMORY_COLUMNS = {
@@ -78,6 +80,74 @@ MEMORY_INDEXES = {
         "CREATE INDEX memory_records_owner_idx ON public.memory_records USING btree (app, subject)",
     "memory_records_expiry_idx":
         "CREATE INDEX memory_records_expiry_idx ON public.memory_records USING btree (expires_at)",
+}
+_AI_APP_CHECK = "CHECK (app = ANY (ARRAY['niknolig'::text, 'niknolig-defense'::text]))"
+_AI_SUBJECT_CHECK = "CHECK (length(subject) >= 1 AND length(subject) <= 128)"
+AI_CHAT_COLUMNS = {
+    ("ai_conversations", "id"): ("uuid", "NO", "NO"),
+    ("ai_conversations", "app"): ("text", "NO", "NO"),
+    ("ai_conversations", "subject"): ("text", "NO", "NO"),
+    ("ai_conversations", "title_encrypted"): ("bytea", "NO", "NO"),
+    ("ai_conversations", "message_count"): ("int4", "NO", "NO"),
+    ("ai_conversations", "created_at"): ("float8", "NO", "NO"),
+    ("ai_conversations", "updated_at"): ("float8", "NO", "NO"),
+    ("ai_messages", "id"): ("uuid", "NO", "NO"),
+    ("ai_messages", "conversation_id"): ("uuid", "NO", "NO"),
+    ("ai_messages", "seq"): ("int4", "NO", "NO"),
+    ("ai_messages", "role"): ("text", "NO", "NO"),
+    ("ai_messages", "client_id"): ("uuid", "YES", "NO"),
+    ("ai_messages", "content_encrypted"): ("bytea", "NO", "NO"),
+    ("ai_messages", "created_at"): ("float8", "NO", "NO"),
+    ("ai_usage", "app"): ("text", "NO", "NO"),
+    ("ai_usage", "subject"): ("text", "NO", "NO"),
+    ("ai_usage", "day"): ("date", "NO", "NO"),
+    ("ai_usage", "calls"): ("int4", "NO", "NO"),
+    ("ai_usage", "input_tokens"): ("int8", "NO", "NO"),
+    ("ai_usage", "output_tokens"): ("int8", "NO", "NO"),
+    ("ai_usage", "cost_micro_eur"): ("int8", "NO", "NO"),
+}
+AI_CHAT_CONSTRAINTS = {
+    ("ai_conversations", "ai_conversations_pkey"): ("p", "PRIMARY KEY (id)"),
+    ("ai_conversations", "ai_conversations_app_check"): ("c", _AI_APP_CHECK),
+    ("ai_conversations", "ai_conversations_subject_check"): ("c", _AI_SUBJECT_CHECK),
+    ("ai_conversations", "ai_conversations_title_encrypted_check"):
+        ("c", "CHECK (octet_length(title_encrypted) >= 29 AND octet_length(title_encrypted) <= 1024)"),
+    ("ai_conversations", "ai_conversations_message_count_check"):
+        ("c", "CHECK (message_count >= 0 AND message_count <= 400)"),
+    ("ai_conversations", "ai_conversations_window"): ("c", "CHECK (updated_at >= created_at)"),
+    ("ai_messages", "ai_messages_pkey"): ("p", "PRIMARY KEY (id)"),
+    ("ai_messages", "ai_messages_conversation_id_fkey"):
+        ("f", "FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE"),
+    ("ai_messages", "ai_messages_seq_check"): ("c", "CHECK (seq >= 1)"),
+    ("ai_messages", "ai_messages_role_check"):
+        ("c", "CHECK (role = ANY (ARRAY['user'::text, 'assistant'::text]))"),
+    ("ai_messages", "ai_messages_content_encrypted_check"):
+        ("c", "CHECK (octet_length(content_encrypted) >= 29 AND octet_length(content_encrypted) <= 32768)"),
+    ("ai_messages", "ai_messages_sequence"): ("u", "UNIQUE (conversation_id, seq)"),
+    ("ai_messages", "ai_messages_client_id"): ("u", "UNIQUE (conversation_id, client_id)"),
+    ("ai_messages", "ai_messages_client_role"): ("c", "CHECK (client_id IS NULL OR role = 'user'::text)"),
+    ("ai_usage", "ai_usage_pkey"): ("p", "PRIMARY KEY (app, subject, day)"),
+    ("ai_usage", "ai_usage_app_check"): ("c", _AI_APP_CHECK),
+    ("ai_usage", "ai_usage_subject_check"): ("c", _AI_SUBJECT_CHECK),
+    ("ai_usage", "ai_usage_calls_check"): ("c", "CHECK (calls >= 0)"),
+    ("ai_usage", "ai_usage_input_tokens_check"): ("c", "CHECK (input_tokens >= 0)"),
+    ("ai_usage", "ai_usage_output_tokens_check"): ("c", "CHECK (output_tokens >= 0)"),
+    ("ai_usage", "ai_usage_cost_micro_eur_check"): ("c", "CHECK (cost_micro_eur >= 0)"),
+}
+AI_CHAT_INDEXES = {
+    "ai_conversations_pkey":
+        "CREATE UNIQUE INDEX ai_conversations_pkey ON public.ai_conversations USING btree (id)",
+    "ai_conversations_owner_idx":
+        "CREATE INDEX ai_conversations_owner_idx ON public.ai_conversations USING btree (app, subject, updated_at)",
+    "ai_conversations_updated_idx":
+        "CREATE INDEX ai_conversations_updated_idx ON public.ai_conversations USING btree (updated_at)",
+    "ai_messages_pkey": "CREATE UNIQUE INDEX ai_messages_pkey ON public.ai_messages USING btree (id)",
+    "ai_messages_sequence":
+        "CREATE UNIQUE INDEX ai_messages_sequence ON public.ai_messages USING btree (conversation_id, seq)",
+    "ai_messages_client_id":
+        "CREATE UNIQUE INDEX ai_messages_client_id ON public.ai_messages USING btree (conversation_id, client_id)",
+    "ai_usage_pkey": "CREATE UNIQUE INDEX ai_usage_pkey ON public.ai_usage USING btree (app, subject, day)",
+    "ai_usage_day_idx": "CREATE INDEX ai_usage_day_idx ON public.ai_usage USING btree (day)",
 }
 HARDSHIP_COLUMNS = {
     ("defense_hardship_access", "account_id"): ("text", "NO", "NO"),
@@ -167,6 +237,9 @@ DEVICE_API_PRIVILEGES = {
     "device_events": "SELECT, INSERT, DELETE",
     "device_refresh_history": "SELECT, INSERT",
     "memory_records": "SELECT, INSERT, UPDATE, DELETE",
+    "ai_conversations": "SELECT, INSERT, UPDATE, DELETE",
+    "ai_messages": "SELECT, INSERT, DELETE",
+    "ai_usage": "SELECT, INSERT, UPDATE, DELETE",
     "device_challenges": "SELECT, INSERT, UPDATE, DELETE",
 }
 DEVICE_API_COLUMNS = {
@@ -396,11 +469,14 @@ def _check_records(records):
     legacy = device + [(ENTITLEMENTS, LEGACY_ENTITLEMENTS_CHECKSUM)]
     hardship = (HARDSHIP_ACCESS, checksum(HARDSHIP_ACCESS))
     memory = (MEMORY_ENGINE, checksum(MEMORY_ENGINE))
+    chat = (AI_CHAT, checksum(AI_CHAT))
     if records not in (baseline, contract, device, entitlements, entitlements + [revocation],
                        entitlements + [revocation, hardship],
                        entitlements + [revocation, hardship, memory],
+                       entitlements + [revocation, hardship, memory, chat],
                        legacy, legacy + [revocation], legacy + [revocation, hardship],
-                       legacy + [revocation, hardship, memory]):
+                       legacy + [revocation, hardship, memory],
+                       legacy + [revocation, hardship, memory, chat]):
         raise RuntimeError("Unknown, incomplete or changed migration history")
 
 
@@ -408,7 +484,7 @@ def _entitlement_version(records):
     """3: final 003; 4: 003+004; 5: 003-005; 'legacy': first-release 003 that already holds the 004 columns."""
     if len(records) == 4 and records[3][1] == LEGACY_ENTITLEMENTS_CHECKSUM:
         return "legacy"
-    return {4: 3, 5: 4, 6: 5, 7: 5}.get(len(records), 0)
+    return {4: 3, 5: 4, 6: 5, 7: 5, 8: 5}.get(len(records), 0)
 
 
 def _constraint_checks(expected, message):
@@ -431,7 +507,8 @@ def _constraint_checks(expected, message):
         raise RuntimeError(message)
 
 
-def _contract_checks(applied, device_api_applied=False, entitlements_version=0, memory_applied=False):
+def _contract_checks(applied, device_api_applied=False, entitlements_version=0, memory_applied=False,
+                     ai_chat_applied=False):
     rows = yield (
         "SELECT name, to_regclass('public.' || name) IS NOT NULL FROM "
         "(VALUES ('device_installations'), ('device_links')) AS objects(name)"
@@ -480,6 +557,7 @@ def _contract_checks(applied, device_api_applied=False, entitlements_version=0, 
     if entitlements_version:
         yield from _entitlement_schema_checks(entitlements_version)
     yield from _memory_schema_checks(required=memory_applied)
+    yield from _ai_chat_schema_checks(required=ai_chat_applied)
 
 
 def _entitlement_schema_checks(version=None):
@@ -666,6 +744,46 @@ def _memory_schema_checks(required):
         raise RuntimeError("Required memory indexes have drifted")
 
 
+def _ai_chat_schema_checks(required):
+    names = ", ".join(f"'{table}'" for table in AI_CHAT_TABLES)
+    rows = yield (
+        "SELECT " + ", ".join(f"to_regclass('public.{table}') IS NOT NULL" for table in AI_CHAT_TABLES)
+    )
+    absent = [(False,) * len(AI_CHAT_TABLES)]
+    if rows != [(True,) * len(AI_CHAT_TABLES)]:
+        if required or rows != absent:
+            raise RuntimeError("Required AI chat tables have drifted")
+        return
+    columns = yield (
+        "SELECT c.relname, a.attname, t.typname, CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
+        "CASE WHEN a.attidentity = 'a' THEN 'YES' ELSE 'NO' END "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "JOIN pg_attribute a ON a.attrelid = c.oid JOIN pg_type t ON t.oid = a.atttypid "
+        f"WHERE n.nspname = 'public' AND c.relname IN ({names}) "
+        "AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped"
+    )
+    if {(t, c): (u, n, i) for t, c, u, n, i in columns} != AI_CHAT_COLUMNS:
+        raise RuntimeError("Required AI chat columns have drifted")
+    constraints = yield (
+        "SELECT r.relname, c.conname, c.contype, pg_get_constraintdef(c.oid, true) "
+        "FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid "
+        "JOIN pg_namespace n ON n.oid = r.relnamespace "
+        f"WHERE n.nspname = 'public' AND r.relname IN ({names}) "
+        "AND c.convalidated AND NOT c.condeferrable AND NOT c.condeferred"
+    )
+    if {(t, n): (k, d) for t, n, k, d in constraints} != AI_CHAT_CONSTRAINTS:
+        raise RuntimeError("Required AI chat constraints have drifted")
+    indexes = yield (
+        "SELECT idx.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+        "JOIN pg_class idx ON idx.oid = i.indexrelid JOIN pg_class tab ON tab.oid = i.indrelid "
+        f"JOIN pg_namespace n ON n.oid = tab.relnamespace WHERE n.nspname = 'public' "
+        f"AND tab.relname IN ({names}) "
+        "AND i.indisvalid AND i.indisready AND i.indimmediate"
+    )
+    if dict(indexes) != AI_CHAT_INDEXES:
+        raise RuntimeError("Required AI chat indexes have drifted")
+
+
 def _readiness_checks():
     if (yield "SELECT 1") != [(1,)]:
         raise RuntimeError("Database probe failed")
@@ -674,7 +792,7 @@ def _readiness_checks():
     yield from _constraint_checks(LEDGER_CONSTRAINTS, "Migration ledger invariants have drifted")
     entitlements_version = _entitlement_version(records)
     yield from _contract_checks(len(records) >= 2, len(records) >= 3, entitlements_version,
-                                len(records) >= 7)
+                                len(records) >= 7, len(records) >= 8)
 
 
 def _run_checks(connection, checks):
@@ -866,7 +984,7 @@ def _device_api_effective_privilege_checks(*, require_complete=True):
         table: {"select", "insert", "update", "delete"} & {
             word.strip().lower() for word in DEVICE_API_PRIVILEGES.get(table, "SELECT, INSERT, UPDATE").split(",")
         }
-        for table in DEVICE_API_TABLES + ENTITLEMENT_TABLES + MEMORY_TABLES
+        for table in DEVICE_API_TABLES + ENTITLEMENT_TABLES + MEMORY_TABLES + AI_CHAT_TABLES
     }
     for (name, kind, can_select, can_insert, can_update, can_delete,
          can_admin, extra_column_privilege) in rows:
@@ -904,6 +1022,13 @@ def check_memory_ready(connection):
     _run_checks(connection, _memory_schema_checks(required=True))
 
 
+def check_ai_chat_ready(connection):
+    """Runtime probe for the chat API: dedicated login, role privileges, schema 007."""
+    check_device_api_ready(connection)
+    _run_checks(connection, _memory_schema_checks(required=True))
+    _run_checks(connection, _ai_chat_schema_checks(required=True))
+
+
 def _configure_device_api_role(connection, secret_path):
     """Least-privilege login for the device API; refuses pre-existing privileged roles."""
     if not secret_path:
@@ -928,8 +1053,8 @@ def _configure_device_api_role(connection, secret_path):
     connection.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role))
     present = {row[0] for row in connection.execute(
         "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace "
-        "AND relname = ANY(%s)", (list(ENTITLEMENT_TABLES + MEMORY_TABLES),)).fetchall()}
-    for table in DEVICE_API_TABLES + tuple(t for t in ENTITLEMENT_TABLES + MEMORY_TABLES if t in present):
+        "AND relname = ANY(%s)", (list(ENTITLEMENT_TABLES + MEMORY_TABLES + AI_CHAT_TABLES),)).fetchall()}
+    for table in DEVICE_API_TABLES + tuple(t for t in ENTITLEMENT_TABLES + MEMORY_TABLES + AI_CHAT_TABLES if t in present):
         connection.execute(sql.SQL("REVOKE ALL ON public.{} FROM {}").format(
             sql.Identifier(table), role))
         privileges = DEVICE_API_PRIVILEGES.get(table, "SELECT, INSERT, UPDATE")
@@ -940,7 +1065,7 @@ def _configure_device_api_role(connection, secret_path):
 
 def migrate(connection, *, approve_contract=False, health_secret_path=None,
             approve_device_api=False, device_api_secret_path=None,
-            approve_entitlements=False, approve_memory=False):
+            approve_entitlements=False, approve_memory=False, approve_ai_chat=False):
     with connection.transaction():
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
         connection.execute(migration_text(BASELINE))
@@ -989,6 +1114,12 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
             if len(records) == 6:
                 _apply_script(connection, MEMORY_ENGINE)
                 records = _records(connection)
+        if approve_ai_chat:
+            if len(records) < 7:
+                raise RuntimeError("AI chat schema requires the memory schema (006)")
+            if len(records) == 7:
+                _apply_script(connection, AI_CHAT)
+                records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)
         if len(records) >= 3:
@@ -1017,6 +1148,10 @@ def main():
         "--approve-memory-schema", action="store_true",
         help="Apply 006 (consent-gated, encrypted Elektro-Engel memory) after 005; requires release approval",
     )
+    parser.add_argument(
+        "--approve-ai-chat-schema", action="store_true",
+        help="Apply 007 (encrypted AI chat history and durable usage accounting) after 006; requires release approval",
+    )
     args = parser.parse_args()
     try:
         with database.connect() as connection:
@@ -1030,6 +1165,8 @@ def main():
                 or os.environ.get("APPROVE_ENTITLEMENTS_SCHEMA") == "1",
                 approve_memory=args.approve_memory_schema
                 or os.environ.get("APPROVE_MEMORY_SCHEMA") == "1",
+                approve_ai_chat=args.approve_ai_chat_schema
+                or os.environ.get("APPROVE_AI_CHAT_SCHEMA") == "1",
                 device_api_secret_path=_nonempty_file(os.environ.get("DEVICE_API_DB_PASSWORD_FILE")),
             )
     except Exception:

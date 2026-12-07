@@ -83,7 +83,7 @@ def _fail(status, code, message):
 
 
 def install(application: FastAPI, *, store, authenticate_principal, admin=None, entitlement_store=None,
-            memory_store=None, consent_ledger=None, limits=None):
+            memory_store=None, consent_ledger=None, chat_store=None, limits=None):
     limits = limits or {"export": sec.SlidingWindowLimiter(6, 3600),
                         "delete": sec.SlidingWindowLimiter(5, 3600)}
     router = APIRouter()
@@ -119,6 +119,12 @@ def install(application: FastAPI, *, store, authenticate_principal, admin=None, 
                      "createdAt": r.created_at, "updatedAt": r.updated_at, "expiresAt": r.expires_at}
                     for r in memory_store.list(area, principal)],
             }
+        if chat_store is not None:
+            export["chat"] = {"conversations": [
+                {**item, "messages": [
+                    {"id": str(m.id), "role": m.role, "content": m.content, "createdAt": m.created_at}
+                    for m in item["messages"]]}
+                for item in chat_store.export(area, principal)]}
         return export
 
     @router.get("/v1/account/export")
@@ -147,6 +153,8 @@ def install(application: FastAPI, *, store, authenticate_principal, admin=None, 
             store.erase_principal(area, principal)
             if memory_store is not None and consent_ledger is not None:
                 consent_ledger.withdraw(area, principal)
+            if chat_store is not None:
+                chat_store.delete_all(area, principal, include_usage=True)
             admin.delete_user(principal)
 
         try:
@@ -185,5 +193,6 @@ def install_from_environment(application: FastAPI, environ=None):
     install(application, store=store, authenticate_principal=device_api.principal_authenticator_from_env(env),
             admin=admin, entitlement_store=getattr(state, "entitlement_store", None),
             memory_store=getattr(state, "memory_store", None),
-            consent_ledger=getattr(state, "memory_ledger", None))
+            consent_ledger=getattr(state, "memory_ledger", None),
+            chat_store=getattr(state, "chat_store", None))
     return True

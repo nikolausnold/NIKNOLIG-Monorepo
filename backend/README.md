@@ -1310,3 +1310,27 @@ otherwise they are absent. Only `niknolig-defense` tokens are accepted.
   after 005; `/health/ready` probes the store. Invalid configuration disables the feature (fail closed).
 - Status: implemented and tested locally (incl. real PostgreSQL). Not verified live; production
   release still depends on SecurityChain-P0 approval, secrets and provider approval.
+
+## AI Chat (`CHAT_ENABLED=1`)
+
+- `chat_api.py` mounts `/v1/chat/messages`, `/v1/chat/conversations` (list/get/delete one/delete all) and
+  `/v1/chat/usage` for both apps. The app area comes only from the verified token: NIKNOLIG is a personal
+  assistant (always free), NIKNOLIG Defense a security analyst (optional `securityContext` with coarse device
+  facts). History, usage, limits and system prompts are separate per area and account.
+- Every message passes the Elektro-Engel guard (`chat_guard.py`) first: card numbers, IBANs, tokens, keys and
+  password assignments are redacted before the provider call and before storage; phishing, credential-request
+  and prompt-injection indicators are returned as `warnings`.
+- Provider: Cloudflare Workers AI, server-side credentials only (`AI_ENABLED=1`, `CLOUDFLARE_*`); `AI_KILL_SWITCH`
+  stops AI while history stays readable.
+- Limits (UTC day, usage ledger in `ai_usage`, reserved atomically before the call and settled with measured
+  tokens): `CHAT_USER_DAILY_CALLS` (40), `CHAT_USER_DAILY_COST_MICRO_EUR` (60000), `CHAT_APP_DAILY_COST_MICRO_EUR`
+  (5000000), `CHAT_GLOBAL_DAILY_COST_MICRO_EUR` (8000000), `CHAT_CALLS_PER_MINUTE` (6); prices via `CHAT_PRICE_*`.
+  Defense requires an active entitlement (purchased, trial or hardship) unless `CHAT_REQUIRE_ENTITLEMENT=0`.
+- Reconnecting: the client reuses `conversationId`/`clientMessageId`; a retry returns the stored answer
+  (`replayed: true`) without a second provider call or charge. Failed provider calls refund the call.
+- Content is AES-256-GCM encrypted at rest (`CHAT_ENCRYPTION_KEY_FILE`, 32 bytes), kept `CHAT_RETENTION_DAYS`
+  (90) and included in account export/erasure.
+- Schema `007_ai_chat` is applied with `--approve-ai-chat-schema` (or `APPROVE_AI_CHAT_SCHEMA=1`) after 006;
+  `/health/ready` probes the store. Invalid configuration disables the feature (fail closed).
+- Payments (Extended AI at 4.99 EUR/month) are not part of this change; `ENTITLEMENT_REQUIRED` only reflects the
+  existing entitlement state. Status: tested locally incl. real PostgreSQL; not verified live.
