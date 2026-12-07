@@ -33,7 +33,7 @@ services:
   migrate:
     <<: *backend
     # Staging only: applies 001-006 (the approvals are explicit here and never inherited by production).
-    command: ["python", "migrate.py", "--approve-contract-schema", "--approve-device-api-schema", "--approve-entitlements-schema", "--approve-memory-schema", "--approve-ai-chat-schema"]
+    command: ["python", "migrate.py", "--approve-contract-schema", "--approve-device-api-schema", "--approve-entitlements-schema", "--approve-memory-schema", "--approve-ai-chat-schema", "--approve-device-push-schema"]
     environment:
       PGHOST: postgres
       PGPORT: "5432"

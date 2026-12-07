@@ -20,10 +20,12 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from psycopg.errors import UndefinedTable
 from starlette.concurrency import run_in_threadpool
 
 import device_security as sec
 import device_store as ds
+import push
 from authentication import (
     APP_AREAS, AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken,
     SupabaseTokenAuthenticator,
@@ -52,6 +54,10 @@ class RegisterBody(Strict):
 
 class RenameBody(Strict):
     displayName: StrictStr = Field(min_length=1, max_length=64)
+
+
+class PushTokenBody(Strict):
+    token: StrictStr = Field(pattern=r"^[A-Za-z0-9_:.-]{20,4096}$")
 
 
 class SessionBody(Strict):
@@ -96,6 +102,7 @@ NOT_FOUND = (404, "NOT_FOUND", "Resource was not found.")
 CONFLICT = (409, "CONFLICT", "Operation conflicts with current state.")
 INVALID = (400, "VALIDATION_FAILED", "Request validation failed.")
 LIMITED = (429, "RATE_LIMITED", "Too many requests.")
+PUSH_UNAVAILABLE = (503, "PUSH_UNAVAILABLE", "Push notifications are not configured for this app.")
 
 
 def _uuid(value):
@@ -370,6 +377,32 @@ def install(application: FastAPI, *, store: ds.DeviceStore, secret: bytes, authe
         name = _clean_text(body.displayName.strip(), required=True)
         return ok(await call(store.rename_device, me["id"], name))
 
+    @router.put("/v1/devices/me/push")
+    @guard
+    async def register_push(body: PushTokenBody, request: Request):
+        me, failure = await authed(request, "write")
+        if failure:
+            return failure
+        if me["app_area"] not in store.push_areas:
+            return _fail(*PUSH_UNAVAILABLE)
+        try:
+            await call(store.set_push_token, me["id"], body.token)
+        except UndefinedTable:
+            return _fail(*PUSH_UNAVAILABLE)
+        return ok({"status": "registered"})
+
+    @router.delete("/v1/devices/me/push")
+    @guard
+    async def unregister_push(request: Request):
+        me, failure = await authed(request, "write")
+        if failure:
+            return failure
+        try:
+            await call(store.clear_push_token, me["id"])
+        except UndefinedTable:
+            pass
+        return ok({"status": "unregistered"})
+
     @router.post("/v1/pairings")
     @guard
     async def create_pairing(request: Request):
@@ -554,6 +587,6 @@ def install_from_environment(application: FastAPI, environ=None):
             options="-c statement_timeout=3000 -c lock_timeout=2000",
         )
 
-    install(application, store=ds.DeviceStore(connect, secret), secret=secret,
+    install(application, store=ds.DeviceStore(connect, secret, push.senders_from_environment(env)), secret=secret,
             authenticate_principal=authenticate)
     return True

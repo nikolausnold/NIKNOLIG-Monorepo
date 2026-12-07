@@ -16,6 +16,7 @@
 !device_security.py
 !device_store.py
 !device_api.py
+!push.py
 !entitlements.py
 !memory_engine.py
 !memory_postgres.py

@@ -19,6 +19,7 @@ ENTITLEMENTS_REVOCATION = "004_defense_entitlements_revocation"
 HARDSHIP_ACCESS = "005_defense_hardship_access"
 MEMORY_ENGINE = "006_memory_engine"
 AI_CHAT = "007_ai_chat"
+DEVICE_PUSH = "008_device_push"
 # Checksum of 003 as first released in #230 (it already contained the 004 columns); #232 slimmed
 # 003 and moved those columns into 004. Databases that applied the first release keep working.
 LEGACY_ENTITLEMENTS_CHECKSUM = "4304c1b8411980a1416815bf6e6e691ddecee20b90bada22368235bf64ae133f"
@@ -34,6 +35,7 @@ ALTER TABLE defense_entitlements
 ENTITLEMENT_TABLES = ("defense_entitlements", "defense_hardship_access")
 MEMORY_TABLES = ("memory_consents", "memory_records")
 AI_CHAT_TABLES = ("ai_conversations", "ai_messages", "ai_usage")
+DEVICE_PUSH_TABLES = ("device_push_tokens",)
 _MEMORY_APP_CHECK = "CHECK (app = ANY (ARRAY['niknolig'::text, 'niknolig-defense'::text]))"
 _MEMORY_SUBJECT_CHECK = "CHECK (length(subject) >= 1 AND length(subject) <= 128)"
 MEMORY_COLUMNS = {
@@ -83,6 +85,27 @@ MEMORY_INDEXES = {
 }
 _AI_APP_CHECK = "CHECK (app = ANY (ARRAY['niknolig'::text, 'niknolig-defense'::text]))"
 _AI_SUBJECT_CHECK = "CHECK (length(subject) >= 1 AND length(subject) <= 128)"
+DEVICE_PUSH_COLUMNS = {
+    ("device_push_tokens", "device_id"): ("uuid", "NO", "NO"),
+    ("device_push_tokens", "app_area"): ("app_area", "NO", "NO"),
+    ("device_push_tokens", "token"): ("text", "NO", "NO"),
+    ("device_push_tokens", "created_at"): ("timestamptz", "NO", "NO"),
+    ("device_push_tokens", "updated_at"): ("timestamptz", "NO", "NO"),
+}
+DEVICE_PUSH_CONSTRAINTS = {
+    ("device_push_tokens", "device_push_tokens_pkey"): ("p", "PRIMARY KEY (device_id)"),
+    ("device_push_tokens", "device_push_tokens_installation_fkey"): (
+        "f", "FOREIGN KEY (device_id, app_area) REFERENCES device_installations(id, app_area) ON DELETE CASCADE"),
+    ("device_push_tokens", "device_push_tokens_token_format"): (
+        "c", "CHECK (length(token) >= 20 AND length(token) <= 4096 AND token ~ '^[A-Za-z0-9_:.-]+$'::text)"),
+    ("device_push_tokens", "device_push_tokens_token_unique"): ("u", "UNIQUE (token)"),
+}
+DEVICE_PUSH_INDEXES = {
+    "device_push_tokens_pkey":
+        "CREATE UNIQUE INDEX device_push_tokens_pkey ON public.device_push_tokens USING btree (device_id)",
+    "device_push_tokens_token_unique":
+        "CREATE UNIQUE INDEX device_push_tokens_token_unique ON public.device_push_tokens USING btree (token)",
+}
 AI_CHAT_COLUMNS = {
     ("ai_conversations", "id"): ("uuid", "NO", "NO"),
     ("ai_conversations", "app"): ("text", "NO", "NO"),
@@ -241,6 +264,7 @@ DEVICE_API_PRIVILEGES = {
     "ai_messages": "SELECT, INSERT, DELETE",
     "ai_usage": "SELECT, INSERT, UPDATE, DELETE",
     "device_challenges": "SELECT, INSERT, UPDATE, DELETE",
+    "device_push_tokens": "SELECT, INSERT, UPDATE, DELETE",
 }
 DEVICE_API_COLUMNS = {
     ("device_installations", "public_key"): ("bytea", "YES", "NO"),
@@ -470,13 +494,16 @@ def _check_records(records):
     hardship = (HARDSHIP_ACCESS, checksum(HARDSHIP_ACCESS))
     memory = (MEMORY_ENGINE, checksum(MEMORY_ENGINE))
     chat = (AI_CHAT, checksum(AI_CHAT))
+    push = (DEVICE_PUSH, checksum(DEVICE_PUSH))
     if records not in (baseline, contract, device, entitlements, entitlements + [revocation],
                        entitlements + [revocation, hardship],
                        entitlements + [revocation, hardship, memory],
                        entitlements + [revocation, hardship, memory, chat],
                        legacy, legacy + [revocation], legacy + [revocation, hardship],
                        legacy + [revocation, hardship, memory],
-                       legacy + [revocation, hardship, memory, chat]):
+                       legacy + [revocation, hardship, memory, chat],
+                       entitlements + [revocation, hardship, memory, chat, push],
+                       legacy + [revocation, hardship, memory, chat, push]):
         raise RuntimeError("Unknown, incomplete or changed migration history")
 
 
@@ -484,7 +511,7 @@ def _entitlement_version(records):
     """3: final 003; 4: 003+004; 5: 003-005; 'legacy': first-release 003 that already holds the 004 columns."""
     if len(records) == 4 and records[3][1] == LEGACY_ENTITLEMENTS_CHECKSUM:
         return "legacy"
-    return {4: 3, 5: 4, 6: 5, 7: 5, 8: 5}.get(len(records), 0)
+    return {4: 3, 5: 4, 6: 5, 7: 5, 8: 5, 9: 5}.get(len(records), 0)
 
 
 def _constraint_checks(expected, message):
@@ -508,7 +535,7 @@ def _constraint_checks(expected, message):
 
 
 def _contract_checks(applied, device_api_applied=False, entitlements_version=0, memory_applied=False,
-                     ai_chat_applied=False):
+                     ai_chat_applied=False, device_push_applied=False):
     rows = yield (
         "SELECT name, to_regclass('public.' || name) IS NOT NULL FROM "
         "(VALUES ('device_installations'), ('device_links')) AS objects(name)"
@@ -558,6 +585,7 @@ def _contract_checks(applied, device_api_applied=False, entitlements_version=0, 
         yield from _entitlement_schema_checks(entitlements_version)
     yield from _memory_schema_checks(required=memory_applied)
     yield from _ai_chat_schema_checks(required=ai_chat_applied)
+    yield from _device_push_schema_checks(required=device_push_applied)
 
 
 def _entitlement_schema_checks(version=None):
@@ -784,6 +812,42 @@ def _ai_chat_schema_checks(required):
         raise RuntimeError("Required AI chat indexes have drifted")
 
 
+def _device_push_schema_checks(required):
+    rows = yield "SELECT to_regclass('public.device_push_tokens') IS NOT NULL"
+    if rows != [(True,)]:
+        if required or rows != [(False,)]:
+            raise RuntimeError("Required device push tables have drifted")
+        return
+    columns = yield (
+        "SELECT c.relname, a.attname, t.typname, CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
+        "CASE WHEN a.attidentity = 'a' THEN 'YES' ELSE 'NO' END "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "JOIN pg_attribute a ON a.attrelid = c.oid JOIN pg_type t ON t.oid = a.atttypid "
+        "WHERE n.nspname = 'public' AND c.relname = 'device_push_tokens' "
+        "AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped"
+    )
+    if {(t, c): (u, n, i) for t, c, u, n, i in columns} != DEVICE_PUSH_COLUMNS:
+        raise RuntimeError("Required device push columns have drifted")
+    constraints = yield (
+        "SELECT r.relname, c.conname, c.contype, pg_get_constraintdef(c.oid, true) "
+        "FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid "
+        "JOIN pg_namespace n ON n.oid = r.relnamespace "
+        "WHERE n.nspname = 'public' AND r.relname = 'device_push_tokens' "
+        "AND c.convalidated AND NOT c.condeferrable AND NOT c.condeferred"
+    )
+    if {(t, n): (k, d) for t, n, k, d in constraints} != DEVICE_PUSH_CONSTRAINTS:
+        raise RuntimeError("Required device push constraints have drifted")
+    indexes = yield (
+        "SELECT idx.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+        "JOIN pg_class idx ON idx.oid = i.indexrelid JOIN pg_class tab ON tab.oid = i.indrelid "
+        "JOIN pg_namespace n ON n.oid = tab.relnamespace WHERE n.nspname = 'public' "
+        "AND tab.relname = 'device_push_tokens' "
+        "AND i.indisvalid AND i.indisready AND i.indimmediate"
+    )
+    if dict(indexes) != DEVICE_PUSH_INDEXES:
+        raise RuntimeError("Required device push indexes have drifted")
+
+
 def _readiness_checks():
     if (yield "SELECT 1") != [(1,)]:
         raise RuntimeError("Database probe failed")
@@ -792,7 +856,7 @@ def _readiness_checks():
     yield from _constraint_checks(LEDGER_CONSTRAINTS, "Migration ledger invariants have drifted")
     entitlements_version = _entitlement_version(records)
     yield from _contract_checks(len(records) >= 2, len(records) >= 3, entitlements_version,
-                                len(records) >= 7, len(records) >= 8)
+                                len(records) >= 7, len(records) >= 8, len(records) >= 9)
 
 
 def _run_checks(connection, checks):
@@ -984,7 +1048,7 @@ def _device_api_effective_privilege_checks(*, require_complete=True):
         table: {"select", "insert", "update", "delete"} & {
             word.strip().lower() for word in DEVICE_API_PRIVILEGES.get(table, "SELECT, INSERT, UPDATE").split(",")
         }
-        for table in DEVICE_API_TABLES + ENTITLEMENT_TABLES + MEMORY_TABLES + AI_CHAT_TABLES
+        for table in DEVICE_API_TABLES + ENTITLEMENT_TABLES + MEMORY_TABLES + AI_CHAT_TABLES + DEVICE_PUSH_TABLES
     }
     for (name, kind, can_select, can_insert, can_update, can_delete,
          can_admin, extra_column_privilege) in rows:
@@ -1053,8 +1117,9 @@ def _configure_device_api_role(connection, secret_path):
     connection.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(role))
     present = {row[0] for row in connection.execute(
         "SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace "
-        "AND relname = ANY(%s)", (list(ENTITLEMENT_TABLES + MEMORY_TABLES + AI_CHAT_TABLES),)).fetchall()}
-    for table in DEVICE_API_TABLES + tuple(t for t in ENTITLEMENT_TABLES + MEMORY_TABLES + AI_CHAT_TABLES if t in present):
+        "AND relname = ANY(%s)", (list(ENTITLEMENT_TABLES + MEMORY_TABLES + AI_CHAT_TABLES + DEVICE_PUSH_TABLES),)).fetchall()}
+    for table in DEVICE_API_TABLES + tuple(
+            t for t in ENTITLEMENT_TABLES + MEMORY_TABLES + AI_CHAT_TABLES + DEVICE_PUSH_TABLES if t in present):
         connection.execute(sql.SQL("REVOKE ALL ON public.{} FROM {}").format(
             sql.Identifier(table), role))
         privileges = DEVICE_API_PRIVILEGES.get(table, "SELECT, INSERT, UPDATE")
@@ -1065,7 +1130,8 @@ def _configure_device_api_role(connection, secret_path):
 
 def migrate(connection, *, approve_contract=False, health_secret_path=None,
             approve_device_api=False, device_api_secret_path=None,
-            approve_entitlements=False, approve_memory=False, approve_ai_chat=False):
+            approve_entitlements=False, approve_memory=False, approve_ai_chat=False,
+            approve_device_push=False):
     with connection.transaction():
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_ID,))
         connection.execute(migration_text(BASELINE))
@@ -1120,6 +1186,12 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
             if len(records) == 7:
                 _apply_script(connection, AI_CHAT)
                 records = _records(connection)
+        if approve_device_push:
+            if len(records) < 8:
+                raise RuntimeError("Device push schema requires the AI chat schema (007)")
+            if len(records) == 8:
+                _apply_script(connection, DEVICE_PUSH)
+                records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)
         if len(records) >= 3:
@@ -1152,6 +1224,10 @@ def main():
         "--approve-ai-chat-schema", action="store_true",
         help="Apply 007 (encrypted AI chat history and durable usage accounting) after 006; requires release approval",
     )
+    parser.add_argument(
+        "--approve-device-push-schema", action="store_true",
+        help="Apply 008 (Firebase Cloud Messaging push tokens per device installation) after 007; requires release approval",
+    )
     args = parser.parse_args()
     try:
         with database.connect() as connection:
@@ -1167,6 +1243,8 @@ def main():
                 or os.environ.get("APPROVE_MEMORY_SCHEMA") == "1",
                 approve_ai_chat=args.approve_ai_chat_schema
                 or os.environ.get("APPROVE_AI_CHAT_SCHEMA") == "1",
+                approve_device_push=args.approve_device_push_schema
+                or os.environ.get("APPROVE_DEVICE_PUSH_SCHEMA") == "1",
                 device_api_secret_path=_nonempty_file(os.environ.get("DEVICE_API_DB_PASSWORD_FILE")),
             )
     except Exception:

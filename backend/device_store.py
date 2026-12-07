@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from uuid import UUID, uuid4
 
@@ -18,6 +19,7 @@ from psycopg.rows import dict_row, tuple_row
 
 import device_security as sec
 import migrate
+import push
 
 SCOPES = ("status:read", "events:read", "alerts:send")
 MAX_GRANT_SECONDS = 7 * 24 * 3600
@@ -25,6 +27,10 @@ MAX_PAGE = 100
 PRUNE_BATCH = 100
 DB_CALL_DEADLINE_SECONDS = 4.0
 DB_CALL_CLEANUP_SECONDS = 1.0
+# Events that wake the recipient even without a source device (the system raised them).
+PUSH_SYSTEM_KINDS = ("link_revoked", "session_refresh_reuse_detected")
+MAX_PENDING_PUSHES = 200
+_pending_pushes = threading.local()
 
 
 class Conflict(Exception):
@@ -86,9 +92,12 @@ def _device_view(row, prefix=""):
 
 
 class DeviceStore:
-    def __init__(self, connect, secret: bytes):
+    def __init__(self, connect, secret: bytes, push_senders=None):
         self._connect = connect
         self._secret = secret
+        self._push_senders = dict(push_senders or {})
+        self._push_slots = threading.BoundedSemaphore(MAX_PENDING_PUSHES)
+        self._push_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fcm")
         self._connection_lease = contextvars.ContextVar(
             f"device_store_connection_lease_{id(self)}", default=None)
 
@@ -106,7 +115,7 @@ class DeviceStore:
         lease = _ConnectionLease()
         token = self._connection_lease.set(lease)
         try:
-            task = asyncio.create_task(asyncio.to_thread(function, *args))
+            task = asyncio.create_task(asyncio.to_thread(self._run_and_push, function, *args))
         finally:
             self._connection_lease.reset(token)
         try:
@@ -130,6 +139,66 @@ class DeviceStore:
             "VALUES (%s, %s, %s, %s, %s)",
             (device_id, source, link_id, kind, detail),
         )
+        pending = getattr(_pending_pushes, "items", None)
+        caused_by_peer = source is not None and str(source) != str(device_id)
+        if pending is not None and (caused_by_peer or kind in PUSH_SYSTEM_KINDS):
+            pending.append((device_id, kind))
+
+    # ---- push wake-ups --------------------------------------------------
+    @property
+    def push_areas(self):
+        return frozenset(self._push_senders)
+
+    def _run_and_push(self, function, *args):
+        """Runs one store call; wake-ups for the events it committed are sent only after it succeeded."""
+        _pending_pushes.items = []
+        try:
+            result = function(*args)
+            pending = _pending_pushes.items
+        finally:
+            _pending_pushes.items = None
+        if pending and self._push_senders:
+            for device_id, kind in dict(pending).items():
+                if self._push_slots.acquire(blocking=False):
+                    self._push_pool.submit(self._deliver_push, device_id, kind)
+        return result
+
+    def _deliver_push(self, device_id, kind):
+        try:
+            with suppress(Exception):
+                target = self.get_push_target(device_id)
+                sender = self._push_senders.get(target[0]) if target else None
+                if sender and sender.send(target[1], kind) == push.TOKEN_INVALID:
+                    self.clear_push_token(device_id, target[1])
+        finally:
+            self._push_slots.release()
+
+    def get_push_target(self, device_id):
+        with self._tx() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT p.app_area, p.token FROM device_push_tokens p "
+                "JOIN device_installations d ON d.id = p.device_id AND d.app_area = p.app_area "
+                "WHERE p.device_id = %s AND d.identity_state = 'verified'", (device_id,))
+            row = cur.fetchone()
+            return (row["app_area"], row["token"]) if row else None
+
+    def set_push_token(self, device_id, token):
+        """Registers the token for this installation; a token that moved from another installation is released."""
+        with self._tx() as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM device_push_tokens WHERE token = %s AND device_id <> %s", (token, device_id))
+            cur.execute(
+                "INSERT INTO device_push_tokens(device_id, app_area, token) "
+                "SELECT id, app_area, %s FROM device_installations WHERE id = %s AND identity_state = 'verified' "
+                "ON CONFLICT (device_id) DO UPDATE SET token = EXCLUDED.token, updated_at = now()",
+                (token, device_id))
+            if not cur.rowcount:
+                raise NotFound
+
+    def clear_push_token(self, device_id, token=None):
+        with self._tx() as conn, conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM device_push_tokens WHERE device_id = %s AND (%s::text IS NULL OR token = %s)",
+                (device_id, token, token))
 
     # ---- identity -------------------------------------------------------
     def register_device(self, *, area, principal, installation_id, public_key, display_name):
@@ -191,6 +260,9 @@ class DeviceStore:
             cur.execute(
                 "UPDATE device_sessions SET revoked_at = now(), revoke_reason = 'device_revoked' "
                 "WHERE device_id = %s AND revoked_at IS NULL", (device_id,))
+            cur.execute("SELECT to_regclass('public.device_push_tokens') IS NOT NULL AS present")
+            if cur.fetchone()["present"]:
+                cur.execute("DELETE FROM device_push_tokens WHERE device_id = %s", (device_id,))
             cur.execute(
                 "UPDATE device_pairings SET state = 'cancelled' WHERE state IN ('open', 'claimed') "
                 "AND (initiator_device_id = %s OR claimant_device_id = %s)", (device_id, device_id))
