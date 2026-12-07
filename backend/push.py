@@ -21,6 +21,9 @@ import urllib.error
 import urllib.request
 
 import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
@@ -56,6 +59,12 @@ def _load_service_account(path):
         raise PushConfigurationError("service account token endpoint is not allowed")
     if not all(character.isalnum() or character in "-_" for character in fields["project_id"]):
         raise PushConfigurationError("service account project id is invalid")
+    try:
+        key = serialization.load_pem_private_key(fields["private_key"].encode(), None)
+    except (ValueError, TypeError, UnsupportedAlgorithm) as error:
+        raise PushConfigurationError("service account private key is invalid") from error
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise PushConfigurationError("service account private key is not RSA")
     return fields
 
 

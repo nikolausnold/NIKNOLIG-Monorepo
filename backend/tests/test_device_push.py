@@ -4,20 +4,24 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 import psycopg
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import asgi
+import account_api
 import device_api
 import device_store
 import migrate
@@ -121,6 +125,34 @@ class FcmSenderTests(unittest.TestCase):
             self.assertEqual(push.senders_from_environment({"PUSH_FCM_DEFENSE_SERVICE_ACCOUNT_FILE": os.devnull}), {})
             self.assertEqual(push.senders_from_environment({}), {})
 
+    def test_invalid_private_keys_disable_only_the_affected_area(self):
+        account = service_account()
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        invalid_keys = [
+            "not a private key",
+            key.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode(),
+            key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                              serialization.BestAvailableEncryption(b"password")).decode(),
+            ec.generate_private_key(ec.SECP256R1()).private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption()).decode(),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            good = Path(directory, "good.json")
+            bad = Path(directory, "bad.json")
+            good.write_text(json.dumps(account))
+            for invalid in invalid_keys:
+                with self.subTest(key=invalid[:30]):
+                    bad.write_text(json.dumps({**account, "private_key": invalid}))
+                    with self.assertRaises(push.PushConfigurationError):
+                        push._load_service_account(bad)
+                    senders = push.senders_from_environment({
+                        "PUSH_FCM_NIKNOLIG_SERVICE_ACCOUNT_FILE": str(good),
+                        "PUSH_FCM_DEFENSE_SERVICE_ACCOUNT_FILE": str(bad),
+                    })
+                    self.assertEqual(set(senders), {"niknolig"})
+
 
 class RecordingSender:
     def __init__(self, outcome=push.DELIVERED):
@@ -160,7 +192,7 @@ class DevicePushTests(unittest.TestCase):
         self.senders = {"niknolig": RecordingSender(), "niknolig-defense": RecordingSender()}
         self.client = self.make_client(self.senders)
 
-    def make_client(self, senders):
+    def make_client(self, senders, admin=None):
         def principal(token):
             kind, _, rest = token.partition(":")
             sub, _, area = rest.partition(":")
@@ -169,18 +201,22 @@ class DevicePushTests(unittest.TestCase):
             return sub, area
 
         store = device_store.DeviceStore(lambda: psycopg.connect(**self.role), SECRET, senders)
+        self.store = store
         application = asgi.create_app(readiness_probe=lambda *_: None, environment="production")
         device_api.install(application, store=store, secret=SECRET, authenticate_principal=principal)
+        if admin is not None:
+            account_api.install(application, store=store, authenticate_principal=principal, admin=admin)
         return TestClient(application)
 
     def phone(self, area, sub=None):
         return Phone(self.client, area, sub or f"user-{uuid.uuid4()}", "Phone")
 
     def link(self, a, b):
-        pairing = a.post("/v1/pairings").json()
-        self.assertEqual(b.post("/v1/pairings/claim", {"code": pairing["code"]}).status_code, 200)
-        a.post(f"/v1/pairings/{pairing['pairingId']}/confirm")
-        return b.post(f"/v1/pairings/{pairing['pairingId']}/confirm").json()["linkId"]
+        with patch.dict(self.store._push_senders, {}, clear=True):
+            pairing = a.post("/v1/pairings").json()
+            self.assertEqual(b.post("/v1/pairings/claim", {"code": pairing["code"]}).status_code, 200)
+            a.post(f"/v1/pairings/{pairing['pairingId']}/confirm")
+            return b.post(f"/v1/pairings/{pairing['pairingId']}/confirm").json()["linkId"]
 
     def token_row(self, phone):
         with psycopg.connect(**self.params) as connection:
@@ -217,6 +253,32 @@ class DevicePushTests(unittest.TestCase):
         second.put("/v1/devices/me/push", {"token": token})
         self.assertIsNone(self.token_row(first))
         self.assertEqual(self.token_row(second), ("niknolig", token))
+
+    def test_concurrent_token_transfers_are_serialized(self):
+        first, second = self.phone("niknolig"), self.phone("niknolig")
+        token = "c" * 40
+        with psycopg.connect(**self.params) as lock, ThreadPoolExecutor(max_workers=2) as pool:
+            lock.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (token,))
+            futures = [pool.submit(phone.put, "/v1/devices/me/push", {"token": token})
+                       for phone in (first, second)]
+            try:
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    with psycopg.connect(**self.params) as observer:
+                        waiting = observer.execute(
+                            "SELECT count(*) FROM pg_stat_activity WHERE datname = %s "
+                            "AND wait_event = 'advisory' AND query LIKE 'SELECT pg_advisory_xact_lock%%'",
+                            (self.name,)).fetchone()[0]
+                    if waiting == 2:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(waiting, 2)
+            finally:
+                lock.commit()
+            self.assertEqual([future.result().status_code for future in futures], [200, 200])
+        rows = [self.token_row(phone) for phone in (first, second)]
+        self.assertEqual(rows.count(("niknolig", token)), 1)
+        self.assertEqual(rows.count(None), 1)
 
     def test_registration_is_refused_for_an_app_without_push_configuration(self):
         client = self.make_client({"niknolig": RecordingSender()})
@@ -268,6 +330,22 @@ class DevicePushTests(unittest.TestCase):
         phone.put("/v1/devices/me/push", {"token": "r" * 40})
         self.assertEqual(phone.delete(f"/v1/devices/{phone.device_id}").status_code, 200)
         self.assertIsNone(self.token_row(phone))
+
+    def test_account_erasure_wakes_linked_devices_even_if_admin_deletion_fails(self):
+        class Admin:
+            def delete_user(self, principal):
+                raise account_api.AccountAdminError
+
+        self.client = self.make_client(self.senders, admin=Admin())
+        phone, peer = self.phone("niknolig"), self.phone("niknolig-defense")
+        self.link(phone, peer)
+        peer.put("/v1/devices/me/push", {"token": "e" * 40})
+        response = self.client.request(
+            "DELETE", "/v1/account", json={"confirm": "DELETE_ACCOUNT"},
+            headers={"Authorization": "Bearer " + f"principal:{phone.sub}:{phone.area}"})
+        self.assertEqual(response.status_code, 503)
+        self.wait(self.senders["niknolig-defense"])
+        self.assertEqual(self.senders["niknolig-defense"].calls, [("e" * 40, "link_revoked")])
 
 
 if __name__ == "__main__":

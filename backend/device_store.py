@@ -185,6 +185,7 @@ class DeviceStore:
     def set_push_token(self, device_id, token):
         """Registers the token for this installation; a token that moved from another installation is released."""
         with self._tx() as conn, conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (token,))
             cur.execute("DELETE FROM device_push_tokens WHERE token = %s AND device_id <> %s", (token, device_id))
             cur.execute(
                 "INSERT INTO device_push_tokens(device_id, app_area, token) "
@@ -318,7 +319,7 @@ class DeviceStore:
                 (area, principal))
             device_ids = [row["id"] for row in cur.fetchall()]
         for device_id in device_ids:
-            self.revoke_device(device_id)
+            self._run_and_push(self.revoke_device, device_id)
         if not device_ids:
             return 0
         with self._tx() as conn, conn.cursor() as cur:
