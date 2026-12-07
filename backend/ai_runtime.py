@@ -15,10 +15,13 @@ from authentication import (
     AppAreaMismatch, AuthenticationConfigurationError, InvalidAccessToken,
 )
 
-REQUIRED_SETTINGS = (
-    "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_AI_TOKEN_FILE",
-    "AUTH_ISSUER", "AUTH_JWKS_URL", "AUTH_AUDIENCE",
-)
+AUTH_SETTINGS = ("AUTH_ISSUER", "AUTH_JWKS_URL", "AUTH_AUDIENCE")
+PROVIDER_SETTINGS = {
+    # OpenAI is primary; its spend is metered in the shared ledger, so the database login is required too.
+    "openai": ("OPENAI_API_KEY_FILE", "PGHOST", "PGDATABASE", "DEVICE_API_DB_USER",
+               "DEVICE_API_DB_PASSWORD_FILE"),
+    "cloudflare": ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_AI_TOKEN_FILE"),
+}
 PERMISSIONS = frozenset({"ai:support", "ai:electro-engel"})
 # Access tokens are re-verified on every request, so this only bounds a single call.
 PRINCIPAL_TTL_SECONDS = 300
@@ -47,8 +50,13 @@ class BearerAuthenticator:
         return Principal(subject, area, PERMISSIONS, self._clock() + PRINCIPAL_TTL_SECONDS, True)
 
 
+def provider_name(env):
+    return (env.get("AI_PROVIDER") or "openai").strip()
+
+
 def missing_settings(env):
-    return [name for name in REQUIRED_SETTINGS if not (env.get(name) or "").strip()]
+    required = PROVIDER_SETTINGS.get(provider_name(env), ("AI_PROVIDER",)) + AUTH_SETTINGS
+    return [name for name in required if not (env.get(name) or "").strip()]
 
 
 def _limits(env):
@@ -77,14 +85,25 @@ def service_from_environment(env):
         return SupportService()
     try:
         from device_api import principal_authenticator_from_env
-        from workers_ai import WorkersAIHTTPTransport
 
-        provider = CloudflareWorkersAI(WorkersAIHTTPTransport(
-            account_id=env["CLOUDFLARE_ACCOUNT_ID"].strip(),
-            token_file=env["CLOUDFLARE_AI_TOKEN_FILE"]))
+        if provider_name(env) == "openai":
+            import chat_api
+            import chat_store
+            import openai_responses
+
+            client, pricing = openai_responses.from_environment(env)
+            provider = openai_responses.OpenAISupportProvider(
+                client, chat_store.UsageLedger(chat_api.connect_from_environment(env)),
+                openai_responses.support_limits(chat_api.limits_from_environment(env)), pricing)
+        else:
+            from workers_ai import WorkersAIHTTPTransport
+
+            provider = CloudflareWorkersAI(WorkersAIHTTPTransport(
+                account_id=env["CLOUDFLARE_ACCOUNT_ID"].strip(),
+                token_file=env["CLOUDFLARE_AI_TOKEN_FILE"]))
         authenticator = BearerAuthenticator(principal_authenticator_from_env(env))
         limits = _limits(env)
-    except (ValueError, OSError, AuthenticationConfigurationError):
+    except (ValueError, KeyError, OSError, AuthenticationConfigurationError):
         _log("ai_disabled_invalid_configuration")
         return SupportService()
     controls = RuntimeControls()

@@ -580,5 +580,28 @@ class BackendContractTests(unittest.TestCase):
                     self.assertFalse(validator.is_valid(invalid))
 
 
+class ContainerImageTests(unittest.TestCase):
+    def test_image_contains_every_local_module_the_asgi_app_imports(self):
+        import ast
+        local = {path.stem for path in BACKEND.glob("*.py")}
+        dockerfile = (BACKEND / "Dockerfile").read_text(encoding="utf-8")
+        ignore = (BACKEND / ".dockerignore").read_text(encoding="utf-8").split()
+        copied = {name[:-3] for line in dockerfile.splitlines() if line.startswith("COPY ")
+                  for name in line.split()[1:-1] if name.endswith(".py")}
+        pending, needed = ["asgi"], set()
+        while pending:
+            module = pending.pop()
+            for node in ast.walk(ast.parse((BACKEND / f"{module}.py").read_text(encoding="utf-8"))):
+                names = ([a.name.split(".")[0] for a in node.names] if isinstance(node, ast.Import)
+                         else [node.module.split(".")[0]] if isinstance(node, ast.ImportFrom)
+                         and node.module and node.level == 0 else [])
+                for name in names:
+                    if name in local and name not in needed:
+                        needed.add(name)
+                        pending.append(name)
+        self.assertEqual(set(), needed - copied)
+        self.assertEqual(set(), {name for name in needed if f"!{name}.py" not in ignore})
+
+
 if __name__ == "__main__":
     unittest.main()

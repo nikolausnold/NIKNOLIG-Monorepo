@@ -19,6 +19,7 @@ import chat_guard
 import chat_store as cs
 import migrate
 from ai_support import ProviderResult
+from openai_responses import ProviderRefused
 from authentication import InvalidAccessToken
 from device_security import SlidingWindowLimiter
 
@@ -124,13 +125,20 @@ class EnvironmentTests(unittest.TestCase):
             self.assertFalse(chat_api.install_from_environment(application, env))
             self.assertEqual(404, TestClient(application).get("/v1/chat/conversations").status_code)
 
+    def test_monthly_ceiling_is_at_most_ten_usd(self):
+        self.assertEqual(10_000_000, cs.ChatLimits().global_monthly_cost)
+        self.assertEqual(5, chat_api.limits_from_environment(
+            {"CHAT_GLOBAL_MONTHLY_COST_MICRO_USD": "5"}).global_monthly_cost)
+        with self.assertRaises(ValueError):
+            chat_api.limits_from_environment({"CHAT_GLOBAL_MONTHLY_COST_MICRO_USD": "10000001"})
+
     def test_pricing_and_limits_are_bounded(self):
         self.assertEqual(1, chat_api.Pricing().cost(1, 0))
         with self.assertRaises(ValueError):
             chat_api.Pricing(0, 1)
         with self.assertRaises(ValueError):
-            chat_api._limits({"CHAT_USER_DAILY_CALLS": "0"})
-        self.assertEqual(7, chat_api._limits({"CHAT_USER_DAILY_CALLS": "7"}).user_daily_calls)
+            chat_api.limits_from_environment({"CHAT_USER_DAILY_CALLS": "0"})
+        self.assertEqual(7, chat_api.limits_from_environment({"CHAT_USER_DAILY_CALLS": "7"}).user_daily_calls)
 
 
 class ChatHTTPContract:
@@ -481,6 +489,47 @@ class PostgreSQLTests(ChatHTTPContract, unittest.TestCase):
         self.assertEqual(0, self.store.usage("niknolig", subject, cs.date(2001, 1, 1))["calls"])
         self.assertEqual(1, len(self.store.export("niknolig", subject)))
         self.assertEqual(1, self.store.delete_all("niknolig", subject, include_usage=True))
+
+    def test_monthly_global_limit_spans_days_apps_and_resets_with_the_month(self):
+        limits = cs.ChatLimits(global_monthly_cost=100)
+        day = cs.date
+        self.store.reserve("niknolig", "m1", day(2031, 3, 1), cost=60, limits=limits)
+        self.store.reserve("niknolig-defense", "m2", day(2031, 3, 20), cost=40, limits=limits)
+        with self.assertRaises(cs.LimitReached) as raised:
+            self.store.reserve("niknolig", "m3", day(2031, 3, 25), cost=1, limits=limits)
+        self.assertEqual("BUDGET_EXHAUSTED", raised.exception.code)
+        self.store.settle("niknolig", "m1", day(2031, 3, 1), reserved=60, actual=10,
+                          input_tokens=1, output_tokens=1)
+        self.store.reserve("niknolig", "m3", day(2031, 3, 25), cost=50, limits=limits)
+        self.store.reserve("niknolig", "m3", day(2031, 4, 1), cost=100, limits=limits)
+
+    def test_account_erasure_cannot_reset_the_monthly_spend(self):
+        limits = cs.ChatLimits(global_monthly_cost=100)
+        day = cs.date
+        for subject, cost in (("e1", 50), ("e2", 30)):
+            self.store.reserve("niknolig", subject, day(2031, 5, 2), cost=cost, limits=limits)
+        for subject in ("e1", "e2"):
+            self.store.delete_all("niknolig", subject, include_usage=True)
+            self.assertEqual(0, self.store.usage("niknolig", subject, day(2031, 5, 2))["cost"])
+        self.store.reserve("niknolig", "e3", day(2031, 5, 3), cost=20, limits=limits)
+        with self.assertRaises(cs.LimitReached):
+            self.store.reserve("niknolig", "e3", day(2031, 5, 4), cost=1, limits=limits)
+
+    def test_refused_provider_request_is_free_but_an_ambiguous_failure_stays_charged(self):
+        def cost():
+            with psycopg.connect(**self.params) as connection:
+                return connection.execute(
+                    "SELECT cost_micro_eur FROM ai_usage WHERE subject = %s", (self.user,)).fetchone()[0]
+
+        def refuse(messages, max_tokens):
+            raise ProviderRefused
+
+        self.provider.complete = refuse
+        self.assertEqual(503, self.send().status_code)
+        self.assertEqual(0, cost())
+        self.provider.fail, self.provider.complete = True, FakeProvider.complete.__get__(self.provider)
+        self.assertEqual(503, self.send().status_code)
+        self.assertGreater(cost(), 0)
 
     def test_only_the_most_recent_conversations_are_kept(self):
         subject = "cap-" + uuid.uuid4().hex

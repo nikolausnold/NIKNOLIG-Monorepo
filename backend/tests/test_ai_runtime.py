@@ -15,6 +15,7 @@ from authentication import InvalidAccessToken
 def enabled_env(token_file, **changes):
     env = {
         "AI_ENABLED": "1",
+        "AI_PROVIDER": "cloudflare",
         "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
         "CLOUDFLARE_AI_TOKEN_FILE": token_file,
         "AUTH_ISSUER": "https://project.supabase.co/auth/v1",
@@ -46,6 +47,24 @@ class AiRuntimeTests(unittest.TestCase):
         self.assertIn("CLOUDFLARE_ACCOUNT_ID", "".join(c.args[0] for c in stderr.write.call_args_list))
         status, body = service.handle("Bearer x", {})
         self.assertEqual((503, "AI_DISABLED"), (status, body["error"]["code"]))
+
+    def test_openai_is_the_default_provider_and_needs_key_file_and_ledger_login(self):
+        env = enabled_env(self.token_file)
+        del env["AI_PROVIDER"]
+        self.assertEqual(["OPENAI_API_KEY_FILE", "PGHOST", "PGDATABASE", "DEVICE_API_DB_USER",
+                          "DEVICE_API_DB_PASSWORD_FILE"], ai_runtime.missing_settings(env))
+        key, password = Path(self.directory.name, "key"), Path(self.directory.name, "db")
+        key.write_text("sk-proj-" + "b" * 40 + "\n", encoding="utf-8")
+        password.write_text("pw\n", encoding="utf-8")
+        env.update(OPENAI_API_KEY_FILE=str(key), PGHOST="postgres", PGDATABASE="d",
+                   DEVICE_API_DB_USER="u", DEVICE_API_DB_PASSWORD_FILE=str(password))
+        self.assertEqual([], ai_runtime.missing_settings(env))
+        with patch("device_api.principal_authenticator_from_env", return_value=lambda token: None):
+            provider = ai_runtime.service_from_environment(env).provider
+        self.assertEqual(("openai", "gpt-4.1-mini", True),
+                         (provider.provider_id, provider.model_id, provider.accepts_app))
+        env["OPENAI_API_KEY_FILE"] = str(Path(self.directory.name, "missing"))
+        self.assertEqual(503, ai_runtime.service_from_environment(env).handle("Bearer x", {})[0])
 
     def test_unreadable_token_file_keeps_service_disabled(self):
         service = ai_runtime.service_from_environment(

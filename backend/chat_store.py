@@ -46,13 +46,27 @@ class LimitReached(ChatStoreError):
         self.code = code
 
 
+# Hard ceiling for all AI spend per UTC calendar month: 10 USD in micro-USD. Operators may only lower it.
+MAX_GLOBAL_MONTHLY_COST = 10_000_000
+ERASED_SUBJECT = "~erased"
+
+
 @dataclass(frozen=True)
 class ChatLimits:
-    """All ceilings are per UTC day; cost is in whole micro-euro."""
+    """Daily ceilings per UTC day plus one global monthly ceiling; cost is in whole micro-USD.
+
+    The ledger column is still named cost_micro_eur (schema 007 is unchanged); it holds micro-USD.
+    """
     user_daily_calls: int = 40
-    user_daily_cost: int = 60_000
-    app_daily_cost: int = 5_000_000
-    global_daily_cost: int = 8_000_000
+    user_daily_cost: int = 50_000
+    app_daily_cost: int = 1_000_000
+    global_daily_cost: int = 1_500_000
+    global_monthly_cost: int = MAX_GLOBAL_MONTHLY_COST
+
+    def __post_init__(self):
+        if (any(type(v) is not int or v < 1 for v in vars(self).values())
+                or self.global_monthly_cost > MAX_GLOBAL_MONTHLY_COST):
+            raise ValueError("invalid chat limits")
 
 
 @dataclass(frozen=True)
@@ -68,11 +82,68 @@ def _aad(kind, app, subject, row_id):
     return f"{kind}\x00{app}\x00{subject}\x00{row_id}".encode("utf-8")
 
 
-class PostgresChatStore:
+class UsageLedger:
+    """Durable, atomic usage ledger shared by the chat and the support route (one advisory lock)."""
+
+    def __init__(self, connect):
+        self._connect = connect
+
+    def reserve(self, app, subject, day: date, *, cost, limits: ChatLimits):
+        """Atomically count one call and reserve its maximum cost, or raise LimitReached."""
+        with self._connect() as connection, connection.transaction():
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (_USAGE_LOCK,))
+            row = connection.execute(
+                "SELECT calls, cost_micro_eur FROM ai_usage WHERE app = %s AND subject = %s AND day = %s",
+                (app, subject, day)).fetchone()
+            calls, spent = row or (0, 0)
+            app_spent, total_spent = connection.execute(
+                "SELECT COALESCE(SUM(cost_micro_eur) FILTER (WHERE app = %s), 0), "
+                "COALESCE(SUM(cost_micro_eur), 0) FROM ai_usage WHERE day = %s",
+                (app, day)).fetchone()
+            (month_spent,) = connection.execute(
+                "SELECT COALESCE(SUM(cost_micro_eur), 0) FROM ai_usage WHERE day >= %s AND day <= %s",
+                (day.replace(day=1), day)).fetchone()
+            if calls >= limits.user_daily_calls:
+                raise LimitReached("DAILY_LIMIT_REACHED")
+            if spent + cost > limits.user_daily_cost:
+                raise LimitReached("COST_LIMIT_REACHED")
+            if (app_spent + cost > limits.app_daily_cost or total_spent + cost > limits.global_daily_cost
+                    or month_spent + cost > limits.global_monthly_cost):
+                raise LimitReached("BUDGET_EXHAUSTED")
+            connection.execute(
+                "INSERT INTO ai_usage (app, subject, day, calls, cost_micro_eur) VALUES (%s, %s, %s, 1, %s) "
+                "ON CONFLICT (app, subject, day) DO UPDATE SET calls = ai_usage.calls + 1, "
+                "cost_micro_eur = ai_usage.cost_micro_eur + EXCLUDED.cost_micro_eur",
+                (app, subject, day, cost))
+            return {"calls": calls + 1, "cost": spent + cost}
+
+    def settle(self, app, subject, day: date, *, reserved, actual, input_tokens, output_tokens,
+               refund_call=False):
+        """Replace the reserved cost with the measured one (never below zero)."""
+        with self._connect() as connection, connection.transaction():
+            row = connection.execute(
+                "UPDATE ai_usage SET calls = calls - %s, input_tokens = input_tokens + %s, "
+                "output_tokens = output_tokens + %s, "
+                "cost_micro_eur = GREATEST(cost_micro_eur - %s + %s, 0) "
+                "WHERE app = %s AND subject = %s AND day = %s RETURNING calls, cost_micro_eur",
+                (1 if refund_call else 0, input_tokens, output_tokens, reserved, actual,
+                 app, subject, day)).fetchone()
+            return {"calls": row[0], "cost": row[1]} if row else {"calls": 0, "cost": 0}
+
+    def usage(self, app, subject, day: date):
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT calls, cost_micro_eur, input_tokens, output_tokens FROM ai_usage "
+                "WHERE app = %s AND subject = %s AND day = %s", (app, subject, day)).fetchone()
+        calls, cost, input_tokens, output_tokens = row or (0, 0, 0, 0)
+        return {"calls": calls, "cost": cost, "inputTokens": input_tokens, "outputTokens": output_tokens}
+
+
+class PostgresChatStore(UsageLedger):
     def __init__(self, connect, key: bytes):
         if type(key) is not bytes or len(key) != 32:
             raise ValueError("chat encryption key must be 32 bytes")
-        self._connect = connect
+        super().__init__(connect)
         self._aead = AESGCM(key)
 
     def _seal(self, text, kind, app, subject, row_id):
@@ -107,54 +178,6 @@ class PostgresChatStore:
             lease.close()
             task.add_done_callback(lambda t: t.cancelled() or t.exception())
             raise
-
-    # -- usage ledger -------------------------------------------------------------------------
-
-    def reserve(self, app, subject, day: date, *, cost, limits: ChatLimits):
-        """Atomically count one call and reserve its maximum cost, or raise LimitReached."""
-        with self._connect() as connection, connection.transaction():
-            connection.execute("SELECT pg_advisory_xact_lock(%s)", (_USAGE_LOCK,))
-            row = connection.execute(
-                "SELECT calls, cost_micro_eur FROM ai_usage WHERE app = %s AND subject = %s AND day = %s",
-                (app, subject, day)).fetchone()
-            calls, spent = row or (0, 0)
-            app_spent, total_spent = connection.execute(
-                "SELECT COALESCE(SUM(cost_micro_eur) FILTER (WHERE app = %s), 0), "
-                "COALESCE(SUM(cost_micro_eur), 0) FROM ai_usage WHERE day = %s",
-                (app, day)).fetchone()
-            if calls >= limits.user_daily_calls:
-                raise LimitReached("DAILY_LIMIT_REACHED")
-            if spent + cost > limits.user_daily_cost:
-                raise LimitReached("COST_LIMIT_REACHED")
-            if app_spent + cost > limits.app_daily_cost or total_spent + cost > limits.global_daily_cost:
-                raise LimitReached("BUDGET_EXHAUSTED")
-            connection.execute(
-                "INSERT INTO ai_usage (app, subject, day, calls, cost_micro_eur) VALUES (%s, %s, %s, 1, %s) "
-                "ON CONFLICT (app, subject, day) DO UPDATE SET calls = ai_usage.calls + 1, "
-                "cost_micro_eur = ai_usage.cost_micro_eur + EXCLUDED.cost_micro_eur",
-                (app, subject, day, cost))
-            return {"calls": calls + 1, "cost": spent + cost}
-
-    def settle(self, app, subject, day: date, *, reserved, actual, input_tokens, output_tokens,
-               refund_call=False):
-        """Replace the reserved cost with the measured one (never below zero)."""
-        with self._connect() as connection, connection.transaction():
-            row = connection.execute(
-                "UPDATE ai_usage SET calls = calls - %s, input_tokens = input_tokens + %s, "
-                "output_tokens = output_tokens + %s, "
-                "cost_micro_eur = GREATEST(cost_micro_eur - %s + %s, 0) "
-                "WHERE app = %s AND subject = %s AND day = %s RETURNING calls, cost_micro_eur",
-                (1 if refund_call else 0, input_tokens, output_tokens, reserved, actual,
-                 app, subject, day)).fetchone()
-            return {"calls": row[0], "cost": row[1]} if row else {"calls": 0, "cost": 0}
-
-    def usage(self, app, subject, day: date):
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT calls, cost_micro_eur, input_tokens, output_tokens FROM ai_usage "
-                "WHERE app = %s AND subject = %s AND day = %s", (app, subject, day)).fetchone()
-        calls, cost, input_tokens, output_tokens = row or (0, 0, 0, 0)
-        return {"calls": calls, "cost": cost, "inputTokens": input_tokens, "outputTokens": output_tokens}
 
     # -- conversations ------------------------------------------------------------------------
 
@@ -274,6 +297,17 @@ class PostgresChatStore:
             deleted = connection.execute(
                 "DELETE FROM ai_conversations WHERE app = %s AND subject = %s", (app, subject)).rowcount
             if include_usage:
+                # Erasure must not reset the global spend: move the cost to an anonymous aggregate row.
+                connection.execute("SELECT pg_advisory_xact_lock(%s)", (_USAGE_LOCK,))
+                connection.execute(
+                    "INSERT INTO ai_usage (app, subject, day, calls, input_tokens, output_tokens, cost_micro_eur) "
+                    "SELECT app, %s, day, 0, SUM(input_tokens), SUM(output_tokens), SUM(cost_micro_eur) "
+                    "FROM ai_usage WHERE app = %s AND subject = %s GROUP BY app, day "
+                    "ON CONFLICT (app, subject, day) DO UPDATE SET "
+                    "input_tokens = ai_usage.input_tokens + EXCLUDED.input_tokens, "
+                    "output_tokens = ai_usage.output_tokens + EXCLUDED.output_tokens, "
+                    "cost_micro_eur = ai_usage.cost_micro_eur + EXCLUDED.cost_micro_eur",
+                    (ERASED_SUBJECT, app, subject))
                 connection.execute("DELETE FROM ai_usage WHERE app = %s AND subject = %s", (app, subject))
         return deleted
 
