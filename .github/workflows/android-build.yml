@@ -17,6 +17,13 @@ jobs:
     env:
       NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
       NIKNOLIG_DEFENSE_BACKEND_URL: ${{ vars.NIKNOLIG_DEFENSE_BACKEND_URL }}
+      # Public Supabase client settings (URL + anon/publishable key) of the two separate projects. Variables are
+      # preferred; the secret names stay supported. Gradle refuses to build without them (see verifyAuthConfig).
+      NIKNOLIG_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+      NIKNOLIG_ACCOUNT_AUTH_KEY: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+      NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL }}
+      NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY }}
+      NIKNOLIG_REQUIRE_AUTH_CONFIG: "true"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,6 +32,27 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Require production account configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in NIKNOLIG_ACCOUNT_AUTH_URL NIKNOLIG_ACCOUNT_AUTH_KEY \
+                      NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing Actions configuration for $name. Set the repository variables NIKNOLIG_PRODUCTION_AUTH_URL/_KEY and NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL/_KEY (public Supabase URL and anon key only); APKs without them cannot sign in."
+              missing=1
+            fi
+          done
+          (( missing == 0 )) || exit 1
+          if [[ "$NIKNOLIG_ACCOUNT_AUTH_URL" == "$NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL" ]]; then
+            echo "::error::NIKNOLIG and NIKNOLIG Defense must use separate Supabase projects."
+            exit 1
+          fi
+          if [[ "$NIKNOLIG_ACCOUNT_AUTH_KEY" == "$NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY" ]]; then
+            echo "::error::NIKNOLIG and NIKNOLIG Defense must not share a client key."
+            exit 1
+          fi
       - name: Assemble both debug APKs
         shell: bash
         run: |

@@ -5,6 +5,7 @@
     android:fillViewport="true">
 
     <LinearLayout
+        android:id="@+id/learning_profile_root"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -266,5 +267,13 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/space_large"
             android:text="@string/learning_clear_data_button" />
+        <LinearLayout
+            android:id="@+id/memory_card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/space_large"
+            android:background="@drawable/card_surface"
+            android:orientation="vertical"
+            android:padding="@dimen/card_padding" />
     </LinearLayout>
 </ScrollView>

@@ -72,4 +72,42 @@ class BackendAnalysisTest {
         assertEquals(AnalysisFailure.TIMEOUT, outcome(true))
         assertEquals(AnalysisFailure.PROVIDER_UNAVAILABLE, outcome(false))
     }
+
+    private class Headers(val respond: (String) -> TransportResponse) : DeviceLinkTransport {
+        val calls = mutableListOf<Pair<String, Map<String, String>>>()
+        var body: Map<String, Any?>? = null
+        override fun request(method: String, path: String, bearer: String?, body: Map<String, Any?>?) =
+            request(method, path, bearer, body, emptyMap())
+
+        override fun request(
+            method: String, path: String, bearer: String?, body: Map<String, Any?>?, headers: Map<String, String>,
+        ): TransportResponse {
+            calls += path to headers
+            if (path == "/v1/ai/memory-assist") this.body = body
+            return respond(path)
+        }
+    }
+
+    @Test
+    fun usesMemoryRouteWithConsentReceiptOnly() {
+        val transport = Headers { TransportResponse(200, mapOf("text" to "Mit Gedächtnis")) }
+        val outcome = BackendAnalysisAdapter(transport, "niknolig", { "receipt" }) { "jwt" }.analyze(request)
+        assertEquals(listOf("/v1/ai/memory-assist" to mapOf("X-Memory-Consent" to "receipt")), transport.calls)
+        assertEquals(setOf("prompt"), transport.body!!.keys)
+        assertEquals("Mit Gedächtnis", (outcome as AnalysisOutcome.Success).result.sections.single().content)
+    }
+
+    @Test
+    fun staleReceiptFallsBackToPlainAnswer() {
+        val transport = Headers { path ->
+            if (path == "/v1/ai/memory-assist") {
+                TransportResponse(403, mapOf("error" to mapOf("code" to "CONSENT_REQUIRED")))
+            } else {
+                TransportResponse(200, mapOf("text" to "Ohne Gedächtnis"))
+            }
+        }
+        val outcome = BackendAnalysisAdapter(transport, "niknolig", { "old" }) { "jwt" }.analyze(request)
+        assertEquals(listOf("/v1/ai/memory-assist", "/v1/ai/support"), transport.calls.map { it.first })
+        assertEquals("Ohne Gedächtnis", (outcome as AnalysisOutcome.Success).result.sections.single().content)
+    }
 }

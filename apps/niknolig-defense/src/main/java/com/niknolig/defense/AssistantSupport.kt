@@ -46,16 +46,19 @@ internal class AssistantTaskStore(context: Context) {
         repository.replaceAll(tasks.map { it.text to it.done }) is TaskResult.Success
 }
 
+/** One line per measured outcome, so an unreachable server is never confused with a wrong answer or a timeout. */
+internal fun BackendHealthResult.statusLine(context: Context): String = when (this) {
+    is BackendHealthResult.Ready -> context.getString(R.string.status_backend_ok)
+    is BackendHealthResult.NotConfigured -> context.getString(R.string.status_backend_not_configured)
+    is BackendHealthResult.HttpError -> context.getString(R.string.status_backend_error, statusCode)
+    is BackendHealthResult.InvalidResponse -> context.getString(R.string.status_backend_invalid)
+    is BackendHealthResult.TimedOut -> context.getString(R.string.status_backend_timeout)
+    is BackendHealthResult.NetworkError -> context.getString(R.string.status_backend_down)
+    is BackendHealthResult.Live -> context.getString(R.string.support_backend_live)
+}
+
 internal fun SystemState.statusText(context: Context): String = listOf(
-    when (backend) {
-        is BackendHealthResult.Ready -> context.getString(R.string.status_backend_ok)
-        is BackendHealthResult.NotConfigured -> context.getString(R.string.status_backend_not_configured)
-        is BackendHealthResult.HttpError -> context.getString(R.string.status_backend_error, backend.statusCode)
-        is BackendHealthResult.InvalidResponse -> context.getString(R.string.status_backend_invalid)
-        is BackendHealthResult.TimedOut -> context.getString(R.string.status_backend_timeout)
-        is BackendHealthResult.NetworkError -> context.getString(R.string.status_backend_down)
-        is BackendHealthResult.Live -> context.getString(R.string.support_backend_live)
-    },
+    backend.statusLine(context),
     context.getString(
         if (!accountConfigured) R.string.status_account_not_configured
         else if (signedIn) R.string.status_account_signed_in else R.string.status_account_signed_out,

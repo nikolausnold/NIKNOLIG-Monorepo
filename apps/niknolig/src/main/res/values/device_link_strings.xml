@@ -86,7 +86,7 @@
     <string name="account_signed_out">Abgemeldet. Die Sitzung wurde auf diesem Gerät gelöscht.</string>
     <string name="login_restoring">Sitzung wird wiederhergestellt …</string>
     <string name="login_session_expired">Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.</string>
-    <string name="login_offline_tasks">Lokale Aufgaben offline öffnen</string>
+    <string name="login_offline_tasks">Ohne Konto fortfahren (Offline-Funktionen)</string>
     <string name="login_create_account">Neues Konto erstellen</string>
     <string name="login_back_to_signin">Zurück zur Anmeldung</string>
     <string name="login_forgot_password">Passwort vergessen</string>
@@ -222,4 +222,28 @@
     <string name="device_link_message_send_button">Nachricht schreiben</string>
     <string name="device_link_alerts_grant_button">Nachrichten für 24 Stunden erlauben</string>
     <string name="device_link_send_notice_invalid">Der Hinweis ist leer oder zu lang.</string>
+    <string name="main_sign_in_button">Anmelden</string>
+    <string name="main_sign_in_required">Diese Funktion benötigt ein Konto. Bitte melde dich an.</string>
+    <string name="main_offline_mode">Offline-Modus: Du bist nicht angemeldet. Lokale Funktionen stehen zur Verfügung.</string>
+    <string name="memory_heading">KI-Gedächtnis</string>
+    <string name="memory_description">Optional: NIKNOLIG merkt sich Fakten, die du hier speicherst, serverseitig und nutzt sie für KI-Antworten. Nur nach deiner ausdrücklichen Einwilligung; jederzeit löschbar.</string>
+    <string name="memory_input_hint">Fakt speichern (max. 500 Zeichen)</string>
+    <string name="memory_save_button">Speichern</string>
+    <string name="memory_delete_button">Löschen</string>
+    <string name="memory_clear_button">Gesamtes Gedächtnis löschen</string>
+    <string name="memory_clear_title">Gedächtnis löschen?</string>
+    <string name="memory_clear_message">Alle gespeicherten Einträge werden auf dem Server endgültig gelöscht.</string>
+    <string name="memory_grant_button">Einwilligen</string>
+    <string name="memory_grant_title">KI-Gedächtnis aktivieren?</string>
+    <string name="memory_grant_message">Gespeicherte Fakten werden auf dem Server abgelegt und KI-Anfragen als Kontext mitgegeben. Du kannst die Einwilligung jederzeit widerrufen.</string>
+    <string name="memory_withdraw_button">Einwilligung widerrufen</string>
+    <string name="memory_withdraw_title">Einwilligung widerrufen?</string>
+    <string name="memory_withdraw_message">Alle gespeicherten Einträge werden dabei gelöscht.</string>
+    <string name="memory_consent_on">KI-Gedächtnis ist aktiv.</string>
+    <string name="memory_consent_off">KI-Gedächtnis ist aus.</string>
+    <string name="memory_receipt_missing">Einwilligung auf diesem Gerät nicht vorhanden. Bitte erneut einwilligen.</string>
+    <string name="memory_sign_in_required">Zum Verwenden des KI-Gedächtnisses bitte anmelden.</string>
+    <string name="memory_limit_reached">Gedächtnis ist voll. Bitte Einträge löschen.</string>
+    <string name="memory_offline">Server nicht erreichbar.</string>
+    <string name="memory_unavailable">KI-Gedächtnis ist derzeit nicht verfügbar.</string>
 </resources>

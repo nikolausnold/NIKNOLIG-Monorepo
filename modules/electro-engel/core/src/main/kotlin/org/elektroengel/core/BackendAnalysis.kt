@@ -3,6 +3,7 @@ package org.elektroengel.core
 import java.nio.charset.StandardCharsets
 import org.niknolig.devicelink.DeviceLinkNetworkException
 import org.niknolig.devicelink.DeviceLinkTransport
+import org.niknolig.devicelink.TransportResponse
 
 /**
  * Elektro-Engel analysis through the NIKNOLIG backend (`POST /v1/ai/support`, feature `electro-engel`).
@@ -12,6 +13,8 @@ import org.niknolig.devicelink.DeviceLinkTransport
 class BackendAnalysisAdapter(
     private val transport: DeviceLinkTransport,
     private val app: String,
+    /** Consent receipt of the long-term memory; when present the memory-aware route is tried first. */
+    private val memoryConsent: () -> String? = { null },
     private val bearer: () -> String?,
 ) {
     fun analyze(request: AnalysisRequest): AnalysisOutcome {
@@ -26,10 +29,7 @@ class BackendAnalysisAdapter(
         val token = bearer()?.takeIf { it.isNotBlank() }
             ?: return AnalysisOutcome.Failure(AnalysisFailure.AUTH_REQUIRED)
         val response = try {
-            transport.request(
-                "POST", "/v1/ai/support", token,
-                mapOf("app" to app, "feature" to "electro-engel", "prompt" to prompt),
-            )
+            requestAnswer(token, prompt)
         } catch (error: DeviceLinkNetworkException) {
             return AnalysisOutcome.Failure(
                 if (error.timedOut) AnalysisFailure.TIMEOUT else AnalysisFailure.PROVIDER_UNAVAILABLE,
@@ -63,6 +63,24 @@ class BackendAnalysisAdapter(
             )
             else -> AnalysisOutcome.Failure(AnalysisFailure.PROVIDER_UNAVAILABLE)
         }
+    }
+
+    /** Memory use is optional: a missing route or a stale receipt falls back to the plain answer, never to an error. */
+    private fun requestAnswer(token: String, prompt: String): TransportResponse {
+        val receipt = memoryConsent()?.takeIf { it.isNotBlank() }
+        if (receipt != null) {
+            val answer = transport.request(
+                "POST", "/v1/ai/memory-assist", token, mapOf("prompt" to prompt),
+                mapOf(MemoryClient.CONSENT_HEADER to receipt),
+            )
+            val unusable = answer.status == 404 ||
+                (answer.status == 403 && errorCode(answer.body) == "CONSENT_REQUIRED")
+            if (!unusable) return answer
+        }
+        return transport.request(
+            "POST", "/v1/ai/support", token,
+            mapOf("app" to app, "feature" to "electro-engel", "prompt" to prompt),
+        )
     }
 
     private fun errorCode(body: Map<String, Any?>): String? =

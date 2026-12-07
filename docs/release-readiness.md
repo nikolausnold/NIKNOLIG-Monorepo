@@ -684,3 +684,12 @@ beweist ein Deployment. Ein lokaler DNS-Fehler beweist keinen globalen Ausfall.
 aber erst erfolgreiche neue CI-Läufe, externe Betriebsnachweise und die
 ausstehenden Produkt-/Sicherheitsfreigaben können die jeweilige Prüflücke
 schließen. Dieser Auftrag startet kein Deployment, Merge oder Release.
+
+## Production account configuration (Android builds)
+
+`android-build.yml` and `android-release.yml` fail unless these repository variables hold the **public** Supabase client values of two separate projects (never service-role, `sb_secret_` or OpenAI keys):
+
+- NIKNOLIG: `NIKNOLIG_PRODUCTION_AUTH_URL`, `NIKNOLIG_PRODUCTION_AUTH_KEY`
+- NIKNOLIG Defense: `NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL`, `NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY`
+
+The Gradle task `verifyAuthConfig` rejects non-`*.supabase.co` URLs and non-anon keys; release builds always run it.
