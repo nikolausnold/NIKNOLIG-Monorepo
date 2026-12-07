@@ -39,12 +39,13 @@ jobs:
       - name: Run tooling regression tests
         run: python3 -m unittest discover -s tools/tests
       - name: Check registered system repositories
+        id: system_report
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -m tools.system_updates --output "$RUNNER_TEMP/system-update-report.json"
       - name: Upload system update report
-        if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: always() && steps.system_report.outcome != 'skipped' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: system-update-report-${{ github.sha }}
