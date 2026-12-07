@@ -177,6 +177,32 @@ class BackendContractTests(unittest.TestCase):
         self.assertIn("minSdk 26", plan)
         self.assertIn("nicht durchgeführt", plan)
 
+    def test_device_link_stays_disabled_until_p0_approval(self):
+        root = BACKEND.parent
+        doc = (root / "docs/device-link-security-design.md").read_text(encoding="utf-8")
+        self.assertIn("P0-blockiert", doc)
+        self.assertIn("Vorschlag zur Entscheidung", doc)
+        for app in ("niknolig", "niknolig-defense"):
+            manifest = (root / f"apps/{app}/src/main/AndroidManifest.xml").read_text(
+                encoding="utf-8"
+            )
+            for forbidden in ("BLUETOOTH", "CAMERA", "NEARBY", "ACCESS_FINE_LOCATION"):
+                self.assertNotIn(forbidden, manifest)
+            package = "app" if app == "niknolig" else "defense"
+            source = root / f"apps/{app}/src/main/java/com/niknolig/{package}"
+            security = (source / "DeviceSecurity.kt").read_text(encoding="utf-8")
+            support = (source / "DeviceLinkSupport.kt").read_text(encoding="utf-8")
+            self.assertRegex(
+                security, r"val APPROVED: Set<PairingBlocker> = emptySet\(\)"
+            )
+            self.assertIn("PairingBlocker.values().filterNot { it in approved }", security)
+            self.assertIn("return if (open.isEmpty()) Open else Blocked(open)", security)
+            self.assertIn("val securityGate = PairingGate.evaluate()", support)
+            self.assertIn("return if (BuildConfig.DEVICE_LINK_P0_APPROVED) securityGate", support)
+            self.assertIn(
+                "DeviceLinkGate(deviceLinkPairingGate() == PairingGate.Open)", support
+            )
+
     def test_electro_engel_architecture_preserves_app_boundaries(self):
         root = BACKEND.parent
         settings = (root / "settings.gradle.kts").read_text(encoding="utf-8")
