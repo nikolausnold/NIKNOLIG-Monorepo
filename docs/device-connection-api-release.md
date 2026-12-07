@@ -231,13 +231,14 @@ Backend: `scripts/staging-deploy.sh deploy` führt Preflight, `pg_dump`-Backup u
 standardmäßig geschlossen, bis `device-staging.yml` bestanden ist und die Produktivfreigabe nach Abschnitt 10 erfolgt.
 Es liegen noch keine Staging-Testergebnisse vor.
 
-## 10. Produktive Aktivierung nur für NIKNOLIG
+## 10. Produktive Aktivierung
 
-Der Release-Workflow öffnet das Gate ausschließlich für NIKNOLIG: Environment `android-release`,
-Variablen `NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED=true` und `NIKNOLIG_PRODUCTION_AUTH_URL`, Secret
-`NIKNOLIG_PRODUCTION_AUTH_KEY` (veröffentlichbarer Supabase-Key). Fehlt eine Angabe bei geöffnetem Gate, bricht der
-Build ab. NIKNOLIG Defense erhält weder Gate noch Auth-Werte und bleibt geschlossen. Nach Anmeldung registriert die App
-das Gerät automatisch; Status, Verbindungen und Freigaben zeigen ausschließlich Serverdaten.
+Der Release-Workflow baut beide Apps mit geöffnetem Gerätegate (Standard) und je eigenem Supabase-Projekt:
+Environment `android-release`, Variablen `NIKNOLIG_PRODUCTION_AUTH_URL` und `NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL`,
+Secrets `NIKNOLIG_PRODUCTION_AUTH_KEY` und `NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY` (veröffentlichbare Supabase-Keys).
+Fehlt eine Angabe oder sind URL/Key beider Apps identisch, bricht der Build ab.
+`NIKNOLIG_APP_DEVICE_LINK_P0_APPROVED=false` schließt das Gate für NIKNOLIG. Nach Anmeldung registriert jede App das
+Gerät automatisch; Status, Verbindungen und Freigaben zeigen ausschließlich Serverdaten.
 
 ## 11. Automatisierte Zwei-Client-Absicherung und Wiederverbindung
 
@@ -253,7 +254,7 @@ Verifier ersetzt (eigene Tests in `test_authentication.py`).
 Android (NIKNOLIG): `DeviceLinkService` erneuert Sitzungen automatisch (Refresh, danach neue Challenge). Neu versucht
 `DeviceLinkActivity` bei vorübergehenden Fehlern (Netzwerk, Timeout, 408/429/5xx) die Synchronisierung mit
 exponentiellem Backoff (2 s bis 60 s), solange der Bildschirm sichtbar ist (`ReconnectBackoff`, JVM-getestet).
-NIKNOLIG Defense wurde nicht verändert.
+NIKNOLIG Defense verwendet dieselbe Wiederverbindungslogik in seinem eigenen Modul.
 
 **Dokumentierte Restlücke:** Eine physische Zwei-Geräte-Validierung (Android Keystore-Ed25519 auf realer Hardware, NSD in
 realen WLANs) wurde nicht durchgeführt und ist **kein Mergeblocker**. Der Android-Client selbst ist nur über JVM-Tests und
