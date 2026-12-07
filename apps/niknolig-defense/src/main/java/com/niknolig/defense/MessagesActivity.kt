@@ -1,41 +1,54 @@
 package com.niknolig.defense
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Build
 import android.os.Bundle
+import android.text.InputFilter
+import android.text.InputType
 import android.text.format.DateUtils
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import org.niknolig.devicelink.DeviceLinkService
-import org.niknolig.devicelink.HttpsTransport
+import org.niknolig.devicelink.CachedPeer
+import org.niknolig.devicelink.ChatMessage
+import org.niknolig.devicelink.MessageStatus
+import org.niknolig.devicelink.MessagingLedger
+import org.niknolig.devicelink.QueueResult
+import org.niknolig.devicelink.SyncResult
 
 /**
- * Messages that linked devices sent to this device (notices and alerts), read from this device's own event log
- * on the backend. A failed load is retried automatically with backoff while the screen is visible.
+ * Two-way messaging with linked devices. Messages are stored on this device, composed offline into an outbox
+ * and delivered automatically: on opening, via "Synchronize" and by backoff retries while the screen is visible.
  */
 class MessagesActivity : Activity() {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
-    private val retry = AutoRetry { load() }
+    private val retry = AutoRetry { synchronize() }
     private lateinit var statusView: TextView
+    private lateinit var recipientButton: Button
+    private lateinit var input: EditText
     private lateinit var listBox: LinearLayout
-    private lateinit var retryButton: Button
+    private var selected: CachedPeer? = null
+    private var requestedLinkId: String? = null
     private var generation = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!requireAccountSession()) return
+        requestedLinkId = intent.getStringExtra(EXTRA_LINK_ID)
         setContentView(buildLayout())
     }
 
     override fun onStart() {
         super.onStart()
         if (!requireAccountSession()) return
-        load()
+        render()
+        synchronize()
     }
 
     override fun onStop() {
@@ -58,16 +71,27 @@ class MessagesActivity : Activity() {
         root.addView(text(getString(R.string.messages_heading), 26f, primary = true, bold = true).also {
             if (Build.VERSION.SDK_INT >= 28) it.isAccessibilityHeading = true
         })
-        statusView = text(getString(R.string.messages_loading), 15f).apply {
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
+        statusView = text("", 15f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         root.addView(statusView)
-        retryButton = Button(this).apply {
-            setText(R.string.settings_retry_button)
-            visibility = View.GONE
-            setOnClickListener { retry.cancel(); load() }
+        recipientButton = Button(this).apply { setOnClickListener { chooseRecipient() } }
+        root.addView(recipientButton)
+        input = EditText(this).apply {
+            setHint(R.string.messages_compose_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            filters = arrayOf(InputFilter.LengthFilter(MessagingLedger.MAX_TEXT_LENGTH))
+            setTextColor(getColor(R.color.text_primary))
+            setHintTextColor(getColor(R.color.text_secondary))
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         }
-        root.addView(retryButton)
+        root.addView(input)
+        root.addView(Button(this).apply {
+            setText(R.string.messages_send_button)
+            setOnClickListener { send() }
+        })
+        root.addView(Button(this).apply {
+            setText(R.string.messages_sync_button)
+            setOnClickListener { retry.cancel(); synchronize(retryFailed = true) }
+        })
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(listBox)
         return ScrollView(this).apply {
@@ -77,84 +101,130 @@ class MessagesActivity : Activity() {
         }
     }
 
-    private fun load() {
+    private fun chooseRecipient() {
+        val peers = LocalMessaging.ledger(this).snapshot().peers
+        if (peers.isEmpty()) {
+            statusView.setText(R.string.messages_no_recipients)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.messages_recipient_title)
+            .setItems(peers.map { it.name }.toTypedArray()) { _, index ->
+                selected = peers[index]
+                render()
+            }
+            .setNegativeButton(R.string.settings_close, null)
+            .show()
+    }
+
+    private fun send() {
+        val peers = LocalMessaging.ledger(this).snapshot().peers
+        val peer = selected?.takeIf { chosen -> peers.any { it.linkId == chosen.linkId } } ?: peers.singleOrNull()
+        if (peer == null) {
+            statusView.setText(if (peers.isEmpty()) R.string.messages_no_recipients else R.string.messages_choose_first)
+            return
+        }
+        when (LocalMessaging.ledger(this).queueMessage(peer.linkId, peer.name, input.text.toString())) {
+            is QueueResult.Queued -> {
+                input.setText("")
+                selected = peer
+                render()
+                synchronize()
+            }
+            QueueResult.Empty -> statusView.setText(R.string.messages_empty_text)
+            QueueResult.TooLong -> statusView.setText(R.string.messages_too_long)
+            QueueResult.OutboxFull -> statusView.setText(R.string.messages_outbox_full)
+        }
+    }
+
+    private fun synchronize(retryFailed: Boolean = false) {
         val current = ++generation
-        retryButton.visibility = View.GONE
-        statusView.setText(R.string.messages_loading)
+        statusView.setText(R.string.messages_syncing)
         executor.execute {
-            val outcome = runCatching { fetch() }
+            if (retryFailed) LocalMessaging.ledger(applicationContext).retryFailed()
+            val result = LocalMessaging.sync(applicationContext)
             runOnUiThread {
                 if (isFinishing || isDestroyed || current != generation) return@runOnUiThread
-                outcome.onSuccess { messages ->
-                    retry.succeeded()
-                    show(messages)
-                }.onFailure { error ->
-                    statusView.setText(error.deviceLinkMessage())
-                    retryButton.visibility = View.VISIBLE
-                    if (error.isReconnectable()) retry.schedule()
-                }
+                finished(result)
             }
         }
     }
 
-    private fun fetch(): List<DeviceMessage> {
-        val token = AccountSession.token()
-        val gate = deviceLinkGate()
-        val store = PrefsLinkStateStore(applicationContext, DeviceLinkProfile.STATE_KEY_ALIAS)
-        val service = DeviceLinkService(
-            gate,
-            HttpsTransport(BuildConfig.BACKEND_BASE_URL),
-            DeviceKeys.open(applicationContext, DeviceLinkProfile.DEVICE_KEY_ALIAS),
-            store,
-        )
-        if (!service.isRegistered) {
-            if (token == null) throw org.niknolig.devicelink.DeviceLinkNetworkException(false)
-            DeviceRegistration.ensureRegistered(applicationContext, token)
+    private fun finished(result: SyncResult) {
+        render()
+        val error = result.error
+        if (error == null) {
+            retry.succeeded()
+            return
         }
-        val names = service.links().associate { it.peer.id to it.peer.displayName }
-        val received = service.events(EVENT_LIMIT).filter { it.sourceDeviceId != null && it.kind != "alert_sent" }
-        return sortMessages(received.map {
-            val millis = parseEventMillis(it.createdAt)
-            DeviceMessage(
-                names[it.sourceDeviceId].orEmpty(),
-                it.kind,
-                it.detail,
-                it.createdAt,
-                millis ?: Long.MIN_VALUE,
-            )
-        })
+        val queued = LocalMessaging.ledger(this).snapshot().queuedCount
+        statusView.text = if (queued > 0) {
+            getString(R.string.messages_offline_queued, queued)
+        } else {
+            getString(error.deviceLinkMessage())
+        }
+        if (error.isReconnectable()) retry.schedule()
     }
 
-    private fun show(messages: List<DeviceMessage>) {
+    private fun render() {
+        val snapshot = LocalMessaging.ledger(this).snapshot()
+        val peers = snapshot.peers
+        requestedLinkId?.let { id ->
+            peers.firstOrNull { it.linkId == id }?.let {
+                selected = it
+                requestedLinkId = null
+            }
+        }
+        if (selected == null || peers.none { it.linkId == selected?.linkId }) selected = peers.singleOrNull()
+        recipientButton.text = selected?.let { getString(R.string.messages_recipient_label, it.name) }
+            ?: getString(R.string.messages_choose_recipient)
+        val messages = snapshot.messages.sortedByDescending { it.timeMillis }
+        if (statusView.text.isNullOrEmpty() || messages.isEmpty() || statusView.text.toString() == getString(R.string.messages_syncing)) {
+            statusView.setText(if (messages.isEmpty()) R.string.messages_empty else R.string.messages_hint)
+        }
         listBox.removeAllViews()
-        statusView.setText(if (messages.isEmpty()) R.string.messages_empty else R.string.messages_hint)
         val gap = (12 * resources.displayMetrics.density).toInt()
-        messages.forEach { message ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setBackgroundResource(R.drawable.card_surface)
-                setPadding(gap, gap, gap, gap)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = gap }
-            }
-            val sender = message.senderName.ifEmpty { getString(R.string.messages_unknown_sender) }
-            card.addView(text(getString(deviceMessageKindLabel(message.kind)), 16f, primary = true, bold = true))
-            card.addView(text(sender, 14f))
-            message.detail?.takeIf { it.isNotBlank() }?.let { card.addView(text(it, 15f, primary = true)) }
-            if (message.sortKey != Long.MIN_VALUE) {
-                card.addView(
-                    text(
-                        DateUtils.formatDateTime(
-                            this, message.sortKey,
-                            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
-                        ),
-                        12f,
-                    ),
-                )
-            }
-            listBox.addView(card)
+        messages.forEach { listBox.addView(card(it, gap)) }
+    }
+
+    private fun card(message: ChatMessage, gap: Int): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.card_surface)
+            setPadding(gap, gap, gap, gap)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = gap }
         }
+        val peer = message.peerName.ifEmpty { getString(R.string.messages_unknown_sender) }
+        card.addView(
+            text(
+                getString(if (message.outgoing) R.string.messages_to else R.string.messages_from, peer),
+                16f, primary = true, bold = true,
+            ),
+        )
+        card.addView(text(message.text, 15f, primary = true))
+        val time = DateUtils.formatDateTime(
+            this, message.timeMillis,
+            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH,
+        )
+        val state = when (message.status) {
+            MessageStatus.QUEUED -> getString(R.string.messages_status_queued)
+            MessageStatus.SENT -> getString(R.string.messages_status_sent)
+            MessageStatus.FAILED -> getString(R.string.messages_status_failed)
+            MessageStatus.RECEIVED -> ""
+        }
+        card.addView(text(listOf(time, state).filter { it.isNotEmpty() }.joinToString(" · "), 12f))
+        if (message.status == MessageStatus.QUEUED || message.status == MessageStatus.FAILED) {
+            card.addView(Button(this).apply {
+                setText(R.string.messages_discard_button)
+                setOnClickListener {
+                    LocalMessaging.ledger(context).discard(message.id)
+                    render()
+                }
+            })
+        }
+        return card
     }
 
     private fun text(value: String, size: Float, primary: Boolean = false, bold: Boolean = false) = TextView(this).apply {
@@ -167,7 +237,7 @@ class MessagesActivity : Activity() {
         ).apply { topMargin = (8 * resources.displayMetrics.density).toInt() }
     }
 
-    private companion object {
-        const val EVENT_LIMIT = 50
+    companion object {
+        const val EXTRA_LINK_ID = "messages_link_id"
     }
 }

@@ -234,6 +234,7 @@ internal object AccountSession {
                 RefreshTokenStore(context, KEY_ALIAS).clear()
             }
         }
+        LocalMessaging.clear(context)
         if (previous != null) signIn().signOut(previous)
     }
 

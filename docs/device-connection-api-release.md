@@ -11,7 +11,7 @@ Neu in `backend/`: `device_security.py` (Kryptografie, Tokens, Rate-Limiter),
 
 | Bereich | Endpunkte |
 | --- | --- |
-| Geräteidentität | `POST /v1/devices` (Supabase-JWT + Ed25519-Besitznachweis), `DELETE /v1/devices/{id}` (Eigentümer-JWT oder Gerät selbst), `GET /v1/devices/me` |
+| Geräteidentität | `POST /v1/devices` (Supabase-JWT + Ed25519-Besitznachweis), `DELETE /v1/devices/{id}` (Eigentümer-JWT oder Gerät selbst), `GET /v1/devices/me`, `PUT /v1/devices/me` (Gerät umbenennen, erzeugt das Ereignis `device_renamed`) |
 | Sitzungen | `POST /v1/devices/{id}/challenge`, `POST /v1/devices/{id}/session`, `POST /v1/sessions/refresh`, `GET /v1/sessions`, `DELETE /v1/sessions/current` |
 | Pairing | `POST /v1/pairings`, `POST /v1/pairings/claim`, `GET /v1/pairings/{id}`, `POST /v1/pairings/{id}/confirm`, `POST /v1/pairings/{id}/cancel` |
 | Verbindungen | `GET /v1/links`, `DELETE /v1/links/{id}` |
@@ -290,3 +290,10 @@ die einzige Berechtigung). minSdk bleibt 26.
 
 **Validierung:** Backend-Tests laufen in `backend-contracts.yml`, Android-Build und JVM-Tests in `android-build.yml`.
 Nicht getestet: realer Supabase-Löschlauf und Zwei-Geräte-Hardware (kein Mergeblocker).
+
+## Nachrichten, Benachrichtigungen und Offline-Synchronisierung (Apps)
+
+- Nachrichten sind Ereignisse der Art `message` (max. 200 Zeichen) über `POST /v1/events` mit `linkId`; der Empfänger muss zuvor `alerts:send` freigeben („Nachrichten für 24 Stunden erlauben“). Der Server speichert nur den Ereignistext, keine weiteren Inhalte.
+- Beide Apps halten Nachrichten, Ausgang, Aktivitätsliste und Empfängerliste lokal (Keystore-verschlüsselt, `modules/device-link/core/.../Messaging.kt`). Der Ausgang wird bei App-Start, Öffnen von Nachrichten/Benachrichtigungen, über „Jetzt synchronisieren“ und per Backoff-Wiederholung automatisch zugestellt. Es sind keine zusätzlichen Android-Berechtigungen nötig (nur `INTERNET`); ein Hintergrunddienst existiert bewusst nicht.
+- Nach Zustellfehlern (400/403/404/409) wird eine Nachricht als „nicht zugestellt“ markiert; Netz- und Serverfehler lassen sie in der Warteschlange. Eine Wiederholung nach verlorener Antwort kann eine Nachricht doppelt zustellen.
+- NIKNOLIG Defense überträgt konkrete Sicherheitsbefunde eines Scans als `security_warning` in das eigene Ereignisprotokoll; sie erscheinen in der Benachrichtigungszentrale und können dort mit Elektro-Engel geprüft werden.

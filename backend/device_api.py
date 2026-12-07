@@ -34,7 +34,7 @@ MAX_BODY = 8192
 BODY_DEADLINE_SECONDS = 10.0
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-CLIENT_EVENT_KINDS = ("security_warning", "protection_applied", "info")
+CLIENT_EVENT_KINDS = ("security_warning", "protection_applied", "info", "message")
 PRIVATE_PATHS = ("/v1/devices", "/v1/sessions", "/v1/pairings", "/v1/links", "/v1/grants",
                  "/v1/status", "/v1/events", "/v1/account")
 
@@ -47,6 +47,10 @@ class RegisterBody(Strict):
     installationId: StrictStr = Field(pattern=UUID_RE.pattern)
     publicKey: StrictStr = Field(min_length=43, max_length=43)
     proof: StrictStr = Field(min_length=86, max_length=86)
+    displayName: StrictStr = Field(min_length=1, max_length=64)
+
+
+class RenameBody(Strict):
     displayName: StrictStr = Field(min_length=1, max_length=64)
 
 
@@ -368,6 +372,15 @@ def install(application: FastAPI, *, store: ds.DeviceStore, secret: bytes, authe
     async def me_view(request: Request):
         me, failure = await authed(request)
         return failure or ok({**ds._device_view(me), "status": await call(store.get_status, me["id"])})
+
+    @router.put("/v1/devices/me")
+    @guard
+    async def rename_me(body: RenameBody, request: Request):
+        me, failure = await authed(request, "write")
+        if failure:
+            return failure
+        name = _clean_text(body.displayName.strip(), required=True)
+        return ok(await call(store.rename_device, me["id"], name))
 
     @router.post("/v1/pairings")
     @guard
