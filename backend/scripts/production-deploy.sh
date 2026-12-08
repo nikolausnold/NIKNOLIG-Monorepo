@@ -15,10 +15,14 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ENV_FILE=production.env
 [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]] || { echo "Missing $ENV_FILE (copy production.env.example)" >&2; exit 1; }
 [[ "$(stat -c %a "$ENV_FILE")" =~ ^[46]00$ ]] || { echo "$ENV_FILE must be mode 600" >&2; exit 1; }
+BACKUP_DIR=/opt/nold/backups
+BACKUP_TEMP=""
+cleanup() { [[ -z "$BACKUP_TEMP" ]] || rm -f -- "$BACKUP_TEMP"; }
+trap cleanup EXIT
 
 # Values are read as data, never sourced or executed.
 get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- || true; }
-dc() { docker compose --project-name niknolig-production --env-file "$ENV_FILE" -f compose.production.yaml "$@"; }
+dc() { env -u COMPOSE_PROJECT_NAME docker compose --project-name "$(basename "$PRODUCTION_ROOT")" --project-directory "$PRODUCTION_ROOT" --env-file "$ENV_FILE" -f compose.production.yaml "$@"; }
 
 need() {
   local name value
@@ -38,9 +42,37 @@ need_file() {
 
 enabled() { [[ "$(get "$1")" == "1" ]]; }
 
+auth_preflight() {
+  local area issuer jwks audience
+  local shared_issuer shared_jwks shared_audience
+  shared_issuer="$(get AUTH_ISSUER)"
+  shared_jwks="$(get AUTH_JWKS_URL)"
+  shared_audience="$(get AUTH_AUDIENCE)"
+  for area in NIKNOLIG DEFENSE; do
+    issuer="$(get "${area}_AUTH_ISSUER")"
+    jwks="$(get "${area}_AUTH_JWKS_URL")"
+    audience="$(get "${area}_AUTH_AUDIENCE")"
+    if [[ -n "$issuer$jwks$audience" ]]; then
+      [[ -n "$issuer" && -n "$jwks" && -n "$audience" ]] || {
+        echo "$area authentication requires its complete issuer, JWKS URL, and audience triple" >&2
+        exit 1
+      }
+    else
+      [[ -n "$shared_issuer" && -n "$shared_jwks" && -n "$shared_audience" ]] || {
+        echo "$area authentication requires its complete *_AUTH_* triple or a complete shared AUTH_* triple" >&2
+        exit 1
+      }
+    fi
+  done
+}
+
 preflight() {
   command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
+  command -v age >/dev/null || { echo "age is required for encrypted database backups" >&2; exit 1; }
   need BACKEND_HOSTNAME BACKEND_HOSTNAME_CONFIRMED
+  need BACKUP_RECIPIENT
+  age --encrypt --recipient "$(get BACKUP_RECIPIENT)" </dev/null >/dev/null \
+    || { echo "BACKUP_RECIPIENT is not a valid age recipient" >&2; exit 1; }
   need_file POSTGRES_PASSWORD_SECRET_FILE HEALTH_PASSWORD_SECRET_FILE TLS_CERTIFICATE_FILE TLS_PRIVATE_KEY_FILE
   [[ "$(get BACKEND_HOSTNAME)" == "$(get BACKEND_HOSTNAME_CONFIRMED)" ]] || { echo "BACKEND_HOSTNAME_CONFIRMED must repeat BACKEND_HOSTNAME" >&2; exit 1; }
   if enabled DEVICE_API_ENABLED; then
@@ -68,32 +100,40 @@ preflight() {
       [[ -z "$(get "$name")" ]] || need_file "$name"
     done
   fi
-  if [[ -z "$(get NIKNOLIG_AUTH_ISSUER)$(get AUTH_ISSUER)" || -z "$(get DEFENSE_AUTH_ISSUER)$(get AUTH_ISSUER)" ]]; then
-    echo "Supabase issuer settings missing: NIKNOLIG_AUTH_ISSUER/NIKNOLIG_AUTH_JWKS_URL/NIKNOLIG_AUTH_AUDIENCE and DEFENSE_AUTH_* (or AUTH_*)" >&2
-    exit 1
-  fi
+  auth_preflight
   dc config --quiet
   echo "preflight ok"
 }
 
 approvals() {
   local name
+  if [[ -z "$(get APPROVE_CONTRACT_SCHEMA)" ]]; then export APPROVE_CONTRACT_SCHEMA=1; fi
   for name in DEVICE_API ENTITLEMENTS MEMORY AI_CHAT DEVICE_PUSH; do
     if [[ -z "$(get "APPROVE_${name}_SCHEMA")" ]]; then export "APPROVE_${name}_SCHEMA=1"; fi
   done
 }
 
 backup() {
-  mkdir -p backups
-  if dc ps --status running --services 2>/dev/null | grep -qx postgres; then
-    local out="backups/pre-deploy-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
-    dc exec -T postgres pg_dump -U backend_migrator niknolig_health | gzip > "$out"
-    [[ -s "$out" ]] || { echo "Backup is empty; aborting" >&2; rm -f "$out"; exit 1; }
-    ls -1t backups/pre-deploy-*.sql.gz | tail -n +15 | xargs -r rm -f --
-    echo "backup written"
-  else
-    echo "no running database; first deployment, backup skipped"
+  local recipient out
+  recipient="$(get BACKUP_RECIPIENT)"
+  [[ -n "$recipient" ]] || { echo "BACKUP_RECIPIENT is required for encrypted database backups" >&2; exit 1; }
+  install -d -m 700 "$BACKUP_DIR"
+  chmod 700 "$BACKUP_DIR"
+  out="$BACKUP_DIR/pre-deploy-$(date -u +%Y%m%dT%H%M%SZ).sql.age"
+  [[ ! -e "$out" ]] || { echo "Backup path already exists; refusing to overwrite" >&2; exit 1; }
+  BACKUP_TEMP="$(mktemp "${out}.tmp.XXXXXX")"
+  if ! dc exec -T postgres pg_dump -U backend_migrator -d niknolig_health --format=custom \
+    | age --encrypt --recipient "$recipient" > "$BACKUP_TEMP"; then
+    echo "Encrypted database backup failed" >&2
+    exit 1
   fi
+  [[ -s "$BACKUP_TEMP" ]] || { echo "Encrypted backup is empty; aborting" >&2; exit 1; }
+  chmod 600 "$BACKUP_TEMP"
+  ln "$BACKUP_TEMP" "$out"
+  rm -f -- "$BACKUP_TEMP"
+  BACKUP_TEMP=""
+  ls -1t "$BACKUP_DIR"/pre-deploy-*.sql.age | tail -n +15 | xargs -r rm -f --
+  echo "encrypted backup written"
 }
 
 verify() {
@@ -110,6 +150,7 @@ verify() {
 deploy() {
   preflight
   approvals
+  dc up -d --wait postgres
   backup
   dc build
   # `up` runs preflight -> postgres -> migrate (service_completed_successfully) -> api -> proxy in dependency order.

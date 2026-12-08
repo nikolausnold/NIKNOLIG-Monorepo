@@ -1233,7 +1233,8 @@ def main():
         with database.connect() as connection:
             migrate(
                 connection,
-                approve_contract=args.approve_contract_schema,
+                approve_contract=args.approve_contract_schema
+                or os.environ.get("APPROVE_CONTRACT_SCHEMA") == "1",
                 health_secret_path=os.environ.get("HEALTH_DB_PASSWORD_FILE"),
                 approve_device_api=args.approve_device_api_schema
                 or os.environ.get("APPROVE_DEVICE_API_SCHEMA") == "1",
