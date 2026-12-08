@@ -463,7 +463,7 @@ class DeviceApiTests(unittest.TestCase):
     def test_tampered_missing_and_unknown_tokens_rejected(self):
         phone = self.phone("niknolig")
         self.assertEqual(self.client.get("/v1/links").status_code, 401)
-        self.assertEqual(self.client.get("/v1/links", headers={"Authorization": "Bearer " + phone.access_token[:-2] + "AA"}).status_code, 401)
+        self.assertEqual(self.client.get("/v1/links", headers={"Authorization": "Bearer " + phone.access_token[:-2] + ("BB" if phone.access_token.endswith("AA") else "AA")}).status_code, 401)
         forged, _ = sec.issue_access_token(b"k" * 48, device_id=uuid.UUID(phone.device_id), session_id=uuid.uuid4(), area="niknolig")
         self.assertEqual(self.client.get("/v1/links", headers={"Authorization": "Bearer " + forged}).status_code, 401)
         valid_signature_unknown_session, _ = sec.issue_access_token(SECRET, device_id=uuid.UUID(phone.device_id), session_id=uuid.uuid4(), area="niknolig")
