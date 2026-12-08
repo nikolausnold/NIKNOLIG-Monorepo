@@ -210,6 +210,8 @@ class AppleClient:
                 if not isinstance(signed, str):
                     continue
                 info = self._transaction(app, signed)
+                if info.get("originalTransactionId") != txid:
+                    continue
                 renewal = item.get("signedRenewalInfo")
                 return info, (self.verifier.decode(renewal) if isinstance(renewal, str) else {}), item.get("status")
         raise PurchaseRejected

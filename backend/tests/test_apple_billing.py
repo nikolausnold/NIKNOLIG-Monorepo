@@ -166,20 +166,30 @@ class PurchaseTests(unittest.TestCase):
 
 
 class SubscriptionTests(unittest.TestCase):
-    def fetch(self, status, renew=1, renewal_overrides=None, **overrides):
+    def fetch(self, status, renew=1, renewal_overrides=None, unrelated_first=False, **overrides):
         pki = Pki()
         expires = int((time.time() + 86400) * 1000)
-        info = transaction(productId="ai_monthly", type="Auto-Renewable Subscription", expiresDate=expires)
+        info = transaction(productId="ai_monthly", type="Auto-Renewable Subscription", expiresDate=expires,
+                           originalTransactionId="2000000123456789")
         info.update(overrides)
         renewal = {"autoRenewStatus": renew,
                    "gracePeriodExpiresDate": int((time.time() + 172800) * 1000)}
         renewal.update(renewal_overrides or {})
-        body = {"data": [{"lastTransactions": [{
+        transactions = [{
             "status": status, "signedTransactionInfo": pki.sign(info),
-            "signedRenewalInfo": pki.sign(renewal)}]}]}
+            "signedRenewalInfo": pki.sign(renewal)}]
+        if unrelated_first:
+            unrelated = {**info, "originalTransactionId": "2000000987654321"}
+            transactions.insert(0, {
+                "status": 2, "signedTransactionInfo": pki.sign(unrelated),
+                "signedRenewalInfo": pki.sign(renewal)})
+        body = {"data": [{"lastTransactions": transactions}]}
         apple, _ = client(pki, {"/subscriptions/": body})
         return ab.AppleSubscriptionVerifier(apple, "ai_monthly").fetch(
             "niknolig-defense", "apple:2000000123456789", ACCOUNT)
+
+    def test_subscription_status_matches_requested_original_transaction_id(self):
+        self.assertEqual("active", self.fetch(1, unrelated_first=True)["state"])
 
     def test_states(self):
         active = self.fetch(1)
