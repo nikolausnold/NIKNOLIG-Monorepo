@@ -69,6 +69,8 @@ class ViewTests(unittest.TestCase):
     def test_price_and_absent_subscription(self):
         view = subs.subscription_view(None, NOW)
         self.assertEqual(("none", False, "4.99", 1), (view["state"], view["active"], view["priceEuro"], view["periodMonths"]))
+        play = subs.subscription_view(None, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
+        self.assertEqual(PRODUCT, play["productId"])
 
     def test_access_only_for_paid_unexpired_states(self):
         for state in ("active", "canceled", "grace"):
@@ -95,6 +97,7 @@ class ViewTests(unittest.TestCase):
         view = subs.subscription_view(row, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
         self.assertEqual("https://apps.apple.com/account/subscriptions", view["manageUrl"])
         self.assertEqual("apple", view["store"])
+        self.assertEqual(PRODUCT, view["productId"])
         self.assertNotIn("manageUrl", subs.subscription_view(
             None, NOW, product_id=PRODUCT, package_name="com.niknolig.app"))
 

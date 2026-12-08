@@ -55,6 +55,8 @@ def subscription_view(row, now, *, product_id=None, package_name=None):
     """Pure status mapping; `now` and the row times come from the database clock."""
     view = {"priceEuro": PRICE_EURO, "periodMonths": 1, "active": False, "state": "none",
             "autoRenewing": False}
+    if product_id:
+        view["productId"] = product_id
     if row is None:
         return view
     store = row.get("store")
@@ -64,7 +66,6 @@ def subscription_view(row, now, *, product_id=None, package_name=None):
         view["manageUrl"] = APPLE_MANAGE_URL
     elif store == "google_play":
         if product_id and package_name:
-            view["productId"] = product_id
             view["manageUrl"] = (f"{MANAGE_URL}?sku={quote(product_id, safe='')}"
                                  f"&package={quote(package_name, safe='')}")
         else:

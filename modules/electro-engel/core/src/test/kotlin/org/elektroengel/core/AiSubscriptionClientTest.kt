@@ -46,6 +46,24 @@ class AiSubscriptionClientTest {
     }
 
     @Test
+    fun acceptsExactAppleSubscriptionManagementLink() {
+        val apple = "https://apps.apple.com/account/subscriptions"
+        val fake = Fake { TransportResponse(200, active + ("manageUrl" to apple)) }
+        val status = (AiSubscriptionClient(fake) { "jwt" }.status() as AiSubscriptionOutcome.Success).status
+        assertEquals(apple, status.manageUrl)
+
+        for (foreign in listOf(
+            "https://apps.apple.com/account/subscriptions.evil",
+            "https://apps.apple.com.evil/account/subscriptions",
+            "https://apps.apple.com/account/subscriptions?next=https://evil.example",
+        )) {
+            val hostile = Fake { TransportResponse(200, active + ("manageUrl" to foreign)) }
+            val safe = (AiSubscriptionClient(hostile) { "jwt" }.status() as AiSubscriptionOutcome.Success).status
+            assertNull(safe.manageUrl)
+        }
+    }
+
+    @Test
     fun mapsFailures() {
         fun reason(response: () -> TransportResponse) =
             (AiSubscriptionClient(Fake(response)) { "jwt" }.status() as AiSubscriptionOutcome.Failure).reason

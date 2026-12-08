@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from urllib import error as urlerror
 from urllib import request as urlrequest
 from urllib.parse import quote
@@ -161,12 +162,12 @@ class EntitlementStore:
                 (account_id, REVERIFY_SECONDS)).fetchone()
         return row[0] if row else None
 
-    def mark_verified(self, account_id, purchase_token):
+    def mark_verified(self, account_id, purchase_token, purchased_at):
         with self._connect() as connection:
             connection.execute(
-                "UPDATE defense_entitlements SET purchase_verified_at = now() "
+                "UPDATE defense_entitlements SET purchased_at = %s, purchase_verified_at = now() "
                 "WHERE account_id = %s AND purchase_token_hash = %s AND revoked_at IS NULL",
-                (account_id, token_hash(purchase_token)))
+                (purchased_at, account_id, token_hash(purchase_token)))
 
     def revoke(self, account_id, purchase_token):
         with self._connect() as connection:
@@ -210,7 +211,7 @@ class EntitlementStore:
         except psycopg.errors.UndefinedTable:
             raise PurchaseUnavailable from None
 
-    def record_purchase(self, account_id, purchase_token):
+    def record_purchase(self, account_id, purchase_token, purchased_at):
         import psycopg
         digest = token_hash(purchase_token)
         try:
@@ -219,19 +220,16 @@ class EntitlementStore:
                     connection.execute(
                         "INSERT INTO defense_entitlements (account_id, purchase_token_hash, "
                         "purchase_token, purchased_at, purchase_verified_at) "
-                        "VALUES (%s, %s, %s, now(), now()) "
+                        "VALUES (%s, %s, %s, %s, now()) "
                         "ON CONFLICT (account_id) DO UPDATE SET "
                         "purchase_token_hash = EXCLUDED.purchase_token_hash, "
                         "purchase_token = EXCLUDED.purchase_token, "
-                        "purchased_at = CASE WHEN defense_entitlements.purchased_at IS NOT NULL "
-                        "AND defense_entitlements.revoked_at IS NULL "
-                        "THEN defense_entitlements.purchased_at ELSE now() END, "
+                        "purchased_at = EXCLUDED.purchased_at, "
                         "purchase_verified_at = now(), revoked_at = NULL "
                         "WHERE defense_entitlements.purchased_at IS NULL "
                         "OR defense_entitlements.revoked_at IS NOT NULL "
-                        "OR (defense_entitlements.purchase_token IS NULL "
-                        "AND defense_entitlements.purchase_token_hash = EXCLUDED.purchase_token_hash)",
-                        (account_id, digest, purchase_token))
+                        "OR defense_entitlements.purchase_token_hash = EXCLUDED.purchase_token_hash",
+                        (account_id, digest, purchase_token, purchased_at))
                     row, now = self._read(connection, account_id)
                 return entitlement_status(row, now)
         except psycopg.errors.UniqueViolation:
@@ -306,15 +304,25 @@ class PlayPurchaseVerifier:
             headers={"Authorization": f"Bearer {self._access_token()}",
                      "Content-Type": "application/json"})
 
-    def verify(self, purchase_token: str, account_id: str, acknowledge: bool = True) -> None:
-        """Raises PurchaseRejected for revoked, refunded, pending or foreign purchases."""
+    def verify(self, purchase_token: str, account_id: str, acknowledge: bool = True) -> datetime:
+        """Returns the verified store payment time; rejects revoked, pending or foreign purchases."""
         url_token = quote(purchase_token, safe="")
         data = self._call(self._request(url_token))
         if (data.get("purchaseState") != 0 or data.get("refundableQuantity") == 0
                 or data.get("obfuscatedExternalAccountId") != account_hash(account_id)):
             raise PurchaseRejected
+        purchase_time = data.get("purchaseTimeMillis")
+        if isinstance(purchase_time, str) and purchase_time.isascii() and purchase_time.isdigit():
+            purchase_time = int(purchase_time)
+        if type(purchase_time) is not int or purchase_time <= 0:
+            raise PurchaseUnavailable
+        try:
+            purchased_at = datetime.fromtimestamp(purchase_time / 1000, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            raise PurchaseUnavailable from None
         if acknowledge and data.get("acknowledgementState") != 1:
             self._call(self._request(f"{url_token}:acknowledge", "POST", b"{}"))
+        return purchased_at
 
 
 class Strict(BaseModel):
@@ -382,13 +390,16 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
                 token = store.reverification_token(principal)
                 if token is not None:
                     try:
-                        verifier.verify(token, principal, acknowledge=False)
-                        store.mark_verified(principal, token)
+                        purchased_at = verifier.verify(token, principal, acknowledge=False)
+                        store.mark_verified(principal, token, purchased_at)
                     except PurchaseRejected:
                         store.revoke(principal, token)
                     except PurchaseUnavailable:
                         pass  # keep a paid purchase active during Play outages; retried next read
-            return {**store.status(principal), "appAccountToken": apple_account_token(principal)}
+            status = store.status(principal)
+            if getattr(verifier, "apple", None) is not None:
+                status["appAccountToken"] = apple_account_token(principal)
+            return status
 
         return await guarded(request, read_limit, work)
 
@@ -409,8 +420,8 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
             return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
 
         def work(principal):
-            verifier.verify(body.purchaseToken, principal)
-            return store.record_purchase(principal, body.purchaseToken)
+            purchased_at = verifier.verify(body.purchaseToken, principal)
+            return store.record_purchase(principal, body.purchaseToken, purchased_at)
 
         return await guarded(request, write_limit, work)
 

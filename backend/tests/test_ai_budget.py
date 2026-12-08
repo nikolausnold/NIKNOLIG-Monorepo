@@ -33,6 +33,35 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.policy(**bad)
 
+    def test_funding_queries_require_fresh_verification_and_store_payment_month(self):
+        class Result:
+            def __init__(self, value):
+                self.value = value
+
+            def fetchone(self):
+                return (self.value,)
+
+        class Connection:
+            def __init__(self):
+                self.queries = []
+
+            def execute(self, query, params=None):
+                self.queries.append((query, params))
+                if "to_regclass" in query:
+                    return Result("present")
+                return Result(2)
+
+        connection = Connection()
+        self.policy().monthly_ceiling(connection, "2026-12-01")
+        subscription_query, subscription_params = connection.queries[1]
+        purchase_query, purchase_params = connection.queries[3]
+        self.assertIn("verified_at >= now() - make_interval", subscription_query)
+        self.assertEqual(budget.SUBSCRIPTION_VERIFICATION_MAX_AGE_SECONDS, subscription_params[1])
+        self.assertIn("purchase_verified_at >= now() - make_interval", purchase_query)
+        self.assertIn("(purchased_at AT TIME ZONE 'UTC')::date >= %s", purchase_query)
+        self.assertEqual(("2026-12-01",), purchase_params[1:])
+        self.assertEqual(budget.PURCHASE_VERIFICATION_MAX_AGE_SECONDS, purchase_params[0])
+
 
 class EnvironmentTests(unittest.TestCase):
     def test_dynamic_budget_is_opt_in(self):

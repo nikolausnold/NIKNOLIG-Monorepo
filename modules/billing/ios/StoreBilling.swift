@@ -132,6 +132,8 @@ final class StoreBilling: ObservableObject {
     @Published private(set) var accessToken: String?
     @Published private(set) var entitlement: DefenseEntitlement?
     @Published private(set) var subscription: AISubscription?
+    @Published private(set) var entitlementStatusKnown = false
+    @Published private(set) var subscriptionStatusKnown = false
     @Published private(set) var usage: AIUsage?
     @Published private(set) var products: [String: Product] = [:]
     @Published private(set) var busy = false
@@ -234,6 +236,8 @@ final class StoreBilling: ObservableObject {
     private func clearSessionState() {
         entitlement = nil
         subscription = nil
+        entitlementStatusKnown = false
+        subscriptionStatusKnown = false
         usage = nil
         purchaseAccountToken = nil
     }
@@ -255,12 +259,15 @@ final class StoreBilling: ObservableObject {
     func refresh() async {
         guard let api = api, let token = accessToken else { return }
         let generation = sessionGeneration
+        if app == .defense { entitlementStatusKnown = false }
+        if !subscriptionProductID.isEmpty { subscriptionStatusKnown = false }
         do {
             if app == .defense {
                 let updated = try await api.send(
                     "GET", "/v1/entitlements/defense", token: token, as: DefenseEntitlement.self)
                 guard isCurrentSession(token, generation: generation) else { return }
                 entitlement = updated
+                entitlementStatusKnown = true
                 if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
             }
             if !subscriptionProductID.isEmpty {
@@ -268,6 +275,7 @@ final class StoreBilling: ObservableObject {
                     "GET", "/v1/subscriptions/ai", token: token, as: AISubscription.self)
                 guard isCurrentSession(token, generation: generation) else { return }
                 subscription = updated
+                subscriptionStatusKnown = true
                 if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
             }
             let updatedUsage = try? await api.send("GET", "/v1/chat/usage", token: token, as: AIUsage.self)
@@ -316,14 +324,17 @@ final class StoreBilling: ObservableObject {
 
     func buy(_ product: Product) async {
         guard !busy else { return }
-        guard signedIn else { notice = BillingFailure.notSignedIn.message; return }
+        guard let sessionToken = accessToken else { notice = BillingFailure.notSignedIn.message; return }
+        let generation = sessionGeneration
+        busy = true
+        defer { busy = false }
+        guard await checkPurchaseEligibility(product.id, token: sessionToken, generation: generation) else { return }
+        guard isCurrentSession(sessionToken, generation: generation) else { return }
         guard let token = accountToken(for: product.id) else {
             notice = BillingFailure.unavailable.message
             await refresh()
             return
         }
-        busy = true
-        defer { busy = false }
         do {
             switch try await product.purchase(options: [.appAccountToken(token)]) {
             case .success(let verification):
@@ -341,6 +352,54 @@ final class StoreBilling: ObservableObject {
             }
         } catch {
             notice = "Der Kauf konnte nicht abgeschlossen werden."
+        }
+    }
+
+    private func checkPurchaseEligibility(_ productID: String, token: String, generation: Int) async -> Bool {
+        guard let api = api else {
+            notice = BillingFailure.notConfigured.message
+            return false
+        }
+        do {
+            if productID == subscriptionProductID {
+                subscriptionStatusKnown = false
+                let updated = try await api.send(
+                    "GET", "/v1/subscriptions/ai", token: token, as: AISubscription.self)
+                guard isCurrentSession(token, generation: generation) else { return false }
+                subscription = updated
+                subscriptionStatusKnown = true
+                if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
+                guard !updated.active else {
+                    notice = BillingFailure.conflict.message
+                    return false
+                }
+            } else if app == .defense, productID == defenseProductID {
+                entitlementStatusKnown = false
+                let updated = try await api.send(
+                    "GET", "/v1/entitlements/defense", token: token, as: DefenseEntitlement.self)
+                guard isCurrentSession(token, generation: generation) else { return false }
+                entitlement = updated
+                entitlementStatusKnown = true
+                if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
+                guard !updated.hasAccess else {
+                    notice = BillingFailure.conflict.message
+                    return false
+                }
+            } else {
+                notice = BillingFailure.notConfigured.message
+                return false
+            }
+            return true
+        } catch let failure as BillingFailure {
+            guard isCurrentSession(token, generation: generation) else { return false }
+            if failure == .unauthorized { signOut() }
+            notice = failure.message
+            return false
+        } catch {
+            if isCurrentSession(token, generation: generation) {
+                notice = BillingFailure.unavailable.message
+            }
+            return false
         }
     }
 
@@ -479,7 +538,7 @@ struct BillingView: View {
 
     private var defenseSection: some View {
         Section("NIKNOLIG Defense") {
-            if let entitlement = billing.entitlement {
+            if billing.entitlementStatusKnown, let entitlement = billing.entitlement {
                 Text(defenseStatus(entitlement))
                 if entitlement.state == "trial_available" {
                     Button("5 Tage kostenlos testen") { Task { await billing.startTrial() } }
@@ -487,7 +546,7 @@ struct BillingView: View {
                 if entitlement.hardshipAvailable == true {
                     Button("Härtefallzugang: 48 Stunden kostenlos") { Task { await billing.startHardship() } }
                 }
-                if entitlement.state != "purchased", let product = billing.defenseProduct {
+                if !entitlement.hasAccess, let product = billing.defenseProduct {
                     Button("Freischalten – \(product.displayPrice) einmalig") { Task { await billing.buy(product) } }
                 }
             } else {
@@ -519,7 +578,8 @@ struct BillingView: View {
                 let tier = usage.plan == "extended" ? "erweiterte" : "Basis"
                 Text("KI-Nutzung heute: \(usage.callsUsed) von \(usage.callsLimit) Anfragen, Tageskontingent zu \(usage.costUsedPercent) % genutzt (\(tier)-KI).")
             }
-            if billing.subscription?.active != true, let product = billing.subscriptionProduct {
+            if billing.subscriptionStatusKnown, billing.subscription?.active == false,
+               let product = billing.subscriptionProduct {
                 Button("Erweiterte KI abonnieren – \(product.displayPrice) / Monat") { Task { await billing.buy(product) } }
             }
             if let manage = billing.subscription?.manageUrl, let url = URL(string: manage) {

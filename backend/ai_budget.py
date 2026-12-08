@@ -17,6 +17,8 @@ from dataclasses import dataclass
 
 DEFAULT_MONTHLY_BUDGET = 10_000_000  # safe default; anything higher needs AI_BUDGET_APPROVED_MICRO_USD
 SUBSCRIPTION_STATES = ("active", "canceled", "grace")
+SUBSCRIPTION_VERIFICATION_MAX_AGE_SECONDS = 3600
+PURCHASE_VERIFICATION_MAX_AGE_SECONDS = 6 * 3600
 
 
 @dataclass(frozen=True)
@@ -46,13 +48,16 @@ class BudgetPolicy:
         subscriptions = purchases = 0
         if connection.execute("SELECT to_regclass('public.ai_subscriptions')").fetchone()[0] is not None:
             subscriptions = connection.execute(
-                "SELECT count(*) FROM ai_subscriptions WHERE state = ANY(%s) AND expires_at > now()",
-                (list(SUBSCRIPTION_STATES),)).fetchone()[0]
+                "SELECT count(*) FROM ai_subscriptions WHERE state = ANY(%s) AND expires_at > now() "
+                "AND verified_at >= now() - make_interval(secs => %s)",
+                (list(SUBSCRIPTION_STATES), SUBSCRIPTION_VERIFICATION_MAX_AGE_SECONDS)).fetchone()[0]
         if connection.execute("SELECT to_regclass('public.defense_entitlements')").fetchone()[0] is not None:
             purchases = connection.execute(
                 "SELECT count(*) FROM defense_entitlements WHERE purchased_at IS NOT NULL "
-                "AND revoked_at IS NULL AND (purchased_at AT TIME ZONE 'UTC')::date >= %s",
-                (month_start,)).fetchone()[0]
+                "AND revoked_at IS NULL AND purchase_verified_at >= "
+                "now() - make_interval(secs => %s) "
+                "AND (purchased_at AT TIME ZONE 'UTC')::date >= %s",
+                (PURCHASE_VERIFICATION_MAX_AGE_SECONDS, month_start)).fetchone()[0]
         return self.ceiling(subscriptions, purchases)
 
 

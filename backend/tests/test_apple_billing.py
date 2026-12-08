@@ -60,7 +60,8 @@ class Pki:
 
 def transaction(**overrides):
     payload = {"bundleId": BUNDLE, "environment": "Production", "productId": "defense_full",
-               "type": "Non-Consumable", "appAccountToken": ab.app_account_token(ACCOUNT)}
+               "type": "Non-Consumable", "appAccountToken": ab.app_account_token(ACCOUNT),
+               "purchaseDate": 1796083200000}
     payload.update(overrides)
     return payload
 
@@ -129,7 +130,8 @@ class PurchaseTests(unittest.TestCase):
     def test_valid_purchase_is_accepted_and_requests_are_signed(self):
         pki = Pki()
         verifier, fake = self.verifier(pki, transaction())
-        verifier.verify("apple:2000000123456789", ACCOUNT)
+        purchased_at = verifier.verify("apple:2000000123456789", ACCOUNT)
+        self.assertEqual(purchased_at, datetime.fromtimestamp(1796083200, tz=timezone.utc))
         auth = fake.requests[0].get_header("Authorization").split(" ")[1]
         header = jwt.get_unverified_header(auth)
         self.assertEqual(("ES256", "KEY1"), (header["alg"], header["kid"]))
@@ -145,6 +147,12 @@ class PurchaseTests(unittest.TestCase):
             verifier, _ = self.verifier(pki, transaction(**override))
             with self.assertRaises(PurchaseRejected, msg=str(override)):
                 verifier.verify("apple:2000000123456789", ACCOUNT)
+
+    def test_purchase_without_store_payment_time_is_unavailable(self):
+        pki = Pki()
+        verifier, _ = self.verifier(pki, transaction(purchaseDate=None))
+        with self.assertRaises(PurchaseUnavailable):
+            verifier.verify("apple:2000000123456789", ACCOUNT)
 
     def test_malformed_token_and_apple_outage(self):
         pki = Pki()

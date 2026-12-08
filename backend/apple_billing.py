@@ -234,6 +234,7 @@ class ApplePurchaseVerifier:
                 or info.get("revocationDate") is not None
                 or str(info.get("appAccountToken", "")).lower() != app_account_token(account_id)):
             raise PurchaseRejected
+        return _millis(info.get("purchaseDate"))
 
 
 class AppleSubscriptionVerifier:
