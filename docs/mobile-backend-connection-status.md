@@ -24,6 +24,7 @@
 - Cloudflare: `CLOUDFLARE_ACCOUNT_ID` und Workers-AI-Token-Datei.
 - Google Play: Service-Account, `PLAY_PRODUCT_ID`, aktives Produkt zu 0,75 €.
 - Signing-Secrets für Release-Builds.
+- Vollständige Liste der exakten Variablennamen: [production-configuration.md](production-configuration.md).
 - Es wurde kein Test gegen das Live-System `api.niknolig.com` und kein Test auf zwei physischen Geräten ausgeführt.
 
 ---
