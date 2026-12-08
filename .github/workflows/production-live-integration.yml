@@ -1,0 +1,43 @@
+name: Production live integration
+
+# Manual/scheduled check of the live backend, both Supabase projects and the AI route. Secrets are only
+# passed as step environment and never printed. Missing configuration fails the run; authenticated checks
+# without a production test account are reported NOT_VERIFIED in the report, never as passed.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run live production checks
+        env:
+          NIKNOLIG_BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
+          NIKNOLIG_AUTH_URL: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_AUTH_KEY: ${{ vars.NIKNOLIG_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_DEFENSE_AUTH_URL: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_URL }}
+          NIKNOLIG_DEFENSE_AUTH_KEY: ${{ vars.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY || secrets.NIKNOLIG_DEFENSE_PRODUCTION_AUTH_KEY }}
+          NIKNOLIG_TEST_EMAIL: ${{ secrets.NIKNOLIG_PRODUCTION_TEST_EMAIL }}
+          NIKNOLIG_TEST_PASSWORD: ${{ secrets.NIKNOLIG_PRODUCTION_TEST_PASSWORD }}
+          NIKNOLIG_DEFENSE_TEST_EMAIL: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_TEST_EMAIL }}
+          NIKNOLIG_DEFENSE_TEST_PASSWORD: ${{ secrets.NIKNOLIG_DEFENSE_PRODUCTION_TEST_PASSWORD }}
+          LIVE_REPORT: ${{ runner.temp }}/live-production-report.json
+        run: python3 tools/live_production_check.py
+      - name: Preserve report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: live-production-report-${{ github.sha }}
+          path: ${{ runner.temp }}/live-production-report.json
+          if-no-files-found: warn
+          retention-days: 7
