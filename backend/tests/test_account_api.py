@@ -3,6 +3,9 @@ import unittest
 import urllib.error
 from pathlib import Path
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import account_api
@@ -57,6 +60,38 @@ class SupabaseAdminTests(unittest.TestCase):
             account_api.SupabaseAdmin("http://abcdefgh.supabase.co/auth/v1", "key")
         with self.assertRaises(ValueError):
             account_api.SupabaseAdmin(ISSUER, "")
+
+
+class AccountDeletionTests(unittest.TestCase):
+    def test_subscription_data_is_erased_before_user_deletion(self):
+        order = []
+
+        class Store:
+            def erase_principal(self, area, principal):
+                order.append(("account-data", area, principal))
+
+        class SubscriptionStore:
+            def erase(self, area, principal):
+                order.append(("subscription", area, principal))
+
+        class Admin:
+            def delete_user(self, principal):
+                order.append(("user", principal))
+
+        application = FastAPI()
+        account_api.install(
+            application, store=Store(), authenticate_principal=lambda token: ("account-1", "niknolig"),
+            admin=Admin(), subscription_store=SubscriptionStore())
+        response = TestClient(application).request(
+            "DELETE",
+            "/v1/account", headers={"Authorization": "Bearer " + "test-token"},
+            json={"confirm": account_api.CONFIRMATION})
+        self.assertEqual(200, response.status_code)
+        self.assertEqual([
+            ("account-data", "niknolig", "account-1"),
+            ("subscription", "niknolig", "account-1"),
+            ("user", "account-1"),
+        ], order)
 
 
 if __name__ == "__main__":

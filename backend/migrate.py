@@ -21,6 +21,7 @@ MEMORY_ENGINE = "006_memory_engine"
 AI_CHAT = "007_ai_chat"
 DEVICE_PUSH = "008_device_push"
 AI_SUBSCRIPTIONS = "009_ai_subscriptions"
+AI_SUBSCRIPTION_PRIVACY = "010_ai_subscription_privacy_and_retries"
 # Checksum of 003 as first released in #230 (it already contained the 004 columns); #232 slimmed
 # 003 and moved those columns into 004. Databases that applied the first release keep working.
 LEGACY_ENTITLEMENTS_CHECKSUM = "4304c1b8411980a1416815bf6e6e691ddecee20b90bada22368235bf64ae133f"
@@ -37,7 +38,7 @@ ENTITLEMENT_TABLES = ("defense_entitlements", "defense_hardship_access")
 MEMORY_TABLES = ("memory_consents", "memory_records")
 AI_CHAT_TABLES = ("ai_conversations", "ai_messages", "ai_usage")
 DEVICE_PUSH_TABLES = ("device_push_tokens",)
-AI_SUBSCRIPTION_TABLES = ("ai_subscriptions",)
+AI_SUBSCRIPTION_TABLES = ("ai_subscriptions", "ai_subscription_token_tombstones")
 _MEMORY_APP_CHECK = "CHECK (app = ANY (ARRAY['niknolig'::text, 'niknolig-defense'::text]))"
 _MEMORY_SUBJECT_CHECK = "CHECK (length(subject) >= 1 AND length(subject) <= 128)"
 MEMORY_COLUMNS = {
@@ -118,6 +119,10 @@ AI_SUBSCRIPTION_COLUMNS = {
     ("ai_subscriptions", "auto_renewing"): ("bool", "NO", "NO"),
     ("ai_subscriptions", "verified_at"): ("timestamptz", "NO", "NO"),
     ("ai_subscriptions", "created_at"): ("timestamptz", "NO", "NO"),
+    ("ai_subscriptions", "verification_retry_at"): ("timestamptz", "YES", "NO"),
+    ("ai_subscriptions", "acknowledged"): ("bool", "NO", "NO"),
+    ("ai_subscriptions", "acknowledgement_retry_at"): ("timestamptz", "YES", "NO"),
+    ("ai_subscription_token_tombstones", "purchase_token_hash"): ("bytea", "NO", "NO"),
 }
 AI_SUBSCRIPTION_CONSTRAINTS = {
     ("ai_subscriptions", "ai_subscriptions_pkey"): ("p", "PRIMARY KEY (app, account_id)"),
@@ -130,12 +135,19 @@ AI_SUBSCRIPTION_CONSTRAINTS = {
     ("ai_subscriptions", "ai_subscriptions_state"): (
         "c", "CHECK (state = ANY (ARRAY['active'::text, 'canceled'::text, 'grace'::text, "
              "'on_hold'::text, 'expired'::text, 'revoked'::text]))"),
+    ("ai_subscription_token_tombstones", "ai_subscription_token_tombstones_pkey"):
+        ("p", "PRIMARY KEY (purchase_token_hash)"),
+    ("ai_subscription_token_tombstones", "ai_subscription_token_tombstones_hash_length"):
+        ("c", "CHECK (octet_length(purchase_token_hash) = 32)"),
 }
 AI_SUBSCRIPTION_INDEXES = {
     "ai_subscriptions_pkey":
         "CREATE UNIQUE INDEX ai_subscriptions_pkey ON public.ai_subscriptions USING btree (app, account_id)",
     "ai_subscriptions_token_unique":
         "CREATE UNIQUE INDEX ai_subscriptions_token_unique ON public.ai_subscriptions "
+        "USING btree (purchase_token_hash)",
+    "ai_subscription_token_tombstones_pkey":
+        "CREATE UNIQUE INDEX ai_subscription_token_tombstones_pkey ON public.ai_subscription_token_tombstones "
         "USING btree (purchase_token_hash)",
 }
 AI_CHAT_COLUMNS = {
@@ -297,7 +309,8 @@ DEVICE_API_PRIVILEGES = {
     "ai_usage": "SELECT, INSERT, UPDATE, DELETE",
     "device_challenges": "SELECT, INSERT, UPDATE, DELETE",
     "device_push_tokens": "SELECT, INSERT, UPDATE, DELETE",
-    "ai_subscriptions": "SELECT, INSERT, UPDATE",
+    "ai_subscriptions": "SELECT, INSERT, UPDATE, DELETE",
+    "ai_subscription_token_tombstones": "SELECT, INSERT",
 }
 DEVICE_API_COLUMNS = {
     ("device_installations", "public_key"): ("bytea", "YES", "NO"),
@@ -529,6 +542,7 @@ def _check_records(records):
     chat = (AI_CHAT, checksum(AI_CHAT))
     push = (DEVICE_PUSH, checksum(DEVICE_PUSH))
     subscriptions = (AI_SUBSCRIPTIONS, checksum(AI_SUBSCRIPTIONS))
+    subscription_privacy = (AI_SUBSCRIPTION_PRIVACY, checksum(AI_SUBSCRIPTION_PRIVACY))
     if records not in (baseline, contract, device, entitlements, entitlements + [revocation],
                        entitlements + [revocation, hardship],
                        entitlements + [revocation, hardship, memory],
@@ -539,7 +553,11 @@ def _check_records(records):
                        entitlements + [revocation, hardship, memory, chat, push],
                        legacy + [revocation, hardship, memory, chat, push],
                        entitlements + [revocation, hardship, memory, chat, push, subscriptions],
-                       legacy + [revocation, hardship, memory, chat, push, subscriptions]):
+                       legacy + [revocation, hardship, memory, chat, push, subscriptions],
+                       entitlements + [revocation, hardship, memory, chat, push, subscriptions,
+                                       subscription_privacy],
+                       legacy + [revocation, hardship, memory, chat, push, subscriptions,
+                                 subscription_privacy]):
         raise RuntimeError("Unknown, incomplete or changed migration history")
 
 
@@ -547,7 +565,7 @@ def _entitlement_version(records):
     """3: final 003; 4: 003+004; 5: 003-005; 'legacy': first-release 003 that already holds the 004 columns."""
     if len(records) == 4 and records[3][1] == LEGACY_ENTITLEMENTS_CHECKSUM:
         return "legacy"
-    return {4: 3, 5: 4, 6: 5, 7: 5, 8: 5, 9: 5, 10: 5}.get(len(records), 0)
+    return {4: 3, 5: 4, 6: 5, 7: 5, 8: 5, 9: 5, 10: 5, 11: 5}.get(len(records), 0)
 
 
 def _constraint_checks(expected, message):
@@ -572,7 +590,7 @@ def _constraint_checks(expected, message):
 
 def _contract_checks(applied, device_api_applied=False, entitlements_version=0, memory_applied=False,
                      ai_chat_applied=False, device_push_applied=False,
-                     ai_subscriptions_applied=False):
+                     ai_subscriptions_applied=False, ai_subscriptions_updated=False):
     rows = yield (
         "SELECT name, to_regclass('public.' || name) IS NOT NULL FROM "
         "(VALUES ('device_installations'), ('device_links')) AS objects(name)"
@@ -623,7 +641,8 @@ def _contract_checks(applied, device_api_applied=False, entitlements_version=0, 
     yield from _memory_schema_checks(required=memory_applied)
     yield from _ai_chat_schema_checks(required=ai_chat_applied)
     yield from _device_push_schema_checks(required=device_push_applied)
-    yield from _ai_subscription_schema_checks(required=ai_subscriptions_applied)
+    yield from _ai_subscription_schema_checks(
+        required=ai_subscriptions_applied, legacy=ai_subscriptions_applied and not ai_subscriptions_updated)
 
 
 def _entitlement_schema_checks(version=None):
@@ -886,39 +905,65 @@ def _device_push_schema_checks(required):
         raise RuntimeError("Required device push indexes have drifted")
 
 
-def _ai_subscription_schema_checks(required):
-    rows = yield "SELECT to_regclass('public.ai_subscriptions') IS NOT NULL"
-    if rows != [(True,)]:
-        if required or rows != [(False,)]:
+def _ai_subscription_schema_checks(required, legacy=False):
+    rows = yield (
+        "SELECT name, to_regclass('public.' || name) IS NOT NULL FROM "
+        "(VALUES ('ai_subscriptions'), ('ai_subscription_token_tombstones')) AS objects(name)"
+    )
+    expected_tables = {"ai_subscriptions": True, "ai_subscription_token_tombstones": not legacy}
+    if required:
+        if dict(rows) != expected_tables:
             raise RuntimeError("Required AI subscription tables have drifted")
+    elif dict(rows) != {"ai_subscriptions": False, "ai_subscription_token_tombstones": False}:
+        raise RuntimeError("Unexpected AI subscription tables have drifted")
+    if not required:
         return
+    expected_columns = AI_SUBSCRIPTION_COLUMNS
+    expected_constraints = AI_SUBSCRIPTION_CONSTRAINTS
+    expected_indexes = AI_SUBSCRIPTION_INDEXES
+    if legacy:
+        expected_columns = {
+            key: value for key, value in AI_SUBSCRIPTION_COLUMNS.items()
+            if key[0] == "ai_subscriptions" and key[1] in {
+                "app", "account_id", "purchase_token_hash", "purchase_token", "state",
+                "expires_at", "auto_renewing", "verified_at", "created_at"}
+        }
+        expected_constraints = {
+            key: value for key, value in AI_SUBSCRIPTION_CONSTRAINTS.items()
+            if key[0] == "ai_subscriptions"
+        }
+        expected_indexes = {
+            key: value for key, value in AI_SUBSCRIPTION_INDEXES.items()
+            if key.startswith("ai_subscriptions_")
+        }
+    tables = "'ai_subscriptions'" if legacy else "'ai_subscriptions', 'ai_subscription_token_tombstones'"
     columns = yield (
         "SELECT c.relname, a.attname, t.typname, CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
         "CASE WHEN a.attidentity = 'a' THEN 'YES' ELSE 'NO' END "
         "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
         "JOIN pg_attribute a ON a.attrelid = c.oid JOIN pg_type t ON t.oid = a.atttypid "
-        "WHERE n.nspname = 'public' AND c.relname = 'ai_subscriptions' "
+        f"WHERE n.nspname = 'public' AND c.relname IN ({tables}) "
         "AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped"
     )
-    if {(t, c): (u, n, i) for t, c, u, n, i in columns} != AI_SUBSCRIPTION_COLUMNS:
+    if {(t, c): (u, n, i) for t, c, u, n, i in columns} != expected_columns:
         raise RuntimeError("Required AI subscription columns have drifted")
     constraints = yield (
         "SELECT r.relname, c.conname, c.contype, pg_get_constraintdef(c.oid, true) "
         "FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid "
         "JOIN pg_namespace n ON n.oid = r.relnamespace "
-        "WHERE n.nspname = 'public' AND r.relname = 'ai_subscriptions' "
+        f"WHERE n.nspname = 'public' AND r.relname IN ({tables}) "
         "AND c.convalidated AND NOT c.condeferrable AND NOT c.condeferred"
     )
-    if {(t, n): (k, d) for t, n, k, d in constraints} != AI_SUBSCRIPTION_CONSTRAINTS:
+    if {(t, n): (k, d) for t, n, k, d in constraints} != expected_constraints:
         raise RuntimeError("Required AI subscription constraints have drifted")
     indexes = yield (
         "SELECT idx.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i "
         "JOIN pg_class idx ON idx.oid = i.indexrelid JOIN pg_class tab ON tab.oid = i.indrelid "
         "JOIN pg_namespace n ON n.oid = tab.relnamespace WHERE n.nspname = 'public' "
-        "AND tab.relname = 'ai_subscriptions' "
+        f"AND tab.relname IN ({tables}) "
         "AND i.indisvalid AND i.indisready AND i.indimmediate"
     )
-    if dict(indexes) != AI_SUBSCRIPTION_INDEXES:
+    if dict(indexes) != expected_indexes:
         raise RuntimeError("Required AI subscription indexes have drifted")
 
 
@@ -931,7 +976,7 @@ def _readiness_checks():
     entitlements_version = _entitlement_version(records)
     yield from _contract_checks(len(records) >= 2, len(records) >= 3, entitlements_version,
                                 len(records) >= 7, len(records) >= 8, len(records) >= 9,
-                                len(records) >= 10)
+                                len(records) >= 10, len(records) >= 11)
 
 
 def _run_checks(connection, checks):
@@ -1169,7 +1214,7 @@ def check_ai_chat_ready(connection):
 
 
 def check_ai_subscriptions_ready(connection):
-    """Runtime probe for the AI subscription API: dedicated login, role privileges, schema 009."""
+    """Runtime probe for the AI subscription API: dedicated login, role privileges, schema 010."""
     check_device_api_ready(connection)
     _run_checks(connection, _ai_subscription_schema_checks(required=True))
 
@@ -1278,6 +1323,9 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
                 raise RuntimeError("AI subscription schema requires the device push schema (008)")
             if len(records) == 9:
                 _apply_script(connection, AI_SUBSCRIPTIONS)
+                records = _records(connection)
+            if len(records) == 10:
+                _apply_script(connection, AI_SUBSCRIPTION_PRIVACY)
                 records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)

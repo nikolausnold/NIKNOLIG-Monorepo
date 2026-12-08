@@ -2,8 +2,10 @@ import os
 import secrets
 import sys
 import tempfile
+import threading
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -99,15 +101,23 @@ class VerifierTests(unittest.TestCase):
         with patch.object(play, "_access_token", return_value="t"), patch.object(play, "_call", side_effect=call):
             return play.fetch(app, TOKEN, account), calls
 
-    def test_valid_subscription_is_parsed_and_acknowledged_once(self):
+    def test_valid_subscription_is_verified_without_acknowledgement(self):
         info, calls = self.fetch(play_payload("acct"))
         self.assertEqual(("active", True), (info["state"], info["auto_renewing"]))
         self.assertEqual(datetime(2026, 12, 31, tzinfo=timezone.utc), info["expires_at"])
-        self.assertEqual(["GET", "POST"], [method for method, _ in calls])
+        self.assertTrue(info["acknowledged"] is False)
+        self.assertEqual(["GET"], [method for method, _ in calls])
         self.assertIn("/com.niknolig.app/purchases/subscriptionsv2/tokens/", calls[0][1])
-        self.assertIn(f"/purchases/subscriptions/{PRODUCT}/tokens/", calls[1][1])
+        calls.clear()
+        play = verifier()
+        with patch.object(play, "_access_token", return_value="t"), patch.object(
+                play, "_call", side_effect=lambda request, oauth=False: calls.append(
+                    (request.method, request.full_url)) or {}):
+            play.acknowledge("niknolig", TOKEN)
+        self.assertIn(f"/purchases/subscriptions/{PRODUCT}/tokens/", calls[0][1])
+        self.assertEqual(["POST"], [method for method, _ in calls])
         acknowledged = play_payload("acct", acknowledgementState="ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED")
-        self.assertEqual(["GET"], [method for method, _ in self.fetch(acknowledged)[1]])
+        self.assertTrue(self.fetch(acknowledged)[0]["acknowledged"])
 
     def test_foreign_wrong_product_pending_and_unknown_are_rejected(self):
         for payload in (play_payload("someone-else"),
@@ -134,6 +144,11 @@ class ConfigurationTests(unittest.TestCase):
             self.assertFalse(subs.install_from_environment(application, env))
             self.assertEqual(404, TestClient(application).get("/v1/subscriptions/ai").status_code)
 
+    def test_invalid_enabled_subscription_configuration_selects_basic(self):
+            self.assertIsNone(chat_api.subscription_checker({}, None))
+            checker = chat_api.subscription_checker({"AI_SUBSCRIPTIONS_ENABLED": "1"}, None)
+            self.assertFalse(checker("niknolig", "account"))
+
     def test_basic_limits_never_exceed_the_paid_limits(self):
         paid = cs.ChatLimits()
         basic = chat_api.basic_limits_from_environment({}, paid)
@@ -152,13 +167,20 @@ class FakeVerifier:
         self.calls = []
         self.outcome = None
         self.info = {"state": "active", "auto_renewing": True, "linked_token": None,
-                     "expires_at": datetime.now(timezone.utc) + timedelta(days=30)}
+                     "expires_at": datetime.now(timezone.utc) + timedelta(days=30), "acknowledged": True}
+        self.acknowledgements = []
+        self.ack_outcome = None
 
-    def fetch(self, app, token, account, acknowledge=True):
-        self.calls.append((app, token, account, acknowledge))
+    def fetch(self, app, token, account):
+        self.calls.append((app, token, account))
         if self.outcome is not None:
             raise self.outcome
         return dict(self.info)
+
+    def acknowledge(self, app, token):
+        self.acknowledgements.append((app, token))
+        if self.ack_outcome is not None:
+            raise self.ack_outcome
 
 
 class FakeChatProvider:
@@ -219,14 +241,15 @@ class PostgreSQLTests(unittest.TestCase):
         with psycopg.connect(**self.params) as connection:
             versions = [r[0] for r in connection.execute(
                 "SELECT version FROM backend_schema_migrations ORDER BY version")]
-            self.assertEqual("009_ai_subscriptions", versions[-1])
+            self.assertEqual("010_ai_subscription_privacy_and_retries", versions[-1])
             migrate.check_ready(connection)
         self.store.ping()
         with self.connect() as connection:
-            for statement in ("DELETE FROM ai_subscriptions",):
-                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
-                    connection.execute(statement)
-                connection.rollback()
+            privileges = connection.execute(
+                "SELECT has_table_privilege(current_user, 'public.ai_subscriptions', 'DELETE'), "
+                "has_table_privilege(current_user, 'public.ai_subscription_token_tombstones', 'DELETE')"
+            ).fetchone()
+            self.assertEqual((True, False), privileges)
 
     def test_requires_authentication(self):
         self.assertEqual(401, self.client.get("/v1/subscriptions/ai").status_code)
@@ -241,8 +264,51 @@ class PostgreSQLTests(unittest.TestCase):
         body = response.json()
         self.assertEqual((True, "active", True, "4.99"), (body["active"], body["state"], body["autoRenewing"], body["priceEuro"]))
         self.assertIn("package=com.niknolig.app", body["manageUrl"])
-        self.assertEqual(("niknolig", self.token, self.user, True), self.play.calls[0])
+        self.assertEqual(("niknolig", self.token, self.user), self.play.calls[0])
         self.assertTrue(self.client.get("/v1/subscriptions/ai", headers=headers("niknolig", self.user)).json()["active"])
+
+    def test_purchase_is_persisted_before_acknowledgement_and_acknowledgement_retries(self):
+        self.play.info["acknowledged"] = False
+        self.play.ack_outcome = ent.PurchaseUnavailable
+        self.assertEqual(200, self.purchase().status_code)
+        with psycopg.connect(**self.params) as connection:
+            row = connection.execute(
+                "SELECT purchase_token, acknowledged FROM ai_subscriptions WHERE app = %s AND account_id = %s",
+                ("niknolig", self.user)).fetchone()
+        self.assertEqual((self.token, False), row)
+        self.assertEqual([("niknolig", self.token)], self.play.acknowledgements)
+        self.expire(acknowledgement_retry_at="now() - interval '1 second'")
+        self.play.ack_outcome = None
+        self.service.status("niknolig", self.user)
+        self.assertEqual(2, len(self.play.acknowledgements))
+        with psycopg.connect(**self.params) as connection:
+            self.assertTrue(connection.execute(
+                "SELECT acknowledged FROM ai_subscriptions WHERE app = %s AND account_id = %s",
+                ("niknolig", self.user)).fetchone()[0])
+
+    def test_concurrent_first_redemptions_for_one_account_keep_one_token(self):
+        barrier = threading.Barrier(2)
+        original_fetch = self.play.fetch
+
+        def wait_for_both(*args):
+            result = original_fetch(*args)
+            barrier.wait(timeout=5)
+            return result
+
+        self.play.fetch = wait_for_both
+        tokens = ("first-token-" + uuid.uuid4().hex, "second-token-" + uuid.uuid4().hex)
+
+        def purchase(token):
+            return self.purchase(token=token).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = sorted(pool.map(purchase, tokens))
+        self.assertEqual([200, 409], statuses)
+        with psycopg.connect(**self.params) as connection:
+            row = connection.execute(
+                "SELECT purchase_token FROM ai_subscriptions WHERE app = %s AND account_id = %s",
+                ("niknolig", self.user)).fetchone()
+        self.assertIn(row[0], tokens)
 
     def test_restore_of_the_same_token_is_idempotent(self):
         self.assertEqual(200, self.purchase().status_code)
@@ -266,6 +332,21 @@ class PostgreSQLTests(unittest.TestCase):
         other = self.purchase(subject="other-" + uuid.uuid4().hex)
         self.assertEqual(409, other.status_code)
         self.assertEqual(409, self.purchase(app="niknolig-defense", subject="d-" + uuid.uuid4().hex).status_code)
+
+    def test_account_erasure_keeps_only_hash_tombstone(self):
+        self.assertEqual(200, self.purchase().status_code)
+        self.store.erase("niknolig", self.user)
+        with psycopg.connect(**self.params) as connection:
+            self.assertEqual(0, connection.execute(
+                "SELECT count(*) FROM ai_subscriptions WHERE app = %s AND account_id = %s",
+                ("niknolig", self.user)).fetchone()[0])
+            self.assertEqual(1, connection.execute(
+                "SELECT count(*) FROM ai_subscription_token_tombstones WHERE purchase_token_hash = %s",
+                (ent.token_hash(self.token),)).fetchone()[0])
+            self.assertEqual(0, connection.execute(
+                "SELECT count(*) FROM ai_subscriptions WHERE purchase_token = %s",
+                (self.token,)).fetchone()[0])
+        self.assertEqual(409, self.purchase(subject="after-delete-" + uuid.uuid4().hex).status_code)
 
     def test_second_concurrent_subscription_is_refused_but_a_linked_renewal_is_not(self):
         self.assertEqual(200, self.purchase().status_code)
@@ -301,6 +382,14 @@ class PostgreSQLTests(unittest.TestCase):
         self.assertTrue(self.service.is_extended("niknolig", self.user))
         self.expire(expires_at="now() - interval '1 minute'")
         self.assertFalse(self.service.is_extended("niknolig", self.user))
+
+    def test_play_outage_refresh_is_throttled(self):
+        self.assertEqual(200, self.purchase().status_code)
+        self.expire(verified_at="now() - interval '2 hours'")
+        self.play.outcome = ent.PurchaseUnavailable
+        self.service.status("niknolig", self.user)
+        self.service.status("niknolig", self.user)
+        self.assertEqual(2, len(self.play.calls))
 
     def test_unknown_token_at_play_revokes_access(self):
         self.assertEqual(200, self.purchase().status_code)

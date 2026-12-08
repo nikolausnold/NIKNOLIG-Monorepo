@@ -36,6 +36,7 @@ DEFAULT_PACKAGES = {"niknolig": "com.niknolig.app", "niknolig-defense": "com.nik
 PRICE_EURO = "4.99"
 MAX_BODY = 4096
 REVERIFY_SECONDS = 3600
+PLAY_RETRY_SECONDS = 30
 ACCESS_STATES = frozenset({"active", "canceled", "grace"})
 PLAY_STATES = {
     "SUBSCRIPTION_STATE_ACTIVE": "active",
@@ -101,30 +102,62 @@ class SubscriptionStore:
         with self._connect() as connection:
             return self._read(connection, app, account_id)
 
-    def stale_token(self, app, account_id):
-        """Raw token of a subscription whose last Play check is old or whose recorded term has ended."""
+    def claim_stale_token(self, app, account_id):
+        """Claim a stale Play verification without letting concurrent requests duplicate it."""
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT purchase_token FROM ai_subscriptions WHERE app = %s AND account_id = %s "
+                "UPDATE ai_subscriptions SET verification_retry_at = "
+                "now() + make_interval(secs => %s) WHERE app = %s AND account_id = %s "
                 "AND state IN ('active', 'canceled', 'grace', 'on_hold') "
-                "AND (verified_at < now() - make_interval(secs => %s) OR expires_at <= now())",
-                (app, account_id, REVERIFY_SECONDS)).fetchone()
+                "AND (verified_at < now() - make_interval(secs => %s) OR expires_at <= now()) "
+                "AND (verification_retry_at IS NULL OR verification_retry_at <= now()) "
+                "RETURNING purchase_token",
+                (PLAY_RETRY_SECONDS, app, account_id, REVERIFY_SECONDS)).fetchone()
         return row[0] if row else None
 
     def apply_verification(self, app, account_id, purchase_token, info):
         with self._connect() as connection:
             connection.execute(
                 "UPDATE ai_subscriptions SET state = %s, expires_at = %s, auto_renewing = %s, "
-                "verified_at = now() WHERE app = %s AND account_id = %s AND purchase_token_hash = %s",
-                (info["state"], info["expires_at"], info["auto_renewing"], app, account_id,
+                "verified_at = now(), verification_retry_at = NULL, acknowledged = %s, "
+                "acknowledgement_retry_at = CASE WHEN %s THEN NULL ELSE acknowledgement_retry_at END "
+                "WHERE app = %s AND account_id = %s AND purchase_token_hash = %s",
+                (info["state"], info["expires_at"], info["auto_renewing"],
+                 info.get("acknowledged", False), info.get("acknowledged", False), app, account_id,
                  token_hash(purchase_token)))
 
     def revoke(self, app, account_id, purchase_token):
         with self._connect() as connection:
             connection.execute(
-                "UPDATE ai_subscriptions SET state = 'revoked', verified_at = now() "
+                "UPDATE ai_subscriptions SET state = 'revoked', verified_at = now(), "
+                "verification_retry_at = NULL "
                 "WHERE app = %s AND account_id = %s AND purchase_token_hash = %s",
                 (app, account_id, token_hash(purchase_token)))
+
+    def claim_acknowledgement(self, app, account_id):
+        with self._connect() as connection:
+            row = connection.execute(
+                "UPDATE ai_subscriptions SET acknowledgement_retry_at = "
+                "now() + make_interval(secs => %s) WHERE app = %s AND account_id = %s "
+                "AND NOT acknowledged AND state IN ('active', 'canceled', 'grace') "
+                "AND (acknowledgement_retry_at IS NULL OR acknowledgement_retry_at <= now()) "
+                "RETURNING purchase_token",
+                (PLAY_RETRY_SECONDS, app, account_id)).fetchone()
+        return row[0] if row else None
+
+    def mark_acknowledged(self, app, account_id, purchase_token):
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE ai_subscriptions SET acknowledged = TRUE, acknowledgement_retry_at = NULL "
+                "WHERE app = %s AND account_id = %s AND purchase_token_hash = %s",
+                (app, account_id, token_hash(purchase_token)))
+
+    def erase(self, app, account_id):
+        """Erase account-linked subscription and raw token; its hash-only tombstone remains."""
+        with self._connect() as connection:
+            connection.execute(
+                "DELETE FROM ai_subscriptions WHERE app = %s AND account_id = %s",
+                (app, account_id))
 
     def record(self, app, account_id, purchase_token, info):
         """Binds a verified subscription to the account; refuses a second concurrent subscription."""
@@ -134,6 +167,9 @@ class SubscriptionStore:
         try:
             with self._connect() as connection:
                 with connection.transaction():
+                    connection.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                        (f"ai-subscription:{app}:{account_id}",))
                     existing = connection.execute(
                         "SELECT purchase_token_hash, state, expires_at > now() FROM ai_subscriptions "
                         "WHERE app = %s AND account_id = %s FOR UPDATE", (app, account_id)).fetchone()
@@ -141,17 +177,26 @@ class SubscriptionStore:
                             and existing[1] in ACCESS_STATES and existing[2]
                             and (not linked or token_hash(linked) != bytes(existing[0]))):
                         raise Conflict
+                    if existing is None or bytes(existing[0]) != digest:
+                        inserted = connection.execute(
+                            "INSERT INTO ai_subscription_token_tombstones (purchase_token_hash) "
+                            "VALUES (%s) ON CONFLICT DO NOTHING RETURNING purchase_token_hash",
+                            (digest,)).fetchone()
+                        if inserted is None:
+                            raise Conflict
                     connection.execute(
                         "INSERT INTO ai_subscriptions (app, account_id, purchase_token_hash, "
-                        "purchase_token, state, expires_at, auto_renewing, verified_at) "
-                        "VALUES (%s, %s, %s, %s, %s, %s, %s, now()) "
+                        "purchase_token, state, expires_at, auto_renewing, verified_at, acknowledged) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, now(), %s) "
                         "ON CONFLICT (app, account_id) DO UPDATE SET "
                         "purchase_token_hash = EXCLUDED.purchase_token_hash, "
                         "purchase_token = EXCLUDED.purchase_token, state = EXCLUDED.state, "
                         "expires_at = EXCLUDED.expires_at, auto_renewing = EXCLUDED.auto_renewing, "
-                        "verified_at = now()",
+                        "verified_at = now(), acknowledged = EXCLUDED.acknowledged, "
+                        "acknowledgement_retry_at = CASE WHEN EXCLUDED.acknowledged "
+                        "THEN NULL ELSE ai_subscriptions.acknowledgement_retry_at END",
                         (app, account_id, digest, purchase_token, info["state"],
-                         info["expires_at"], info["auto_renewing"]))
+                         info["expires_at"], info["auto_renewing"], info.get("acknowledged", False)))
                     return self._read(connection, app, account_id)
         except psycopg.errors.UniqueViolation:
             raise Conflict from None
@@ -177,7 +222,7 @@ class PlaySubscriptionVerifier(PlayPurchaseVerifier):
             headers={"Authorization": f"Bearer {self._access_token()}",
                      "Content-Type": "application/json"}))
 
-    def fetch(self, app, purchase_token: str, account_id: str, acknowledge: bool = True) -> dict:
+    def fetch(self, app, purchase_token: str, account_id: str) -> dict:
         """Returns the verified subscription; raises PurchaseRejected for foreign, unknown or pending ones."""
         url_token = quote(purchase_token, safe="")
         data = self._get(app, url_token)
@@ -197,12 +242,15 @@ class PlaySubscriptionVerifier(PlayPurchaseVerifier):
             raise PurchaseUnavailable
         plan = items[0].get("autoRenewingPlan")
         renewing = isinstance(plan, dict) and plan.get("autoRenewEnabled") is True
-        if (acknowledge and state in ACCESS_STATES
-                and data.get("acknowledgementState") != "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED"):
-            self._get(app, f"{url_token}:acknowledge", "POST", b"{}", legacy=True)
+        acknowledged = data.get("acknowledgementState") == "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED"
         linked = data.get("linkedPurchaseToken")
         return {"state": state, "expires_at": expires.astimezone(timezone.utc),
-                "auto_renewing": renewing, "linked_token": linked if isinstance(linked, str) else None}
+                "auto_renewing": renewing, "linked_token": linked if isinstance(linked, str) else None,
+                "acknowledged": acknowledged}
+
+    def acknowledge(self, app, purchase_token: str) -> None:
+        url_token = quote(purchase_token, safe="")
+        self._get(app, f"{url_token}:acknowledge", "POST", b"{}", legacy=True)
 
 
 class SubscriptionService:
@@ -213,25 +261,38 @@ class SubscriptionService:
         return self.verifier.packages[app]
 
     def _refresh(self, app, account_id):
-        token = self.store.stale_token(app, account_id)
+        token = self.store.claim_stale_token(app, account_id)
         if token is None:
             return
         try:
-            info = self.verifier.fetch(app, token, account_id, acknowledge=False)
+            info = self.verifier.fetch(app, token, account_id)
             self.store.apply_verification(app, account_id, token, info)
         except PurchaseRejected:
             self.store.revoke(app, account_id, token)
         except PurchaseUnavailable:
             pass  # keep the recorded state during Play outages; the recorded expiry still bounds access
 
+    def _acknowledge(self, app, account_id):
+        token = self.store.claim_acknowledgement(app, account_id)
+        if token is None:
+            return
+        try:
+            self.verifier.acknowledge(app, token)
+        except (PurchaseRejected, PurchaseUnavailable):
+            return
+        self.store.mark_acknowledged(app, account_id, token)
+
     def status(self, app, account_id):
         self._refresh(app, account_id)
+        self._acknowledge(app, account_id)
         row, now = self.store.row(app, account_id)
         return subscription_view(row, now, product_id=self.product_id, package_name=self._package(app))
 
     def redeem(self, app, account_id, purchase_token):
         info = self.verifier.fetch(app, purchase_token, account_id)
-        row, now = self.store.record(app, account_id, purchase_token, info)
+        self.store.record(app, account_id, purchase_token, info)
+        self._acknowledge(app, account_id)
+        row, now = self.store.row(app, account_id)
         return subscription_view(row, now, product_id=self.product_id, package_name=self._package(app))
 
     def is_extended(self, app, account_id):

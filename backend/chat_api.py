@@ -600,7 +600,7 @@ def install_from_environment(application: FastAPI, environ=None, subscriptions=N
     service = ChatService(
         store=store, provider=provider, limits=limits, pricing=pricing, access=access,
         killed=lambda: env.get("AI_KILL_SWITCH") == "1",
-        extended=subscriptions.is_extended if subscriptions is not None else None,
+        extended=subscription_checker(env, subscriptions),
         basic_limits=basic_limits)
     install(application, service=service, authenticate_principal=authenticate,
             limits={"send": SlidingWindowLimiter(calls_per_minute, 60),
@@ -627,6 +627,14 @@ def limits_from_environment(env):
 
 BASIC_USER_DAILY_CALLS = 10
 BASIC_USER_DAILY_COST = 15_000
+
+
+def subscription_checker(env, subscriptions):
+    if subscriptions is not None:
+        return subscriptions.is_extended
+    if env.get("AI_SUBSCRIPTIONS_ENABLED") == "1":
+        return lambda app, subject: False
+    return None
 
 
 def basic_limits_from_environment(env, extended):
