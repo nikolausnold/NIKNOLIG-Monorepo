@@ -25,7 +25,7 @@
     <string name="chat_delete_confirm">Delete</string>
     <string name="chat_you">You</string>
     <string name="chat_assistant">AI</string>
-    <string name="chat_usage_format">AI usage today: %1$d of %2$d requests, %3$d %% of the cost budget used.</string>
+    <string name="chat_usage_format">AI usage today (%4$s): %1$d of %2$d requests, %3$d %% of the cost budget used.</string>
     <string name="chat_retry_after">Possible again in %1$s.</string>
     <string name="chat_wait_seconds">%1$d seconds</string>
     <string name="chat_wait_minutes">%1$d minutes</string>
@@ -39,8 +39,8 @@
     <string name="chat_error_not_found">This conversation no longer exists.</string>
     <string name="chat_error_full">This conversation is full. Start a new conversation.</string>
     <string name="chat_error_rate_limited">Too many requests in a short time.</string>
-    <string name="chat_error_daily">The daily limit for AI requests has been reached.</string>
-    <string name="chat_error_cost">Your daily AI cost budget is used up.</string>
+    <string name="chat_error_daily">The daily limit for AI requests has been reached. “Extended AI (subscription)” in the main menu raises the limits.</string>
+    <string name="chat_error_cost">Your daily AI cost budget is used up. “Extended AI (subscription)” in the main menu raises the limits.</string>
     <string name="chat_error_budget">The service\'s AI quota is exhausted for today.</string>
     <string name="chat_error_ai_disabled">AI is currently not active on the server. Nothing was sent.</string>
     <string name="chat_error_offline">No connection to the server. Your message is kept; tap Send once you are online again.</string>

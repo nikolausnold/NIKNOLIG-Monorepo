@@ -27,7 +27,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /**
- * Defense access: sign in, start the one-time five-day trial, buy the one-time 0.75 EUR unlock via
+ * Defense access: sign in, start the one-time five-day trial, buy the one-time 4.99 EUR unlock via
  * Google Play and restore it. All decisions come from the backend entitlement API; the password
  * and account token live only in memory.
  */

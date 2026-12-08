@@ -295,7 +295,12 @@ Verfügbarkeitszustände und Installationshinweise; ihre Einbindung auf
 verifizierten Store-/Installationslinks. Defense zeigt in beiden lokalen
 App-Vorschauen die geplanten fünf kostenlosen Tage, den zusätzlichen getrennten
 48-Stunden-Notfallzugang und das optionale dauerhafte Upgrade für einmalig
-0,75 € ohne Abo oder automatische Zahlung. Die Notfallprüfung ist noch nicht
+4,99 € ohne Abo oder automatische Zahlung. Die Notfallprüfung ist noch nicht
 festgelegt; Test, Notfallzugang und Kauf sind nicht verfügbar. Konto-, Trial-,
 Notfall- und Storeprüfung fehlen.
+
+Beide Apps enthalten Google Play Billing für das optionale Abo „Erweiterte KI“ (4,99 € pro
+Monat, serverseitig geprüft; Basis-KI bleibt kostenlos). NIKNOLIG bleibt kostenlos, Defense
+kostet einmalig 4,99 €. Noch fehlende Play-Console-Konfiguration:
+[docs/play-console-setup.md](docs/play-console-setup.md).
 [Verifizierter Bestand, kleinster sicherer Backendanschluss und Releaseblocker](docs/release-readiness.md#defense-zugang-und-app-verteilung--stand-23102026).

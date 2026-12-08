@@ -16,7 +16,7 @@
     <string name="support_email_body">Vorgangskennung: %1$s\nApp: %2$s\nFehlerklasse: %3$s\nDiagnose: %4$s\n\nKein Fragetext oder Gesprächsinhalt wurde übernommen. Du musst diese E-Mail selbst prüfen und senden.</string>
     <string name="support_email_unavailable">Keine E-Mail-App auf diesem Gerät gefunden.</string>
     <string name="defense_access_heading">DEFENSE-ZUGANG</string>
-    <string name="defense_access_notice">Einmalig fünf aufeinanderfolgende 24-Stunden-Zeiträume kostenlos je Konto, ab dem bewusst bestätigten Start des Tests. Danach optional einmalig 0,75 € für dasselbe Konto. Kein Abo, keine automatische Verlängerung, keine wiederkehrenden Kosten.\n\nDer Kauf erfolgt nur nach deiner ausdrücklichen Bestätigung bei Google Play. Erstattete oder widerrufene Käufe verlieren die Freischaltung. Test und Kauf erfordern die Anmeldung mit deinem Konto; Passwort und Anmeldetoken werden nicht gespeichert. NIKNOLIG bleibt kostenlos.\n\nEin separater, einmaliger 48-Stunden-Härtefallzugang kann nach Ablauf der Testphase ohne Kauf aktiviert werden; er ersetzt den Kauf nicht. Ein Upgrade garantiert keine Notfallhilfe. Bei akuter Gefahr die örtliche Notrufnummer verwenden.</string>
+    <string name="defense_access_notice">Einmalig fünf aufeinanderfolgende 24-Stunden-Zeiträume kostenlos je Konto, ab dem bewusst bestätigten Start des Tests. Danach optional einmalig 4,99 € für dasselbe Konto. Kein Abo, keine automatische Verlängerung, keine wiederkehrenden Kosten.\n\nDer Kauf erfolgt nur nach deiner ausdrücklichen Bestätigung bei Google Play. Erstattete oder widerrufene Käufe verlieren die Freischaltung. Test und Kauf erfordern die Anmeldung mit deinem Konto; Passwort und Anmeldetoken werden nicht gespeichert. NIKNOLIG bleibt kostenlos.\n\nEin separater, einmaliger 48-Stunden-Härtefallzugang kann nach Ablauf der Testphase ohne Kauf aktiviert werden; er ersetzt den Kauf nicht. Ein Upgrade garantiert keine Notfallhilfe. Bei akuter Gefahr die örtliche Notrufnummer verwenden.</string>
     <string name="defense_emergency_heading">WICHTIG BEI AKUTER GEFAHR</string>
     <string name="defense_emergency_notice">Diese App bietet keine Notruffunktion und übermittelt keinen Standort. Sie ersetzt keinen örtlichen Notruf. Bei akuter Gefahr direkt die örtlichen Rettungsdienste unter der geltenden Notrufnummer kontaktieren.</string>
     <string name="learning_profile_button">Lernprofil und Datenschutz</string>
@@ -136,16 +136,16 @@
     <string name="security_dashboard_close">Zurück zu NIKNOLIG Defense</string>
     <string name="entitlement_title">Defense-Zugang</string>
     <string name="entitlement_button">Defense-Zugang: Test und Freischaltung</string>
-    <string name="entitlement_intro">Einmalig fünf Tage kostenlos je Konto, danach optional einmalig 0,75 € – kein Abo, keine Folgekosten. Dafür ist die Anmeldung mit deinem Konto nötig. Passwort und Anmeldetoken werden nicht gespeichert.</string>
+    <string name="entitlement_intro">Einmalig fünf Tage kostenlos je Konto, danach optional einmalig 4,99 € – kein Abo, keine Folgekosten. Dafür ist die Anmeldung mit deinem Konto nötig. Passwort und Anmeldetoken werden nicht gespeichert.</string>
     <string name="entitlement_sign_in">Anmelden</string>
     <string name="entitlement_status_signed_out">Nicht angemeldet.</string>
     <string name="entitlement_status_loading">Status wird geladen …</string>
     <string name="entitlement_status_trial_available">Der kostenlose Test (5 Tage) ist noch nicht gestartet.</string>
     <string name="entitlement_status_trial">Kostenloser Test läuft noch etwa %1$d Std.</string>
-    <string name="entitlement_status_expired">Der kostenlose Test ist abgelaufen. Die einmalige Freischaltung kostet 0,75 €.</string>
+    <string name="entitlement_status_expired">Der kostenlose Test ist abgelaufen. Die einmalige Freischaltung kostet 4,99 €.</string>
     <string name="entitlement_status_purchased">Defense ist dauerhaft freigeschaltet. Danke!</string>
     <string name="entitlement_start_trial">Kostenlosen 5-Tage-Test starten</string>
-    <string name="entitlement_buy">Einmalig freischalten (0,75 €)</string>
+    <string name="entitlement_buy">Einmalig freischalten (4,99 €)</string>
     <string name="entitlement_restore">Kauf wiederherstellen</string>
     <string name="entitlement_message_none"> </string>
     <string name="entitlement_message_trial_started">Der Test wurde gestartet.</string>
@@ -168,7 +168,7 @@
     <string name="entitlement_confirm_message">Defense einmalig freischalten für %1$s? Kein Abo, keine Folgekosten.</string>
     <string name="entitlement_confirm_ok">Kaufen</string>
     <string name="entitlement_confirm_cancel">Abbrechen</string>
-    <string name="entitlement_error_price">Der Preis in Google Play entspricht nicht 0,75 €. Es wird nichts angeboten.</string>
+    <string name="entitlement_error_price">Der Preis in Google Play entspricht nicht 4,99 €. Es wird nichts angeboten.</string>
     <string name="status_checking">Status wird geprüft …</string>
     <string name="status_backend_ok">Backend: erreichbar</string>
     <string name="status_backend_down">Backend: nicht erreichbar</string>
@@ -201,7 +201,7 @@
     <string name="assistant_analysis_error_rate_limited">Das Anfrage- oder Tageslimit ist erreicht. Bitte später erneut versuchen.</string>
     <string name="entitlement_start_hardship">48-Stunden-Härtefallzugang aktivieren</string>
     <string name="entitlement_status_hardship">Härtefallzugang aktiv, noch etwa %1$d Std. Danach ist nur noch die einmalige Freischaltung möglich.</string>
-    <string name="entitlement_status_expired_hardship">Der kostenlose Test ist abgelaufen. Du kannst einmalig freischalten (0,75 €) oder bei Härtefall einmalig 48 Stunden Zugang aktivieren.</string>
+    <string name="entitlement_status_expired_hardship">Der kostenlose Test ist abgelaufen. Du kannst einmalig freischalten (4,99 €) oder bei Härtefall einmalig 48 Stunden Zugang aktivieren.</string>
     <string name="entitlement_message_hardship_started">Der 48-Stunden-Härtefallzugang wurde gestartet.</string>
     <string name="entitlement_error_hardship_unavailable">Der Härtefallzugang ist nicht (mehr) verfügbar: Er gilt einmalig je Konto, erst nach Ablauf der Testphase und nicht nach einem Kauf.</string>
 </resources>

@@ -25,7 +25,7 @@
     <string name="chat_delete_confirm">Löschen</string>
     <string name="chat_you">Du</string>
     <string name="chat_assistant">KI</string>
-    <string name="chat_usage_format">KI-Nutzung heute: %1$d von %2$d Anfragen, Kostenbudget zu %3$d %% verbraucht.</string>
+    <string name="chat_usage_format">KI-Nutzung heute (%4$s): %1$d von %2$d Anfragen, Kostenbudget zu %3$d %% verbraucht.</string>
     <string name="chat_retry_after">Erneut möglich in %1$s.</string>
     <string name="chat_wait_seconds">%1$d Sekunden</string>
     <string name="chat_wait_minutes">%1$d Minuten</string>
@@ -39,8 +39,8 @@
     <string name="chat_error_not_found">Dieses Gespräch existiert nicht mehr.</string>
     <string name="chat_error_full">Dieses Gespräch ist voll. Starte ein neues Gespräch.</string>
     <string name="chat_error_rate_limited">Zu viele Anfragen in kurzer Zeit.</string>
-    <string name="chat_error_daily">Das Tageslimit für KI-Anfragen ist erreicht.</string>
-    <string name="chat_error_cost">Dein tägliches KI-Kostenbudget ist aufgebraucht.</string>
+    <string name="chat_error_daily">Das Tageslimit für KI-Anfragen ist erreicht. Mit „Erweiterte KI (Abo)“ im Hauptmenü gelten höhere Limits.</string>
+    <string name="chat_error_cost">Dein tägliches KI-Kostenbudget ist aufgebraucht. Mit „Erweiterte KI (Abo)“ im Hauptmenü gelten höhere Limits.</string>
     <string name="chat_error_budget">Das KI-Kontingent des Dienstes ist derzeit ausgeschöpft. Bitte versuche es später erneut.</string>
     <string name="chat_error_ai_disabled">Die KI ist auf dem Server derzeit nicht aktiv. Es wurde nichts gesendet.</string>
     <string name="chat_error_offline">Keine Verbindung zum Server. Deine Nachricht bleibt erhalten; tippe auf Senden, sobald du wieder online bist.</string>

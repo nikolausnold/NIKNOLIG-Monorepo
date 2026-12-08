@@ -15,11 +15,14 @@ REVIEWED_NSD_SOURCES = {
     "apps/niknolig/src/main/java/com/niknolig/app/NearbyPairing.kt",
     "apps/niknolig-defense/src/main/java/com/niknolig/defense/NearbyPairing.kt",
 }
-# Only the paid Defense app may use Play Billing, and only in these reviewed files;
-# the free NIKNOLIG app and shared modules stay billing-free.
+# Play Billing is allowed only in these reviewed files: the Defense one-time unlock and the optional extended-AI
+# subscription of both apps. Shared modules stay billing-free, and NIKNOLIG itself stays free (subscription only).
 REVIEWED_BILLING_SOURCES = {
     "apps/niknolig-defense/build.gradle.kts",
     "apps/niknolig-defense/src/main/java/com/niknolig/defense/EntitlementActivity.kt",
+    "apps/niknolig-defense/src/main/java/com/niknolig/defense/AiSubscriptionActivity.kt",
+    "apps/niknolig/build.gradle.kts",
+    "apps/niknolig/src/main/java/com/niknolig/app/AiSubscriptionActivity.kt",
 }
 BILLING_TERMS = {"com.android.billingclient", "BillingClient"}
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
@@ -106,9 +109,12 @@ class GooglePlayPolicyTests(unittest.TestCase):
                             continue
                         self.fail(f"Forbidden source API {match.group()}: {path}")
 
-    def test_free_niknolig_app_stays_free_of_billing(self):
-        for path in (ROOT / "apps/niknolig").rglob("*.kt*"):
-            self.assertNotIn("billingclient", path.read_text(encoding="utf-8"), path)
+    def test_free_niknolig_app_sells_only_the_ai_subscription(self):
+        for path in (ROOT / "apps/niknolig").rglob("*.kt"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("ProductType.INAPP", text, path)
+            if "billingclient" in text:
+                self.assertEqual(path.name, "AiSubscriptionActivity.kt", path)
 
     def test_both_modules_keep_identical_sdk_levels(self):
         levels = set()

@@ -12,7 +12,7 @@
   und bleibt ohne Zugangsdaten fail-closed (`AI_DISABLED`); die App meldet das ausdrücklich. Lokale Aufgabenliste,
   Geräte-/Warnstatus sind reale Betriebszustände (Backend-Health, Konto-Konfiguration, Geräteregistrierung).
 - Die Hauptbildschirme zeigen den gemessenen Systemstatus statt eines Vorschauhinweises.
-- Defense: fünf Tage kostenlos, danach optional einmalig 0,75 € (Play, kein Abo) und ein getrennter, einmaliger
+- Defense: fünf Tage kostenlos, danach optional einmalig 4,99 € (Play, kein Abo) und ein getrennter, einmaliger
   48-Stunden-Härtefallzugang (`POST /v1/entitlements/defense/hardship`, Migration `005_defense_hardship_access`).
 
 **Nicht nachgewiesen / externe Voraussetzungen (nicht im Quellcode):**
@@ -22,7 +22,7 @@
 - Supabase: `AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_AUDIENCE` (Backend) sowie je App Auth-URL und öffentlicher Schlüssel
   (`NIKNOLIG_*ACCOUNT_AUTH_URL/KEY`, Build); `app_metadata.app_area` je Konto (`tools/provision_app_area.py`).
 - Cloudflare: `CLOUDFLARE_ACCOUNT_ID` und Workers-AI-Token-Datei.
-- Google Play: Service-Account, `PLAY_PRODUCT_ID`, aktives Produkt zu 0,75 €.
+- Google Play: Service-Account, `PLAY_PRODUCT_ID`, aktives Produkt zu 4,99 €.
 - Signing-Secrets für Release-Builds.
 - Vollständige Liste der exakten Variablennamen: [production-configuration.md](production-configuration.md).
 - Es wurde kein Test gegen das Live-System `api.niknolig.com` und kein Test auf zwei physischen Geräten ausgeführt.

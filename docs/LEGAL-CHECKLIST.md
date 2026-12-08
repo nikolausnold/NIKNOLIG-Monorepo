@@ -39,7 +39,7 @@ tatsächlichen Angebote zu prüfen.
 - [ ] Die Produktvorgabe „NIKNOLIG dauerhaft kostenlos“ in Produkt- und
   Store-Angaben konsistent umsetzen; etwaige verpflichtende Zahlungen oder
   Zusatzkosten transparent klären.
-- [ ] Die Produktvorgabe „NIKNOLIG Defense regulär einmalig 0,75 €“ je Store
+- [ ] Die Produktvorgabe „NIKNOLIG Defense regulär einmalig 4,99 €“ je Store
   umsetzen und Kaufumfang, Länderpreise, Steuern, Store-Gebühren,
   Rückerstattung und Zahlungsabwicklung prüfen.
 - [ ] Den regulären Fünf-Tage-Test und den zusätzlichen 48-Stunden-Notfallzugang
@@ -52,10 +52,15 @@ tatsächlichen Angebote zu prüfen.
 - [ ] Eligibility, Kontoverknüpfung, Missbrauchsbegrenzung, Datenminimierung,
   Löschfristen und Rechtsgrundlage für den minimalen Trial-Verbrauchsnachweis
   prüfen; kein unbegrenztes Fingerprinting oder verdecktes Speichern.
-- [ ] Nach Ablauf nur optionales dauerhaftes Upgrade für einmalig 0,75 € mit
+- [ ] Nach Ablauf nur optionales dauerhaftes Upgrade für einmalig 4,99 € mit
   ausdrücklicher Storebestätigung; kein Abo, keine automatische Verlängerung,
   wiederkehrenden Kosten oder automatische Belastung. Ablehnung lässt NIKNOLIG
   unverändert nutzbar. Gesamtpreis inklusive Steuern aus dem Store bestätigen.
+- [ ] Optionales Abonnement „Erweiterte KI“ (4,99 € / Monat, Google Play, beide
+  Apps) rechtlich prüfen: Preisangabe inkl. Steuern, Hinweis auf automatische
+  Verlängerung und Kündigung vor dem Kauf, Widerrufs-/Erstattungsregeln für
+  digitale Inhalte, Abgrenzung zu NIKNOLIG (kostenlos) und Defense (einmalig),
+  Datenschutzangaben zur Übermittlung des Play-Kauftokens an das Backend.
 - [ ] Play Billing und Apple-In-App-Kauf, serverseitige Prüfung, Wiederherstellung,
   plattformübergreifende Synchronisierung sowie Erstattung/Widerruf testen;
   keine externen Bezahlumgehungen. Unterstützte Länder/Preisstufen verifizieren.
@@ -148,7 +153,7 @@ tatsächlichen Angebote zu prüfen.
 2. Tatsächlicher Leistungsumfang und verantwortlicher Vertragspartner je
    Produkt und Store.
 3. Umsetzung und rechtliche Prüfung der verbindlichen Produktpreise:
-   NIKNOLIG dauerhaft kostenlos, NIKNOLIG Defense regulär einmalig 0,75 €;
+   NIKNOLIG dauerhaft kostenlos, NIKNOLIG Defense regulär einmalig 4,99 €;
    Store-, Länder- und Steuerdarstellung.
 4. Defense-Test: einmalige bewusste Aktivierung je berechtigtem Konto, Ablauf
    nach fünf mal 24 Stunden Serverzeit, kein automatischer Kauf; Kontomodell,

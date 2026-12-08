@@ -267,7 +267,10 @@ class ChatActivity : Activity() {
 
     private fun showUsage(value: ChatUsage?) {
         value ?: return
-        usage.text = getString(R.string.chat_usage_format, value.callsUsed, value.callsLimit, value.costUsedPercent)
+        val plan = getString(if (value.plan == "extended") R.string.chat_plan_extended else R.string.chat_plan_basic)
+        usage.text = getString(
+            R.string.chat_usage_format, value.callsUsed, value.callsLimit, value.costUsedPercent, plan,
+        )
     }
 
     private fun warningText(warnings: List<ChatWarning>): String = warnings.joinToString("\n") {

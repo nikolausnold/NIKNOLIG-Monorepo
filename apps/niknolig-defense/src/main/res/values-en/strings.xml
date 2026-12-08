@@ -16,7 +16,7 @@
     <string name="support_email_body">Request ID: %1$s\nApp: %2$s\nIssue class: %3$s\nDiagnostic: %4$s\n\nNo question text or conversation content was included. You must review and send this email yourself.</string>
     <string name="support_email_unavailable">No email app found on this device.</string>
     <string name="defense_access_heading">DEFENSE ACCESS</string>
-    <string name="defense_access_notice">One free trial per account lasting five consecutive 24-hour periods from the explicitly confirmed start of the trial. Afterwards an optional one-time €0.75 payment for the same account. No subscription, no automatic renewal, no recurring costs.\n\nA purchase happens only after your explicit confirmation in Google Play. Refunded or revoked purchases lose the unlock. Trial and purchase require signing in with your account; your password and sign-in token are not stored. NIKNOLIG remains free.\n\nA separate, one-time 48-hour hardship access can be activated after the trial has ended without a purchase; it does not replace the purchase. An upgrade does not guarantee emergency assistance. In immediate danger, use the local emergency number.</string>
+    <string name="defense_access_notice">One free trial per account lasting five consecutive 24-hour periods from the explicitly confirmed start of the trial. Afterwards an optional one-time €4.99 payment for the same account. No subscription, no automatic renewal, no recurring costs.\n\nA purchase happens only after your explicit confirmation in Google Play. Refunded or revoked purchases lose the unlock. Trial and purchase require signing in with your account; your password and sign-in token are not stored. NIKNOLIG remains free.\n\nA separate, one-time 48-hour hardship access can be activated after the trial has ended without a purchase; it does not replace the purchase. An upgrade does not guarantee emergency assistance. In immediate danger, use the local emergency number.</string>
     <string name="defense_emergency_heading">IMPORTANT IN AN EMERGENCY</string>
     <string name="defense_emergency_notice">This app has no emergency-calling feature and does not share your location. It does not replace local emergency services. If you are in immediate danger, contact your local emergency services directly using the applicable emergency number.</string>
     <string name="learning_profile_button">Learning profile and privacy</string>
@@ -136,16 +136,16 @@
     <string name="security_dashboard_close">Back to NIKNOLIG Defense</string>
     <string name="entitlement_title">Defense access</string>
     <string name="entitlement_button">Defense access: trial and unlock</string>
-    <string name="entitlement_intro">Five days free once per account, then an optional one-time €0.75 – no subscription, no recurring costs. Signing in with your account is required. Your password and sign-in token are not stored.</string>
+    <string name="entitlement_intro">Five days free once per account, then an optional one-time €4.99 – no subscription, no recurring costs. Signing in with your account is required. Your password and sign-in token are not stored.</string>
     <string name="entitlement_sign_in">Sign in</string>
     <string name="entitlement_status_signed_out">Not signed in.</string>
     <string name="entitlement_status_loading">Loading status …</string>
     <string name="entitlement_status_trial_available">The free five-day trial has not started yet.</string>
     <string name="entitlement_status_trial">Free trial: about %1$d h remaining.</string>
-    <string name="entitlement_status_expired">The free trial has ended. The one-time unlock costs €0.75.</string>
+    <string name="entitlement_status_expired">The free trial has ended. The one-time unlock costs €4.99.</string>
     <string name="entitlement_status_purchased">Defense is permanently unlocked. Thank you!</string>
     <string name="entitlement_start_trial">Start free 5-day trial</string>
-    <string name="entitlement_buy">Unlock once (€0.75)</string>
+    <string name="entitlement_buy">Unlock once (€4.99)</string>
     <string name="entitlement_restore">Restore purchase</string>
     <string name="entitlement_message_none"> </string>
     <string name="entitlement_message_trial_started">The trial has started.</string>
@@ -168,7 +168,7 @@
     <string name="entitlement_confirm_message">Unlock Defense once for %1$s? No subscription, no recurring costs.</string>
     <string name="entitlement_confirm_ok">Buy</string>
     <string name="entitlement_confirm_cancel">Cancel</string>
-    <string name="entitlement_error_price">The Google Play price is not €0.75. Nothing is offered.</string>
+    <string name="entitlement_error_price">The Google Play price is not €4.99. Nothing is offered.</string>
     <string name="status_checking">Checking status …</string>
     <string name="status_backend_ok">Backend: reachable</string>
     <string name="status_backend_down">Backend: not reachable</string>
@@ -201,7 +201,7 @@
     <string name="assistant_analysis_error_rate_limited">The request or daily limit has been reached. Please try again later.</string>
     <string name="entitlement_start_hardship">Activate 48-hour hardship access</string>
     <string name="entitlement_status_hardship">Hardship access active, about %1$d h left. Afterwards only the one-time unlock remains.</string>
-    <string name="entitlement_status_expired_hardship">The free trial has ended. You can unlock once (€0.75) or, in case of hardship, activate 48 hours of access once.</string>
+    <string name="entitlement_status_expired_hardship">The free trial has ended. You can unlock once (€4.99) or, in case of hardship, activate 48 hours of access once.</string>
     <string name="entitlement_message_hardship_started">The 48-hour hardship access has started.</string>
     <string name="entitlement_error_hardship_unavailable">Hardship access is not (or no longer) available: it is single-use per account, only after the trial has ended and not after a purchase.</string>
 </resources>

@@ -9,7 +9,10 @@ data class ChatMessage(val id: String, val role: String, val content: String, va
 
 data class ChatWarning(val code: String, val severity: String)
 
-data class ChatUsage(val callsUsed: Int, val callsLimit: Int, val costUsedPercent: Int, val resetsInSeconds: Long)
+data class ChatUsage(val callsUsed: Int, val callsLimit: Int, val costUsedPercent: Int, val resetsInSeconds: Long,
+    /** "basic" (free) or "extended" (verified subscription); unknown values count as basic. */
+    val plan: String = "basic",
+)
 
 data class ChatConversationSummary(val id: String, val title: String, val messageCount: Int, val updatedAt: Double)
 
@@ -193,6 +196,7 @@ class ChatClient(
             callsLimit = (map["callsLimit"] as? Number)?.toInt() ?: return null,
             costUsedPercent = (map["costUsedPercent"] as? Number)?.toInt() ?: return null,
             resetsInSeconds = (map["resetsInSeconds"] as? Number)?.toLong() ?: return null,
+            plan = (map["plan"] as? String)?.takeIf { it == "extended" } ?: "basic",
         )
     }
 

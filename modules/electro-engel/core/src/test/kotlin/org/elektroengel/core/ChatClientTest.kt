@@ -22,7 +22,7 @@ class ChatClientTest {
         "conversationId" to "c1",
         "assistantMessage" to mapOf("id" to "m2", "role" to "assistant", "content" to "Hallo", "createdAt" to 1.5),
         "warnings" to listOf(mapOf("code" to "SECRET_REDACTED", "severity" to "warning")),
-        "usage" to mapOf("callsUsed" to 1L, "callsLimit" to 40L, "costUsedPercent" to 2L, "resetsInSeconds" to 100L),
+        "usage" to mapOf("callsUsed" to 1L, "callsLimit" to 40L, "costUsedPercent" to 2L, "resetsInSeconds" to 100L, "plan" to "extended"),
         "replayed" to false,
     )
 
@@ -37,6 +37,7 @@ class ChatClientTest {
         assertEquals("Hallo", value.assistant.content)
         assertEquals("SECRET_REDACTED", value.warnings.single().code)
         assertEquals(40, value.usage!!.callsLimit)
+        assertEquals("extended", value.usage!!.plan)
         assertEquals("Hi", transport.bodies.single()!!["message"])
         assertEquals("k1", transport.bodies.single()!!["clientMessageId"])
     }

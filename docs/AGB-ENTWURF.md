@@ -68,7 +68,7 @@ fachjuristische Prüfung:
   oder fehlender Zahlung blockiert werden. Die konkrete Prüfung ist noch nicht
   festgelegt; sie muss vor Umsetzung sicher, datensparsam und dokumentiert definiert
   werden. Es werden keine bestimmten Nachweise oder Prüfverfahren unterstellt.
-- **Nach Ablauf:** optionales dauerhaftes Defense-Upgrade für **einmalig 0,75 €**
+- **Nach Ablauf:** optionales dauerhaftes Defense-Upgrade für **einmalig 4,99 €**
   für dasselbe Konto auf unterstützten Plattformen, mit Wiederherstellung nach
   Storeprüfung. Kein Abonnement, keine automatische Verlängerung, keine
   wiederkehrenden Kosten und keine automatische Zahlung nach dem Test.
@@ -77,10 +77,24 @@ fachjuristische Prüfung:
 - **Vor Veröffentlichung offen:** Eligibility-/Kontomodell, sichere
   Berechtigungsdurchsetzung, Storeprodukte, endgültiger Gesamtpreis einschließlich
   Steuern und unterstützte Länder/Plattformen. Ohne bestätigte Preisstufe von
-  0,75 € darf kein abweichender Preis stillschweigend angeboten werden.
+  4,99 € darf kein abweichender Preis stillschweigend angeboten werden.
   Leistungsumfang und Folgen von Erstattung/Widerruf sind rechtlich zu prüfen.
   Der Test und Käufe sind noch nicht verfügbar; technische Freigabekriterien
   stehen im [Releasebericht](release-readiness.md#defense-zugang-und-app-verteilung--stand-23102026).
+- **Optionales Abonnement „Erweiterte KI“ (beide Apps):** **4,99 € pro Monat**,
+  Abrechnung ausschließlich über Google Play, automatische monatliche
+  Verlängerung bis zur Kündigung. Die kostenlose KI-Basisversion mit kleinen
+  Tageslimits bleibt ohne Abonnement nutzbar. Das Abonnement berührt weder die
+  Kostenfreiheit von NIKNOLIG noch den Defense-Einmalkauf oder den Test.
+  Kündigung jederzeit in Google Play (Zahlungen & Abos); die erweiterte Nutzung
+  endet mit Ablauf des bezahlten Zeitraums. Der Anbieter schaltet die Erweiterung
+  erst frei, nachdem Google Play den Kauf serverseitig für das angemeldete Konto
+  bestätigt hat; Erstattung, Ablauf oder Zahlungsausfall führen bei der nächsten
+  Prüfung zurück zur Basisversion. Ein Abonnement ist an genau ein Konto gebunden.
+  Die erweiterten KI-Limits sind betriebliche Obergrenzen, keine zugesicherte
+  Anzahl von Anfragen; zusätzlich gilt ein globales Kostenlimit, bei dessen
+  Erreichen die KI vorübergehend nicht verfügbar sein kann. Widerruf, Preisänderung
+  und Steuerausweis sind rechtlich zu prüfen (ungeprüfter Entwurf).
 - **Elektro-Engel-Systemfunktion:** Ein separates Entgelt oder eigenständiges
   App-Angebot ist nicht festgelegt. Der konkrete Funktionsumfang und seine
   Einordnung in die getrennten App-Angebote müssen vor Veröffentlichung
