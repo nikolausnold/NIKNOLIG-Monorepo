@@ -203,10 +203,11 @@ def install_from_environment(application: FastAPI, environ=None):
             except (OSError, ValueError):
                 pass
     state = application.state
+    import ai_subscriptions
     install(application, store=store, authenticate_principal=device_api.principal_authenticator_from_env(env),
             admin=admin, entitlement_store=getattr(state, "entitlement_store", None),
             memory_store=getattr(state, "memory_store", None),
             consent_ledger=getattr(state, "memory_ledger", None),
             chat_store=getattr(state, "chat_store", None),
-            subscription_store=getattr(state, "subscription_store", None))
+            subscription_store=ai_subscriptions.SubscriptionStore(store._connect))
     return True

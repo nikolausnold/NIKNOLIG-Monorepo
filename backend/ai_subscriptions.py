@@ -10,6 +10,7 @@ recorded expiry). The free basic AI tier never depends on this module.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
@@ -109,7 +110,8 @@ class SubscriptionStore:
                 "UPDATE ai_subscriptions SET verification_retry_at = "
                 "now() + make_interval(secs => %s) WHERE app = %s AND account_id = %s "
                 "AND state IN ('active', 'canceled', 'grace', 'on_hold') "
-                "AND (verified_at < now() - make_interval(secs => %s) OR expires_at <= now()) "
+                "AND (verified_at < now() - make_interval(secs => %s) "
+                "OR (expires_at <= now() AND verified_at < expires_at)) "
                 "AND (verification_retry_at IS NULL OR verification_retry_at <= now()) "
                 "RETURNING purchase_token",
                 (PLAY_RETRY_SECONDS, app, account_id, REVERIFY_SECONDS)).fetchone()
@@ -139,11 +141,23 @@ class SubscriptionStore:
             row = connection.execute(
                 "UPDATE ai_subscriptions SET acknowledgement_retry_at = "
                 "now() + make_interval(secs => %s) WHERE app = %s AND account_id = %s "
-                "AND NOT acknowledged AND state IN ('active', 'canceled', 'grace') "
+                "AND NOT acknowledged AND state IN ('active', 'canceled', 'grace', 'on_hold') "
                 "AND (acknowledgement_retry_at IS NULL OR acknowledgement_retry_at <= now()) "
                 "RETURNING purchase_token",
                 (PLAY_RETRY_SECONDS, app, account_id)).fetchone()
         return row[0] if row else None
+
+    def claim_due_acknowledgement(self):
+        with self._connect() as connection:
+            return connection.execute(
+                "UPDATE ai_subscriptions SET acknowledgement_retry_at = "
+                "now() + make_interval(secs => %s) WHERE (app, account_id) = ("
+                "SELECT app, account_id FROM ai_subscriptions "
+                "WHERE NOT acknowledged AND state IN ('active', 'canceled', 'grace', 'on_hold') "
+                "AND (acknowledgement_retry_at IS NULL OR acknowledgement_retry_at <= now()) "
+                "ORDER BY acknowledgement_retry_at NULLS FIRST, created_at "
+                "FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING app, account_id, purchase_token",
+                (PLAY_RETRY_SECONDS,)).fetchone()
 
     def mark_acknowledged(self, app, account_id, purchase_token):
         with self._connect() as connection:
@@ -155,11 +169,12 @@ class SubscriptionStore:
     def erase(self, app, account_id):
         """Erase account-linked subscription and raw token; its hash-only tombstone remains."""
         with self._connect() as connection:
-            connection.execute(
-                "DELETE FROM ai_subscriptions WHERE app = %s AND account_id = %s",
-                (app, account_id))
+            if connection.execute("SELECT to_regclass('public.ai_subscriptions')").fetchone()[0] is not None:
+                connection.execute(
+                    "DELETE FROM ai_subscriptions WHERE app = %s AND account_id = %s",
+                    (app, account_id))
 
-    def record(self, app, account_id, purchase_token, info):
+    def record(self, app, account_id, purchase_token, info, verify_existing):
         """Binds a verified subscription to the account; refuses a second concurrent subscription."""
         import psycopg
         digest = token_hash(purchase_token)
@@ -171,12 +186,14 @@ class SubscriptionStore:
                         "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
                         (f"ai-subscription:{app}:{account_id}",))
                     existing = connection.execute(
-                        "SELECT purchase_token_hash, state, expires_at > now() FROM ai_subscriptions "
+                        "SELECT purchase_token_hash, purchase_token FROM ai_subscriptions "
                         "WHERE app = %s AND account_id = %s FOR UPDATE", (app, account_id)).fetchone()
                     if (existing is not None and bytes(existing[0]) != digest
-                            and existing[1] in ACCESS_STATES and existing[2]
                             and (not linked or token_hash(linked) != bytes(existing[0]))):
-                        raise Conflict
+                        previous = verify_existing(app, existing[1], account_id)
+                        now = connection.execute("SELECT clock_timestamp()").fetchone()[0]
+                        if previous["state"] != "expired" or previous["expires_at"] > now:
+                            raise Conflict
                     if existing is None or bytes(existing[0]) != digest:
                         inserted = connection.execute(
                             "INSERT INTO ai_subscription_token_tombstones (purchase_token_hash) "
@@ -276,11 +293,21 @@ class SubscriptionService:
         token = self.store.claim_acknowledgement(app, account_id)
         if token is None:
             return
+        self._acknowledge_token(app, account_id, token)
+
+    def _acknowledge_token(self, app, account_id, token):
         try:
             self.verifier.acknowledge(app, token)
         except (PurchaseRejected, PurchaseUnavailable):
             return
         self.store.mark_acknowledged(app, account_id, token)
+
+    def retry_due_acknowledgements(self):
+        for _ in range(20):
+            claim = self.store.claim_due_acknowledgement()
+            if claim is None:
+                break
+            self._acknowledge_token(*claim)
 
     def status(self, app, account_id):
         self._refresh(app, account_id)
@@ -290,7 +317,7 @@ class SubscriptionService:
 
     def redeem(self, app, account_id, purchase_token):
         info = self.verifier.fetch(app, purchase_token, account_id)
-        self.store.record(app, account_id, purchase_token, info)
+        self.store.record(app, account_id, purchase_token, info, self.verifier.fetch)
         self._acknowledge(app, account_id)
         row, now = self.store.row(app, account_id)
         return subscription_view(row, now, product_id=self.product_id, package_name=self._package(app))
@@ -388,6 +415,27 @@ def install(application: FastAPI, *, service: SubscriptionService, authenticate_
     application.include_router(router)
     application.state.subscription_store = service.store
     application.state.subscription_service = service
+
+    async def retry_acknowledgements():
+        while True:
+            try:
+                await asyncio.to_thread(service.retry_due_acknowledgements)
+            except Exception:
+                try:
+                    sys.stderr.write('{"event":"ai_subscription_acknowledgement_retry_failed"}\n')
+                except (OSError, ValueError):
+                    pass
+            await asyncio.sleep(PLAY_RETRY_SECONDS)
+
+    @application.on_event("startup")
+    async def start_acknowledgement_retries():
+        application.state.subscription_retry_task = asyncio.create_task(retry_acknowledgements())
+
+    @application.on_event("shutdown")
+    async def stop_acknowledgement_retries():
+        task = application.state.subscription_retry_task
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 def service_from_environment(env=None, connect=None):
