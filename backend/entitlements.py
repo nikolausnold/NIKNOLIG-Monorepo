@@ -49,6 +49,10 @@ class PurchaseRejected(Exception):
     pass
 
 
+class PurchaseRetired(PurchaseRejected):
+    pass
+
+
 class Conflict(Exception):
     pass
 
@@ -277,7 +281,9 @@ class PlayPurchaseVerifier:
                 raw = response.read(65536)
         except urlerror.HTTPError as exc:
             # Token-endpoint failures (e.g. invalid_grant) say nothing about the purchase.
-            if not oauth and exc.code in (400, 404, 410):
+            if not oauth and exc.code == 410:
+                raise PurchaseRetired from None
+            if not oauth and exc.code in (400, 404):
                 raise PurchaseRejected from None
             raise PurchaseUnavailable from None
         except (urlerror.URLError, OSError, TimeoutError):

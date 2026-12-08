@@ -989,8 +989,11 @@ def _run_checks(connection, checks):
         rows = connection.execute(query).fetchall()
 
 
-def _check_contract_invariants(connection, applied):
-    _run_checks(connection, _contract_checks(applied))
+def _check_contract_invariants(connection, records):
+    _run_checks(connection, _contract_checks(
+        len(records) >= 2, len(records) >= 3, _entitlement_version(records),
+        len(records) >= 7, len(records) >= 8, len(records) >= 9,
+        len(records) >= 10, len(records) >= 11))
 
 
 def check_ready(connection):
@@ -1263,14 +1266,14 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
         connection.execute(migration_text(BASELINE))
         records = _records(connection)
         if not records:
-            _check_contract_invariants(connection, False)
+            _check_contract_invariants(connection, ())
             connection.execute(
                 "INSERT INTO public.backend_schema_migrations(version, checksum) VALUES (%s, %s)",
                 (BASELINE, checksum(BASELINE)),
             )
             records = _records(connection)
         _check_records(records)
-        _check_contract_invariants(connection, len(records) >= 2)
+        _check_contract_invariants(connection, records)
         if approve_contract and len(records) == 1:
             _apply_script(connection, CONTRACT)
             records = _records(connection)

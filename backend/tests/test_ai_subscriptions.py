@@ -280,6 +280,9 @@ class PostgreSQLTests(unittest.TestCase):
 
     def test_migration_history_readiness_and_runtime_probe(self):
         with psycopg.connect(**self.params) as connection:
+            migrate.migrate(connection, approve_contract=True, approve_device_api=True,
+                            approve_entitlements=True, approve_memory=True, approve_ai_chat=True,
+                            approve_device_push=True, approve_ai_subscriptions=True)
             versions = [r[0] for r in connection.execute(
                 "SELECT version FROM backend_schema_migrations ORDER BY version")]
             self.assertEqual("010_ai_subscription_privacy_and_retries", versions[-1])
@@ -456,6 +459,21 @@ class PostgreSQLTests(unittest.TestCase):
         self.play.fetch = expired_old
         self.assertEqual(200, self.purchase(token=replacement).status_code)
 
+    def test_retired_old_token_allows_verified_replacement(self):
+        self.assertEqual(200, self.purchase().status_code)
+        replacement = "replacement-" + uuid.uuid4().hex
+        original_fetch = self.play.fetch
+
+        def retired_old(app, token, account):
+            if token == self.token:
+                raise ent.PurchaseRetired
+            return original_fetch(app, token, account)
+
+        self.play.fetch = retired_old
+        self.assertEqual(200, self.purchase(token=replacement).status_code)
+        self.assertEqual(replacement, self.play.calls[-2][1])
+        self.assertEqual(self.token, self.play.calls[-1][1])
+
     def test_on_hold_past_expiry_is_not_rechecked_until_hourly_refresh(self):
         self.assertEqual(200, self.purchase().status_code)
         self.expire(expires_at="now() - interval '1 minute'", verified_at="now() - interval '2 hours'")
@@ -510,6 +528,32 @@ class PostgreSQLTests(unittest.TestCase):
         self.play.outcome = ent.PurchaseRejected
         self.assertFalse(self.service.is_extended("niknolig", self.user))
         self.assertEqual("revoked", self.service.status("niknolig", self.user)["state"])
+
+    def test_permanent_acknowledgement_rejection_refreshes_terminal_status(self):
+        self.play.info["acknowledged"] = False
+        self.play.ack_outcome = ent.PurchaseRejected
+        original_fetch = self.play.fetch
+        fetches = 0
+
+        def expired_after_rejection(app, token, account):
+            nonlocal fetches
+            fetches += 1
+            info = original_fetch(app, token, account)
+            if fetches > 1:
+                info.update(state="expired", expires_at=datetime.now(timezone.utc) - timedelta(days=1))
+            return info
+
+        self.play.fetch = expired_after_rejection
+        self.assertEqual(200, self.purchase().status_code)
+        self.assertEqual(2, fetches)
+        with psycopg.connect(**self.params) as connection:
+            row = connection.execute(
+                "SELECT state, acknowledged FROM ai_subscriptions WHERE app = %s AND account_id = %s",
+                ("niknolig", self.user)).fetchone()
+        self.assertEqual(("expired", False), row)
+        self.expire(acknowledgement_retry_at="now() - interval '1 second'")
+        self.service.retry_due_acknowledgements()
+        self.assertEqual(1, len(self.play.acknowledgements))
 
     def test_chat_uses_basic_limits_until_the_subscription_is_verified(self):
         chat_store = cs.PostgresChatStore(self.connect, secrets.token_bytes(32))

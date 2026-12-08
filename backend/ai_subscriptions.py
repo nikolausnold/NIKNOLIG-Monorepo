@@ -27,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 import device_api
 from authentication import AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken
 from entitlements import (
-    Conflict, PLAY_API, PlayPurchaseVerifier, PurchaseRejected, PurchaseUnavailable,
+    Conflict, PLAY_API, PlayPurchaseVerifier, PurchaseRejected, PurchaseRetired, PurchaseUnavailable,
     account_hash, token_hash,
 )
 
@@ -190,10 +190,14 @@ class SubscriptionStore:
                         "WHERE app = %s AND account_id = %s FOR UPDATE", (app, account_id)).fetchone()
                     if (existing is not None and bytes(existing[0]) != digest
                             and (not linked or token_hash(linked) != bytes(existing[0]))):
-                        previous = verify_existing(app, existing[1], account_id)
-                        now = connection.execute("SELECT clock_timestamp()").fetchone()[0]
-                        if previous["state"] != "expired" or previous["expires_at"] > now:
-                            raise Conflict
+                        try:
+                            previous = verify_existing(app, existing[1], account_id)
+                        except PurchaseRetired:
+                            previous = None
+                        if previous is not None:
+                            now = connection.execute("SELECT clock_timestamp()").fetchone()[0]
+                            if previous["state"] != "expired" or previous["expires_at"] > now:
+                                raise Conflict
                     if existing is None or bytes(existing[0]) != digest:
                         inserted = connection.execute(
                             "INSERT INTO ai_subscription_token_tombstones (purchase_token_hash) "
@@ -298,7 +302,17 @@ class SubscriptionService:
     def _acknowledge_token(self, app, account_id, token):
         try:
             self.verifier.acknowledge(app, token)
-        except (PurchaseRejected, PurchaseUnavailable):
+        except PurchaseUnavailable:
+            return
+        except PurchaseRejected:
+            try:
+                info = self.verifier.fetch(app, token, account_id)
+            except PurchaseUnavailable:
+                return
+            except PurchaseRejected:
+                self.store.revoke(app, account_id, token)
+                return
+            self.store.apply_verification(app, account_id, token, info)
             return
         self.store.mark_acknowledged(app, account_id, token)
 

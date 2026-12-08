@@ -305,6 +305,16 @@ class VerifierTests(unittest.TestCase):
             with self.assertRaises(ent.PurchaseRejected):
                 self.run_verify(data)
 
+    def test_retired_http_status_is_distinct_from_unknown_token(self):
+        from urllib.error import HTTPError
+        from urllib.request import Request
+
+        for status, exception in ((410, ent.PurchaseRetired), (404, ent.PurchaseRejected)):
+            error = HTTPError("https://play.invalid", status, "not available", {}, None)
+            with patch.object(ent.urlrequest, "urlopen", side_effect=error):
+                with self.assertRaises(exception):
+                    ent.PlayPurchaseVerifier._call(Request("https://play.invalid"))
+
 
 ADMIN_URL = os.environ.get("BACKEND_TEST_DATABASE_URL")
 
