@@ -97,6 +97,9 @@
     <string name="login_register_running">Creating account …</string>
     <string name="login_recover_running">Sending request …</string>
     <string name="login_register_done">Account created. We sent you a verification e-mail. Verify the address, then sign in.</string>
+    <string name="login_resend_confirmation">Resend verification e-mail</string>
+    <string name="login_resend_running">Requesting verification e-mail …</string>
+    <string name="login_resend_done">If an unconfirmed account exists for this address, a new verification e-mail was sent. Also check your spam folder.</string>
     <string name="login_recover_done">If an account exists for this address, a password-reset e-mail was sent.</string>
     <string name="login_recover_email_missing">Enter your e-mail address first.</string>
     <string name="login_password_mismatch">The passwords do not match.</string>

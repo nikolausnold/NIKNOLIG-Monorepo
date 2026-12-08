@@ -7,6 +7,7 @@
     <item name="login_password_confirm" type="id" />
     <item name="login_create_account" type="id" />
     <item name="login_forgot_password" type="id" />
+    <item name="login_resend_confirmation" type="id" />
     <item name="login_reconnect" type="id" />
     <item name="login_server_status" type="id" />
 </resources>

@@ -97,6 +97,9 @@
     <string name="login_register_running">Konto wird erstellt …</string>
     <string name="login_recover_running">Anfrage wird gesendet …</string>
     <string name="login_register_done">Konto erstellt. Wir haben dir eine E-Mail zur Bestätigung gesendet. Bestätige die Adresse und melde dich danach an.</string>
+    <string name="login_resend_confirmation">Bestätigungs-E-Mail erneut senden</string>
+    <string name="login_resend_running">Bestätigungs-E-Mail wird angefordert …</string>
+    <string name="login_resend_done">Falls für diese Adresse ein unbestätigtes Konto besteht, wurde eine neue Bestätigungs-E-Mail gesendet. Prüfe auch den Spam-Ordner.</string>
     <string name="login_recover_done">Falls ein Konto zu dieser Adresse existiert, wurde eine E-Mail zum Zurücksetzen des Passworts gesendet.</string>
     <string name="login_recover_email_missing">Gib zuerst deine E-Mail-Adresse ein.</string>
     <string name="login_password_mismatch">Die Passwörter stimmen nicht überein.</string>

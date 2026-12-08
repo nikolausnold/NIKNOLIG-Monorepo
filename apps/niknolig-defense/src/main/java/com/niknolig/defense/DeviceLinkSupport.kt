@@ -265,6 +265,7 @@ internal sealed class AccountSignInResult {
     data object NetworkError : AccountSignInResult()
     data object Failed : AccountSignInResult()
     data object SignedUp : AccountSignInResult()
+    data object ConfirmationResent : AccountSignInResult()
     data object RecoverySent : AccountSignInResult()
     data object WeakPassword : AccountSignInResult()
     data object InvalidEmail : AccountSignInResult()
@@ -302,6 +303,13 @@ internal class AccountSignIn(
         mapOf("email" to email, "password" to password),
         AccountSignInResult.Failed,
     ) { AccountSignInResult.SignedUp }
+
+    /** Asks Supabase to send the verification e-mail again; the answer never reveals whether the address exists. */
+    fun resendConfirmation(email: String, redirectTo: String? = null): AccountSignInResult = post(
+        "/auth/v1/resend${redirectQuery(redirectTo)}",
+        mapOf("type" to "signup", "email" to email),
+        AccountSignInResult.Failed,
+    ) { AccountSignInResult.ConfirmationResent }
 
     /** Asks Supabase to send the password-reset e-mail; the answer never reveals whether the address exists. */
     fun recover(email: String, redirectTo: String? = null, codeChallenge: String? = null): AccountSignInResult = post(
