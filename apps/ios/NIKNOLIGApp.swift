@@ -14,6 +14,7 @@ private enum NIKNOLIGRoute: Hashable {
     case assistant
     case profile
     case support
+    case billing
 }
 
 private enum NIKNOLIGOfficialWebsite {
@@ -52,6 +53,10 @@ private struct NIKNOLIGHomeView: View {
                     NavigationLink("Lernprofil", value: NIKNOLIGRoute.profile)
                     NavigationLink("Support", value: NIKNOLIGRoute.support)
                 }
+                Section("Erweiterte KI") {
+                    Text("NIKNOLIG und die Basis-KI sind kostenlos. Optional: erweiterte KI für 4,99 € pro Monat, jederzeit kündbar.")
+                    NavigationLink("Abo und KI-Verbrauch", value: NIKNOLIGRoute.billing)
+                }
             }
             .navigationTitle("NIKNOLIG")
             .navigationDestination(for: NIKNOLIGRoute.self) { route in
@@ -62,6 +67,8 @@ private struct NIKNOLIGHomeView: View {
                     NIKNOLIGProfileView()
                 case .support:
                     NIKNOLIGSupportView()
+                case .billing:
+                    BillingView(app: .niknolig)
                 }
             }
         }

@@ -62,6 +62,11 @@ def account_hash(account_id: str) -> str:
     return hashlib.sha256(account_id.encode("utf-8")).hexdigest()
 
 
+def apple_account_token(account_id: str) -> str:
+    from apple_billing import app_account_token
+    return app_account_token(account_id)
+
+
 def token_hash(purchase_token: str) -> bytes:
     return hashlib.sha256(purchase_token.encode("utf-8")).digest()
 
@@ -383,7 +388,7 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
                         store.revoke(principal, token)
                     except PurchaseUnavailable:
                         pass  # keep a paid purchase active during Play outages; retried next read
-            return store.status(principal)
+            return {**store.status(principal), "appAccountToken": apple_account_token(principal)}
 
         return await guarded(request, read_limit, work)
 
@@ -397,7 +402,8 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
 
     @router.post("/v1/entitlements/defense/purchase")
     async def purchase(body: PurchaseBody, request: Request):
-        if verifier is None or body.productId != product_id:
+        accepted = (product_id,) if isinstance(product_id, str) else tuple(product_id or ())
+        if verifier is None or body.productId not in accepted:
             if verifier is None:
                 return _fail(503, "SERVICE_UNAVAILABLE", "Purchases are not available.")
             return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
@@ -446,14 +452,22 @@ def install_from_environment(application: FastAPI, environ=None):
         if not 1 <= port <= 65535:
             raise ValueError("invalid PGPORT")
         verifier = product_id = None
+        play = apple = None
         if env.get("PLAY_PURCHASES_ENABLED") == "1":
             account_file = env["PLAY_SERVICE_ACCOUNT_FILE"]
             product_id = env["PLAY_PRODUCT_ID"].strip()
             with open(account_file, encoding="utf-8") as handle:
                 account_json = json.load(handle)
-            verifier = PlayPurchaseVerifier(
+            play = PlayPurchaseVerifier(
                 account_json,
                 env.get("PLAY_PACKAGE_NAME", DEFAULT_PACKAGE).strip(), product_id)
+        import apple_billing
+        client = apple_billing.client_from_environment(env)
+        if client is not None:
+            apple = apple_billing.ApplePurchaseVerifier(client, env["APPLE_DEFENSE_PRODUCT_ID"].strip())
+        if play is not None or apple is not None:
+            verifier = apple_billing.MultiStoreVerifier(play, apple)
+            product_id = verifier.product_ids
     except (KeyError, ValueError, TypeError, OSError, RecursionError,
             AuthenticationConfigurationError):
         try:

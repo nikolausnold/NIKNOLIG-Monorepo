@@ -37,11 +37,11 @@ ab). Der Tarif muss in der jeweiligen App aktiviert sein. Kündigung, Wiederhers
 - `APPROVE_AI_SUBSCRIPTIONS_SCHEMA=1` (einmalig, Migrationen 009–011), danach `AI_SUBSCRIPTIONS_ENABLED=1`.
 - `PLAY_AI_SUBSCRIPTION_PRODUCT_ID`, `PLAY_PACKAGE_NAME_NIKNOLIG=com.niknolig.app`, `PLAY_PACKAGE_NAME=com.niknolig.defense`,
   `PLAY_PRODUCT_ID` (Defense-Einmalkauf), `ENTITLEMENTS_ENABLED=1`, `PLAY_PURCHASES_ENABLED=1`.
-- KI-Kostenschutz (alle optional, nie über 10 USD je Monat global): `CHAT_BASIC_USER_DAILY_CALLS`,
+- KI-Kostenschutz (alle optional, Monatsbudget standardmäßig 10 USD, höher nur mit `AI_BUDGET_APPROVED_MICRO_USD`): `CHAT_BASIC_USER_DAILY_CALLS`,
   `CHAT_BASIC_USER_DAILY_COST_MICRO_USD` (Basis; Standard 10 Anfragen / 15 000 µUSD je Tag),
   `CHAT_USER_DAILY_CALLS`, `CHAT_USER_DAILY_COST_MICRO_USD` (Erweitert; Standard 40 / 50 000 µUSD),
   `CHAT_APP_DAILY_COST_MICRO_USD`, `CHAT_GLOBAL_DAILY_COST_MICRO_USD`, `CHAT_GLOBAL_MONTHLY_COST_MICRO_USD`
-  (Standard und Obergrenze 10 000 000 µUSD = 10 USD).
+  (Standard 10 000 000 µUSD = 10 USD; Erhöhung nur mit ausdrücklicher Freigabe, siehe docs/openai-ai-deployment.md).
 - Build-Variable für Defense: `NIKNOLIG_DEFENSE_PLAY_PRODUCT_ID` (GitHub-Environment `android-release`).
 
 ## 5. Test vor dem Livegang

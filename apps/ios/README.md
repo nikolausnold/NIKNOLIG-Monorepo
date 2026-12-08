@@ -74,3 +74,10 @@ never approved production settings. For actual device archives, the Apple
 release operator must supply separately approved origins, an authorized signing
 team, existing certificates/profiles and approved distribution/export settings.
 This repository does not create or retrieve those credentials.
+
+## Billing (StoreKit 2)
+
+`modules/billing/ios/StoreBilling.swift` is shared by both targets: password sign-in (token kept in memory only),
+StoreKit 2 purchase/restore, and server validation via the backend. It needs `NIKNOLIG_ACCOUNT_AUTH_URL`/`_KEY`
+(Defense: `NIKNOLIG_DEFENSE_...`); when empty the screen reports "not configured". See
+`docs/apple-storekit-setup.md` for the required App Store Connect setup.

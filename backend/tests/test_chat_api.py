@@ -125,12 +125,18 @@ class EnvironmentTests(unittest.TestCase):
             self.assertFalse(chat_api.install_from_environment(application, env))
             self.assertEqual(404, TestClient(application).get("/v1/chat/conversations").status_code)
 
-    def test_monthly_ceiling_is_at_most_ten_usd(self):
+    def test_monthly_ceiling_above_default_needs_explicit_approval(self):
         self.assertEqual(10_000_000, cs.ChatLimits().global_monthly_cost)
         self.assertEqual(5, chat_api.limits_from_environment(
             {"CHAT_GLOBAL_MONTHLY_COST_MICRO_USD": "5"}).global_monthly_cost)
-        with self.assertRaises(ValueError):
-            chat_api.limits_from_environment({"CHAT_GLOBAL_MONTHLY_COST_MICRO_USD": "10000001"})
+        for approval in ({}, {"AI_BUDGET_APPROVED_MICRO_USD": "10000000"},
+                         {"AI_BUDGET_APPROVED_MICRO_USD": "20000001"}):
+            with self.assertRaises(ValueError):
+                chat_api.limits_from_environment(
+                    {"CHAT_GLOBAL_MONTHLY_COST_MICRO_USD": "20000000", **approval})
+        self.assertEqual(20_000_000, chat_api.limits_from_environment(
+            {"CHAT_GLOBAL_MONTHLY_COST_MICRO_USD": "20000000",
+             "AI_BUDGET_APPROVED_MICRO_USD": "20000000"}).global_monthly_cost)
 
     def test_pricing_and_limits_are_bounded(self):
         self.assertEqual(1, chat_api.Pricing().cost(1, 0))

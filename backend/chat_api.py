@@ -34,6 +34,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from starlette.concurrency import run_in_threadpool
 
+import ai_budget
 import chat_guard
 import chat_store as cs
 import device_api
@@ -575,6 +576,7 @@ def install_from_environment(application: FastAPI, environ=None, subscriptions=N
             pricing = Pricing(*_ints(env, "CHAT_PRICE_INPUT_MICRO_USD_PER_MTOKEN",
                                      "CHAT_PRICE_OUTPUT_MICRO_USD_PER_MTOKEN"))
         limits = limits_from_environment(env)
+        budget = ai_budget.policy_from_environment(env)
         retention_days = int(env.get("CHAT_RETENTION_DAYS") or 90)
         if not 1 <= retention_days <= 3650:
             raise ValueError("invalid CHAT_RETENTION_DAYS")
@@ -586,7 +588,7 @@ def install_from_environment(application: FastAPI, environ=None, subscriptions=N
         _log("chat_disabled_invalid_configuration")
         return False
 
-    store = cs.PostgresChatStore(connect, key)
+    store = cs.PostgresChatStore(connect, key, budget)
     basic_limits = basic_limits_from_environment(env, limits)
     access = None
     if env.get("CHAT_REQUIRE_ENTITLEMENT", "1") != "0":
@@ -619,10 +621,10 @@ def limits_from_environment(env):
         "CHAT_USER_DAILY_CALLS": "user_daily_calls", "CHAT_USER_DAILY_COST_MICRO_USD": "user_daily_cost",
         "CHAT_APP_DAILY_COST_MICRO_USD": "app_daily_cost",
         "CHAT_GLOBAL_DAILY_COST_MICRO_USD": "global_daily_cost",
-        "CHAT_GLOBAL_MONTHLY_COST_MICRO_USD": "global_monthly_cost",
     }
     values = {field: int(env[name]) for name, field in names.items() if env.get(name)}
-    return cs.ChatLimits(**values)  # rejects non-positive values and anything above 10 USD per month
+    values["global_monthly_cost"] = ai_budget.approved_monthly_cap(env)  # above 10 USD only when approved
+    return cs.ChatLimits(**values)
 
 
 BASIC_USER_DAILY_CALLS = 10

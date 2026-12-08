@@ -313,6 +313,56 @@ class PostgreSQLTests(unittest.TestCase):
         self.assertEqual(("niknolig", self.token, self.user), self.play.calls[0])
         self.assertTrue(self.client.get("/v1/subscriptions/ai", headers=headers("niknolig", self.user)).json()["active"])
 
+    def test_apple_purchase_cannot_double_bill_an_account_with_an_active_play_subscription(self):
+        import apple_billing
+
+        class FakeApple(FakeVerifier):
+            product_id = PRODUCT
+
+        apple = FakeApple()
+        self.play.product_id = PRODUCT
+        multi = apple_billing.MultiStoreVerifier(self.play, apple)
+        multi.packages = self.play.packages
+        service = subs.SubscriptionService(self.store, multi, PRODUCT)
+        application = FastAPI()
+        subs.install(application, service=service, authenticate_principal=authenticate)
+        client = TestClient(application)
+        self.assertEqual(200, self.purchase().status_code)
+        response = client.post("/v1/subscriptions/ai/purchase", headers=headers("niknolig", self.user),
+                               json={"productId": PRODUCT, "purchaseToken": "apple:2000000123456789"})
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("apple", apple_billing.PREFIX[:-1])
+        self.assertTrue(apple.calls and apple.calls[0][1].startswith("apple:"))
+
+    def test_monthly_ai_budget_follows_verified_subscriptions(self):
+        import ai_budget
+        import chat_store
+
+        def active():
+            with self.connect() as connection:
+                return connection.execute(
+                    "SELECT count(*) FROM ai_subscriptions WHERE state IN ('active', 'canceled', 'grace') "
+                    "AND expires_at > now()").fetchone()[0]
+
+        policy = ai_budget.BudgetPolicy(approved_cap=10**9, base_allowance=100, revenue_share_percent=100,
+                                        net_subscription=1000)
+        ledger = chat_store.UsageLedger(self.connect, policy)
+        limits = chat_store.ChatLimits(user_daily_cost=10**9, app_daily_cost=10**9, global_daily_cost=10**9,
+                                       global_monthly_cost=10**9)
+        before = 100 + active() * 1000
+        with self.assertRaises(chat_store.LimitReached) as raised:
+            ledger.reserve("niknolig", "b1", chat_store.date(2041, 1, 5), cost=before + 1, limits=limits)
+        self.assertEqual("BUDGET_EXHAUSTED", raised.exception.code)
+        self.assertEqual(200, self.purchase().status_code)
+        after = 100 + active() * 1000
+        self.assertEqual(before + 1000, after)
+        ledger.reserve("niknolig", "b2", chat_store.date(2041, 2, 5), cost=after, limits=limits)
+        with self.assertRaises(chat_store.LimitReached):
+            ledger.reserve("niknolig", "b3", chat_store.date(2041, 2, 6), cost=1, limits=limits)
+        self.expire(state="'revoked'")
+        with self.assertRaises(chat_store.LimitReached):
+            ledger.reserve("niknolig", "b4", chat_store.date(2041, 3, 5), cost=after, limits=limits)
+
     def test_purchase_is_persisted_before_acknowledgement_and_acknowledgement_retries(self):
         self.play.info["acknowledged"] = False
         self.play.ack_outcome = ent.PurchaseUnavailable

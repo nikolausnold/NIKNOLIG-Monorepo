@@ -28,7 +28,7 @@ import device_api
 from authentication import AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken
 from entitlements import (
     Conflict, PLAY_API, PlayPurchaseVerifier, PurchaseRejected, PurchaseRetired, PurchaseUnavailable,
-    account_hash, token_hash,
+    account_hash, apple_account_token, token_hash,
 )
 
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -48,6 +48,7 @@ PLAY_STATES = {
     "SUBSCRIPTION_STATE_EXPIRED": "expired",
 }
 MANAGE_URL = "https://play.google.com/store/account/subscriptions"
+APPLE_MANAGE_URL = "https://apps.apple.com/account/subscriptions"
 
 
 def subscription_view(row, now, *, product_id=None, package_name=None):
@@ -340,9 +341,20 @@ class PlaySubscriptionVerifier(PlayPurchaseVerifier):
 class SubscriptionService:
     def __init__(self, store, verifier, product_id):
         self.store, self.verifier, self.product_id = store, verifier, product_id
+        self.product_ids = tuple(getattr(verifier, "product_ids", (product_id,)))
 
     def _package(self, app):
         return self.verifier.packages[app]
+
+    def _view(self, app, account_id, row, now):
+        play = getattr(self.verifier, "play", self.verifier)
+        view = subscription_view(
+            row, now, product_id=self.product_id if play is not None else None,
+            package_name=self._package(app) if play is not None else None)
+        if getattr(self.verifier, "apple", None) is not None:
+            view["appleManageUrl"] = APPLE_MANAGE_URL
+            view["appAccountToken"] = apple_account_token(account_id)
+        return view
 
     def _refresh(self, app, account_id):
         claim = self.store.claim_stale_token(app, account_id)
@@ -394,7 +406,7 @@ class SubscriptionService:
         self._refresh(app, account_id)
         self._acknowledge(app, account_id)
         row, now = self.store.row(app, account_id)
-        return subscription_view(row, now, product_id=self.product_id, package_name=self._package(app))
+        return self._view(app, account_id, row, now)
 
     def redeem(self, app, account_id, purchase_token):
         revision = self.store.begin_verification(app, account_id)
@@ -404,7 +416,7 @@ class SubscriptionService:
         self.store.record(app, account_id, purchase_token, info, self.verifier.fetch, revision)
         self._acknowledge(app, account_id)
         row, now = self.store.row(app, account_id)
-        return subscription_view(row, now, product_id=self.product_id, package_name=self._package(app))
+        return self._view(app, account_id, row, now)
 
     def is_extended(self, app, account_id):
         """True only for a verified, unexpired subscription; any error falls back to the free basic tier."""
@@ -475,7 +487,7 @@ def install(application: FastAPI, *, service: SubscriptionService, authenticate_
             body = PurchaseBody.model_validate_json(await request.body())
         except ValidationError:
             return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
-        if body.productId != service.product_id:
+        if body.productId not in service.product_ids:
             return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
         return await guarded(
             request, write_limit,
@@ -528,16 +540,30 @@ def service_from_environment(env=None, connect=None):
     if env.get("AI_SUBSCRIPTIONS_ENABLED") != "1":
         return None
     try:
-        product_id = env["PLAY_AI_SUBSCRIPTION_PRODUCT_ID"].strip()
-        with open(env["PLAY_SERVICE_ACCOUNT_FILE"], encoding="utf-8") as handle:
-            account_json = json.load(handle)
+        import apple_billing
+        play = apple = None
+        product_id = env.get("PLAY_AI_SUBSCRIPTION_PRODUCT_ID", "").strip()
         packages = {
             "niknolig": env.get("PLAY_PACKAGE_NAME_NIKNOLIG", DEFAULT_PACKAGES["niknolig"]).strip(),
             "niknolig-defense": env.get("PLAY_PACKAGE_NAME", DEFAULT_PACKAGES["niknolig-defense"]).strip(),
         }
-        if not product_id:
-            raise ValueError("product id")
-        verifier = PlaySubscriptionVerifier(account_json, packages, product_id)
+        if product_id:
+            with open(env["PLAY_SERVICE_ACCOUNT_FILE"], encoding="utf-8") as handle:
+                account_json = json.load(handle)
+            play = PlaySubscriptionVerifier(account_json, packages, product_id)
+        client = apple_billing.client_from_environment(env)
+        if client is not None:
+            generic = env.get("APPLE_AI_SUBSCRIPTION_PRODUCT_ID", "").strip()
+            apple = apple_billing.AppleSubscriptionVerifier(client, {
+                "niknolig": (env.get("APPLE_AI_SUBSCRIPTION_PRODUCT_ID_NIKNOLIG") or generic).strip(),
+                "niknolig-defense": (env.get("APPLE_AI_SUBSCRIPTION_PRODUCT_ID_DEFENSE") or generic).strip()})
+            if play is None:
+                product_id = apple.product_id
+        if play is None and apple is None:
+            raise ValueError("no store configured")
+        verifier = apple_billing.MultiStoreVerifier(play, apple)
+        if play is None:
+            verifier.packages = dict(client.bundles)
         if connect is None:
             import chat_api
             connect = chat_api.connect_from_environment(env)
