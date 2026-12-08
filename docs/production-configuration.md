@@ -12,7 +12,7 @@ jeweilige Funktion ausdrücklich „nicht verfügbar“ (kein Platzhalter, keine
 | Datenbank (Health/Readiness) | `BACKEND_DB_HOST`, `BACKEND_DB_PORT`, `BACKEND_DB_NAME`, `BACKEND_DB_USER`, `BACKEND_DB_PASSWORD`, `HEALTH_DB_USER`, `HEALTH_DB_PASSWORD_FILE`, `PGPASSWORD_FILE`, `DATABASE_URL` (nur Migration) |
 | Supabase-Authentifizierung | `AUTH_ISSUER`, `AUTH_JWKS_URL`, `AUTH_AUDIENCE`; je Konto `app_metadata.app_area` (`tools/provision_app_area.py`) |
 | Konto-Löschung | `ACCOUNT_ADMIN_KEY_FILE` |
-| Migrationen (explizite Freigabe) | `APPROVE_DEVICE_API_SCHEMA`, `APPROVE_DEVICE_PUSH_SCHEMA`, `APPROVE_ENTITLEMENTS_SCHEMA`, `APPROVE_AI_CHAT_SCHEMA`, `APPROVE_MEMORY_SCHEMA` (jeweils `1`) |
+| Migrationen (explizite Freigabe) | `APPROVE_CONTRACT_SCHEMA`, `APPROVE_DEVICE_API_SCHEMA`, `APPROVE_DEVICE_PUSH_SCHEMA`, `APPROVE_ENTITLEMENTS_SCHEMA`, `APPROVE_AI_CHAT_SCHEMA`, `APPROVE_MEMORY_SCHEMA` (jeweils `1`) |
 | Geräteverbindung | `DEVICE_API_ENABLED=1`, `DEVICE_TOKEN_SECRET_FILE`, `DEVICE_API_DB_USER`, `DEVICE_API_DB_PASSWORD_FILE` |
 | Push (FCM HTTP v1, je App eigenes Projekt) | `PUSH_FCM_NIKNOLIG_SERVICE_ACCOUNT_FILE`, `PUSH_FCM_DEFENSE_SERVICE_ACCOUNT_FILE` |
 | Käufe / Defense-Entitlement | `ENTITLEMENTS_ENABLED=1`, `PLAY_PURCHASES_ENABLED=1`, `PLAY_PACKAGE_NAME`, `PLAY_PRODUCT_ID` (aktives Einmalprodukt zu 0,75 €), `PLAY_SERVICE_ACCOUNT_FILE` |
@@ -45,6 +45,21 @@ Client-Kennungen, niemals Service-Account-Dateien. `minSdk` bleibt 26.
   `NIKNOLIG_DEFENSE_RELEASE_STORE_PASSWORD`, `NIKNOLIG_DEFENSE_RELEASE_KEY_PASSWORD`.
 - Optionale Produktions-/Staging-Prüfkonten: `NIKNOLIG_PRODUCTION_TEST_EMAIL/PASSWORD`,
   `NIKNOLIG_DEFENSE_PRODUCTION_TEST_EMAIL/PASSWORD`, `NIKNOLIG_STAGING_*` (siehe Workflows).
+
+## 3a. Automatische Server-Bereitstellung (Backend)
+
+`.github/workflows/backend-deploy.yml` läuft nach erfolgreichen Backend-Tests auf `main` (oder manuell) im GitHub-Environment
+`backend-production`: rsync nach `/opt/nold/backend`, dann `scripts/production-deploy.sh deploy` (Preflight, PostgreSQL-Start,
+age-verschlüsseltes `pg_dump`-Backup, Build, Migrationen und Readiness-Prüfung). Der Compose-Projektname bleibt `backend`,
+wie bei den dokumentierten `docker compose -f compose.production.yaml`-Befehlen; dadurch bleibt das vorhandene `postgres-data`-Volume ausgewählt.
+Vorlage der Serverkonfiguration: `backend/production.env.example` → `production.env` (Modus 600).
+Ohne die folgenden Werte meldet der Workflow „NOT DEPLOYED“ und deployt nichts:
+
+- Environment-Variablen: `DEPLOY_SSH_HOST`, `DEPLOY_SSH_USER`; Secrets: `DEPLOY_SSH_KEY`, `DEPLOY_SSH_KNOWN_HOSTS` (gepinnter Host-Key).
+- Auf dem Server: `production.env` mit den Variablen aus Abschnitt 1, Secret-Dateipfaden (`*_HOST_FILE`, `*_SECRET_FILE`) und einem operator-provisionierten `BACKUP_RECIPIENT`; `age` muss installiert sein.
+- Das Deploy-Skript startet PostgreSQL und erstellt vor Migrationen ein verschlüsseltes Backup unter `/opt/nold/backups`; ohne `age` oder Empfänger bricht Preflight ab.
+- Die `APPROVE_*_SCHEMA`-Freigaben gelten im Deploy-Skript standardmäßig als erteilt; `0` in `production.env` hält eine Migration zurück. `APPROVE_CONTRACT_SCHEMA=1` genehmigt explizit das vorausgesetzte Vertragsschema.
+- Chat-/KI-Limits (`CHAT_*`, `AI_*`) werden nun alle an den API-Container durchgereicht.
 
 ## 4. Nicht im Code lösbar
 
