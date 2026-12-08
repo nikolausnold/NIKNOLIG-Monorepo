@@ -64,7 +64,7 @@ def token_hash(purchase_token: str) -> bytes:
 
 def entitlement_status(row, now):
     """Pure state machine; `now` and the row times come from the database clock."""
-    base = {"priceEuro": "0.75", "trialDays": 5}
+    base = {"priceEuro": "4.99", "trialDays": 5}
     if row is not None and row["purchased_at"] is not None:
         if row.get("revoked_at") is None:
             return {"state": "purchased", **base}

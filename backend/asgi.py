@@ -17,6 +17,7 @@ import ai_runtime
 import chat_api
 import database
 import device_api
+import ai_subscriptions
 import entitlements
 import memory_api
 from migrate import check_health_ready_async
@@ -129,6 +130,9 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
                         await ping()
                     else:
                         await run_in_threadpool(entitlement_store.ping)
+                subscription_store = getattr(application.state, "subscription_store", None)
+                if subscription_store is not None:
+                    await subscription_store.ping_bounded()
         except Exception:
             _log_readiness_failure()
             return error(503, "SERVICE_UNAVAILABLE", "Service is temporarily unavailable.")
@@ -185,9 +189,11 @@ def create_app(*, readiness_probe=None, support_service=None, environment=None):
         return JSONResponse(body, status_code=status, headers=HEADERS)
 
     # Installed first so the validation handler of the older APIs keeps taking precedence.
-    chat_api.install_from_environment(application)
+    subscriptions = ai_subscriptions.service_from_environment(os.environ)
+    chat_api.install_from_environment(application, subscriptions=subscriptions)
     device_api.install_from_environment(application)
     entitlements.install_from_environment(application)
+    ai_subscriptions.install_from_environment(application, service=subscriptions)
     memory_api.install_from_environment(application, support=support)
     account_api.install_from_environment(application)
     return application

@@ -18,6 +18,7 @@
 !device_api.py
 !push.py
 !entitlements.py
+!ai_subscriptions.py
 !memory_engine.py
 !memory_postgres.py
 !memory_api.py

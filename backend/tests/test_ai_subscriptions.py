@@ -1,0 +1,341 @@
+import os
+import secrets
+import sys
+import tempfile
+import unittest
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import psycopg
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from psycopg.conninfo import conninfo_to_dict
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import ai_subscriptions as subs
+import chat_api
+import chat_store as cs
+import entitlements as ent
+import migrate
+from ai_support import ProviderResult
+from authentication import InvalidAccessToken
+from device_security import SlidingWindowLimiter
+
+ADMIN_URL = os.environ.get("BACKEND_TEST_DATABASE_URL")
+NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
+PRODUCT = "ai_extended_monthly"
+TOKEN = "s" * 32
+
+
+def authenticate(token):
+    kind, _, rest = token.partition(":")
+    subject, _, area = rest.partition(":")
+    if kind != "tok" or not subject or area not in ("niknolig", "niknolig-defense"):
+        raise InvalidAccessToken
+    return subject, area
+
+
+def headers(app, subject):
+    return {"Authorization": f"Bearer tok:{subject}:{app}"}
+
+
+def play_payload(account, **overrides):
+    payload = {
+        "subscriptionState": "SUBSCRIPTION_STATE_ACTIVE",
+        "acknowledgementState": "ACKNOWLEDGEMENT_STATE_PENDING",
+        "externalAccountIdentifiers": {"obfuscatedExternalAccountId": ent.account_hash(account)},
+        "lineItems": [{"productId": PRODUCT, "expiryTime": "2026-12-31T00:00:00Z",
+                       "autoRenewingPlan": {"autoRenewEnabled": True}}],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def verifier():
+    return subs.PlaySubscriptionVerifier(
+        {"client_email": "svc@example.test", "private_key": "unused"},
+        {"niknolig": "com.niknolig.app", "niknolig-defense": "com.niknolig.defense"}, PRODUCT)
+
+
+class ViewTests(unittest.TestCase):
+    def row(self, state, days, renewing=True):
+        return {"state": state, "expires_at": NOW + timedelta(days=days), "auto_renewing": renewing}
+
+    def test_price_and_absent_subscription(self):
+        view = subs.subscription_view(None, NOW)
+        self.assertEqual(("none", False, "4.99", 1), (view["state"], view["active"], view["priceEuro"], view["periodMonths"]))
+
+    def test_access_only_for_paid_unexpired_states(self):
+        for state in ("active", "canceled", "grace"):
+            self.assertTrue(subs.subscription_view(self.row(state, 3), NOW)["active"], state)
+            self.assertEqual("expired", subs.subscription_view(self.row(state, -1), NOW)["state"])
+            self.assertFalse(subs.subscription_view(self.row(state, -1), NOW)["active"])
+        for state in ("on_hold", "expired", "revoked"):
+            self.assertFalse(subs.subscription_view(self.row(state, 3), NOW)["active"], state)
+
+    def test_cancelled_subscription_is_active_but_not_renewing(self):
+        view = subs.subscription_view(self.row("canceled", 3, renewing=False), NOW)
+        self.assertEqual((True, False), (view["active"], view["autoRenewing"]))
+
+    def test_manage_link_points_to_play_for_this_app_and_product(self):
+        view = subs.subscription_view(None, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
+        self.assertEqual(
+            f"https://play.google.com/store/account/subscriptions?sku={PRODUCT}&package=com.niknolig.app",
+            view["manageUrl"])
+
+
+class VerifierTests(unittest.TestCase):
+    def fetch(self, payload, account="acct", app="niknolig"):
+        calls = []
+
+        def call(request, oauth=False):
+            calls.append((request.method, request.full_url))
+            return payload if request.method == "GET" else {}
+
+        play = verifier()
+        with patch.object(play, "_access_token", return_value="t"), patch.object(play, "_call", side_effect=call):
+            return play.fetch(app, TOKEN, account), calls
+
+    def test_valid_subscription_is_parsed_and_acknowledged_once(self):
+        info, calls = self.fetch(play_payload("acct"))
+        self.assertEqual(("active", True), (info["state"], info["auto_renewing"]))
+        self.assertEqual(datetime(2026, 12, 31, tzinfo=timezone.utc), info["expires_at"])
+        self.assertEqual(["GET", "POST"], [method for method, _ in calls])
+        self.assertIn("/com.niknolig.app/purchases/subscriptionsv2/tokens/", calls[0][1])
+        self.assertIn(f"/purchases/subscriptions/{PRODUCT}/tokens/", calls[1][1])
+        acknowledged = play_payload("acct", acknowledgementState="ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED")
+        self.assertEqual(["GET"], [method for method, _ in self.fetch(acknowledged)[1]])
+
+    def test_foreign_wrong_product_pending_and_unknown_are_rejected(self):
+        for payload in (play_payload("someone-else"),
+                        play_payload("acct", lineItems=[{"productId": "other", "expiryTime": "2026-12-31T00:00:00Z"}]),
+                        play_payload("acct", subscriptionState="SUBSCRIPTION_STATE_PENDING"),
+                        play_payload("acct", subscriptionState="SUBSCRIPTION_STATE_UNSPECIFIED"),
+                        play_payload("acct", externalAccountIdentifiers=None),
+                        play_payload("acct", lineItems=[])):
+            with self.assertRaises(ent.PurchaseRejected):
+                self.fetch(payload)
+
+    def test_unacknowledged_expired_subscription_is_not_acknowledged(self):
+        info, calls = self.fetch(play_payload("acct", subscriptionState="SUBSCRIPTION_STATE_EXPIRED"))
+        self.assertEqual(("expired", ["GET"]), (info["state"], [m for m, _ in calls]))
+
+
+class ConfigurationTests(unittest.TestCase):
+    def test_routes_are_absent_without_complete_configuration(self):
+        for env in ({}, {"AI_SUBSCRIPTIONS_ENABLED": "1"},
+                    {"AI_SUBSCRIPTIONS_ENABLED": "1", "PLAY_AI_SUBSCRIPTION_PRODUCT_ID": "p"},
+                    {"AI_SUBSCRIPTIONS_ENABLED": "1", "PLAY_AI_SUBSCRIPTION_PRODUCT_ID": "p",
+                     "PLAY_SERVICE_ACCOUNT_FILE": "/nonexistent"}):
+            application = FastAPI()
+            self.assertFalse(subs.install_from_environment(application, env))
+            self.assertEqual(404, TestClient(application).get("/v1/subscriptions/ai").status_code)
+
+    def test_basic_limits_never_exceed_the_paid_limits(self):
+        paid = cs.ChatLimits()
+        basic = chat_api.basic_limits_from_environment({}, paid)
+        self.assertEqual((10, 15_000), (basic.user_daily_calls, basic.user_daily_cost))
+        self.assertEqual(paid.global_monthly_cost, basic.global_monthly_cost)
+        capped = chat_api.basic_limits_from_environment({"CHAT_BASIC_USER_DAILY_CALLS": "999"}, paid)
+        self.assertEqual(paid.user_daily_calls, capped.user_daily_calls)
+
+    def test_entitlement_price_is_4_99(self):
+        self.assertEqual("4.99", ent.entitlement_status(None, NOW)["priceEuro"])
+
+
+class FakeVerifier:
+    def __init__(self, packages=None):
+        self.packages = packages or {"niknolig": "com.niknolig.app", "niknolig-defense": "com.niknolig.defense"}
+        self.calls = []
+        self.outcome = None
+        self.info = {"state": "active", "auto_renewing": True, "linked_token": None,
+                     "expires_at": datetime.now(timezone.utc) + timedelta(days=30)}
+
+    def fetch(self, app, token, account, acknowledge=True):
+        self.calls.append((app, token, account, acknowledge))
+        if self.outcome is not None:
+            raise self.outcome
+        return dict(self.info)
+
+
+class FakeChatProvider:
+    provider_id = "local-mock"
+    model_id = "fake"
+
+    def complete(self, messages, max_tokens):
+        return ProviderResult("Antwort", 40, 10)
+
+
+@unittest.skipUnless(ADMIN_URL, "explicit disposable PostgreSQL test database required")
+class PostgreSQLTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.name = "subs_" + uuid.uuid4().hex[:12]
+        with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+            admin.execute(f'CREATE DATABASE "{cls.name}"')
+        params = conninfo_to_dict(ADMIN_URL)
+        params["dbname"] = cls.name
+        cls.params = params
+        with tempfile.NamedTemporaryFile("w") as secret, psycopg.connect(**params) as connection:
+            secret.write("role-password-different-from-admin")
+            secret.flush()
+            migrate.migrate(connection, approve_contract=True, approve_device_api=True,
+                            approve_entitlements=True, approve_memory=True, approve_ai_chat=True,
+                            approve_device_push=True, approve_ai_subscriptions=True,
+                            device_api_secret_path=secret.name)
+        role = dict(params, user="backend_device_api", host="127.0.0.1",
+                    password="role-password-different-from-admin")
+        cls.connect = staticmethod(lambda: psycopg.connect(**role))
+
+    @classmethod
+    def tearDownClass(cls):
+        with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE "{cls.name}" WITH (FORCE)')
+
+    def setUp(self):
+        self.user = "user-" + uuid.uuid4().hex
+        self.play = FakeVerifier()
+        self.store = subs.SubscriptionStore(self.connect)
+        self.service = subs.SubscriptionService(self.store, self.play, PRODUCT)
+        application = FastAPI()
+        subs.install(application, service=self.service, authenticate_principal=authenticate)
+        self.client = TestClient(application)
+        self.token = "tok-" + uuid.uuid4().hex
+
+    def purchase(self, app="niknolig", subject=None, token=None, product=PRODUCT):
+        return self.client.post("/v1/subscriptions/ai/purchase", headers=headers(app, subject or self.user),
+                                json={"productId": product, "purchaseToken": token or self.token})
+
+    def expire(self, app="niknolig", subject=None, **assignments):
+        sets = ", ".join(f"{k} = {v}" for k, v in assignments.items())
+        with psycopg.connect(**self.params, autocommit=True) as admin:
+            admin.execute(f"UPDATE ai_subscriptions SET {sets} WHERE app = %s AND account_id = %s",
+                          (app, subject or self.user))
+
+    def test_migration_history_readiness_and_runtime_probe(self):
+        with psycopg.connect(**self.params) as connection:
+            versions = [r[0] for r in connection.execute(
+                "SELECT version FROM backend_schema_migrations ORDER BY version")]
+            self.assertEqual("009_ai_subscriptions", versions[-1])
+            migrate.check_ready(connection)
+        self.store.ping()
+        with self.connect() as connection:
+            for statement in ("DELETE FROM ai_subscriptions",):
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                    connection.execute(statement)
+                connection.rollback()
+
+    def test_requires_authentication(self):
+        self.assertEqual(401, self.client.get("/v1/subscriptions/ai").status_code)
+        self.assertEqual(401, self.client.get("/v1/subscriptions/ai", headers={"Authorization": "Bearer x"}).status_code)
+        self.assertEqual(401, self.client.post("/v1/subscriptions/ai/purchase",
+                                               json={"productId": PRODUCT, "purchaseToken": TOKEN}).status_code)
+
+    def test_purchase_is_verified_recorded_and_reported(self):
+        self.assertFalse(self.client.get("/v1/subscriptions/ai", headers=headers("niknolig", self.user)).json()["active"])
+        response = self.purchase()
+        self.assertEqual(200, response.status_code, response.text)
+        body = response.json()
+        self.assertEqual((True, "active", True, "4.99"), (body["active"], body["state"], body["autoRenewing"], body["priceEuro"]))
+        self.assertIn("package=com.niknolig.app", body["manageUrl"])
+        self.assertEqual(("niknolig", self.token, self.user, True), self.play.calls[0])
+        self.assertTrue(self.client.get("/v1/subscriptions/ai", headers=headers("niknolig", self.user)).json()["active"])
+
+    def test_restore_of_the_same_token_is_idempotent(self):
+        self.assertEqual(200, self.purchase().status_code)
+        self.assertEqual(200, self.purchase().status_code)
+        with psycopg.connect(**self.params) as connection:
+            count = connection.execute("SELECT count(*) FROM ai_subscriptions WHERE account_id = %s", (self.user,)).fetchone()[0]
+        self.assertEqual(1, count)
+
+    def test_rejected_or_wrong_product_grants_nothing(self):
+        self.play.outcome = ent.PurchaseRejected
+        self.assertEqual(402, self.purchase().status_code)
+        self.assertEqual(400, self.purchase(product="other").status_code)
+        self.assertEqual(400, self.client.post("/v1/subscriptions/ai/purchase", headers=headers("niknolig", self.user),
+                                               json={"productId": PRODUCT, "purchaseToken": "short"}).status_code)
+        self.play.outcome = ent.PurchaseUnavailable
+        self.assertEqual(503, self.purchase().status_code)
+        self.assertFalse(self.service.is_extended("niknolig", self.user))
+
+    def test_one_token_can_never_unlock_a_second_account(self):
+        self.assertEqual(200, self.purchase().status_code)
+        other = self.purchase(subject="other-" + uuid.uuid4().hex)
+        self.assertEqual(409, other.status_code)
+        self.assertEqual(409, self.purchase(app="niknolig-defense", subject="d-" + uuid.uuid4().hex).status_code)
+
+    def test_second_concurrent_subscription_is_refused_but_a_linked_renewal_is_not(self):
+        self.assertEqual(200, self.purchase().status_code)
+        self.assertEqual(409, self.purchase(token="tok-new-" + uuid.uuid4().hex).status_code)
+        new = "tok-linked-" + uuid.uuid4().hex
+        self.play.info["linked_token"] = self.token
+        self.assertEqual(200, self.purchase(token=new).status_code)
+
+    def test_apps_are_separate(self):
+        self.assertEqual(200, self.purchase(app="niknolig").status_code)
+        self.assertFalse(self.client.get("/v1/subscriptions/ai", headers=headers("niknolig-defense", self.user)).json()["active"])
+        self.assertTrue(self.service.is_extended("niknolig", self.user))
+        self.assertFalse(self.service.is_extended("niknolig-defense", self.user))
+
+    def test_refund_expiry_and_cancellation_are_picked_up_by_reverification(self):
+        self.assertEqual(200, self.purchase().status_code)
+        self.play.calls.clear()
+        self.assertTrue(self.service.is_extended("niknolig", self.user))
+        self.assertEqual([], self.play.calls)  # fresh: no Play call
+        self.expire(verified_at="now() - interval '2 hours'")
+        self.play.info.update(state="canceled", auto_renewing=False)
+        view = self.service.status("niknolig", self.user)
+        self.assertEqual((True, "canceled", False), (view["active"], view["state"], view["autoRenewing"]))
+        self.expire(verified_at="now() - interval '2 hours'")
+        self.play.info.update(state="expired", expires_at=datetime.now(timezone.utc) - timedelta(days=1))
+        self.assertFalse(self.service.is_extended("niknolig", self.user))
+        self.assertEqual("expired", self.service.status("niknolig", self.user)["state"])
+
+    def test_play_outage_keeps_only_unexpired_verified_access(self):
+        self.assertEqual(200, self.purchase().status_code)
+        self.expire(verified_at="now() - interval '2 hours'")
+        self.play.outcome = ent.PurchaseUnavailable
+        self.assertTrue(self.service.is_extended("niknolig", self.user))
+        self.expire(expires_at="now() - interval '1 minute'")
+        self.assertFalse(self.service.is_extended("niknolig", self.user))
+
+    def test_unknown_token_at_play_revokes_access(self):
+        self.assertEqual(200, self.purchase().status_code)
+        self.expire(verified_at="now() - interval '2 hours'")
+        self.play.outcome = ent.PurchaseRejected
+        self.assertFalse(self.service.is_extended("niknolig", self.user))
+        self.assertEqual("revoked", self.service.status("niknolig", self.user)["state"])
+
+    def test_chat_uses_basic_limits_until_the_subscription_is_verified(self):
+        chat_store = cs.PostgresChatStore(self.connect, secrets.token_bytes(32))
+        paid = cs.ChatLimits(user_daily_calls=3)
+        basic = cs.ChatLimits(user_daily_calls=1, user_daily_cost=paid.user_daily_cost)
+        service = chat_api.ChatService(
+            store=chat_store, provider=FakeChatProvider(), limits=paid, basic_limits=basic,
+            extended=self.service.is_extended, audit=lambda *a, **k: None)
+        application = FastAPI()
+        chat_api.install(application, service=service, authenticate_principal=authenticate,
+                         limits={"send": SlidingWindowLimiter(1000, 60), "read": SlidingWindowLimiter(1000, 60),
+                                 "write": SlidingWindowLimiter(1000, 60)})
+        chat = TestClient(application)
+
+        def send():
+            return chat.post("/v1/chat/messages", headers=headers("niknolig", self.user), json={
+                "conversationId": str(uuid.uuid4()), "clientMessageId": str(uuid.uuid4()), "message": "Hallo"})
+
+        first = send()
+        self.assertEqual((200, "basic", 1), (first.status_code, first.json()["usage"]["plan"], first.json()["usage"]["callsLimit"]))
+        self.assertEqual("DAILY_LIMIT_REACHED", send().json()["error"]["code"])
+        self.assertEqual(200, self.purchase().status_code)
+        upgraded = send()
+        self.assertEqual((200, "extended", 3), (upgraded.status_code, upgraded.json()["usage"]["plan"],
+                                                 upgraded.json()["usage"]["callsLimit"]))
+        usage = chat.get("/v1/chat/usage", headers=headers("niknolig", self.user)).json()
+        self.assertEqual("extended", usage["plan"])
+
+
+if __name__ == "__main__":
+    unittest.main()

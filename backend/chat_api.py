@@ -14,6 +14,7 @@ settings, a dedicated database login, a chat encryption key and verified account
 
 from __future__ import annotations
 
+import dataclasses
 import http.client
 import json
 import os
@@ -260,9 +261,12 @@ def _view(message):
 
 class ChatService:
     def __init__(self, *, store, provider, limits=None, pricing=None, access=None, killed=lambda: False,
-                 max_concurrent=4, clock=time.time, audit=_log):
+                 max_concurrent=4, clock=time.time, audit=_log, extended=None, basic_limits=None):
         self.store, self.provider = store, provider
         self.limits = limits or cs.ChatLimits()
+        # `extended(app, subject)` is the server-verified paid tier; without it every account gets `limits`.
+        self.extended = extended
+        self.basic_limits = basic_limits or self.limits
         self.pricing = pricing or Pricing()
         self.access = access
         self.killed, self.clock, self.audit = killed, clock, audit
@@ -271,17 +275,30 @@ class ChatService:
     def _day(self, now):
         return datetime.fromtimestamp(now, timezone.utc).date()
 
-    def _snapshot(self, app, subject, now):
+    def _plan(self, app, subject):
+        """(plan name, limits): the paid tier only when the subscription is verified as active."""
+        if self.extended is None:
+            return "extended", self.limits
+        try:
+            paid = bool(self.extended(app, subject))
+        except Exception:
+            paid = False  # fail closed to the free basic tier
+        return ("extended", self.limits) if paid else ("basic", self.basic_limits)
+
+    def _snapshot(self, app, subject, now, plan=None):
         day = self._day(now)
         usage = self.store.usage(app, subject, day)
         reset = datetime.combine(day + timedelta(days=1), datetime.min.time(), timezone.utc)
-        return self._usage_view(usage["calls"], usage["cost"], day, reset.timestamp() - now)
+        return self._usage_view(usage["calls"], usage["cost"], day, reset.timestamp() - now,
+                                plan or self._plan(app, subject))
 
-    def _usage_view(self, calls, cost, day, resets_in):
+    @staticmethod
+    def _usage_view(calls, cost, day, resets_in, plan):
+        name, limits = plan
         return {
-            "day": day.isoformat(), "callsUsed": calls, "callsLimit": self.limits.user_daily_calls,
-            "costUsedPercent": min(100, cost * 100 // self.limits.user_daily_cost),
-            "resetsInSeconds": max(0, int(resets_in)),
+            "day": day.isoformat(), "callsUsed": min(calls, limits.user_daily_calls), "callsLimit": limits.user_daily_calls,
+            "costUsedPercent": min(100, cost * 100 // limits.user_daily_cost),
+            "resetsInSeconds": max(0, int(resets_in)), "plan": name,
         }
 
     def usage(self, app, subject):
@@ -300,6 +317,8 @@ class ChatService:
             raise ChatError("VALIDATION_FAILED")
         if self.access is not None and not self.access(app, subject):
             raise ChatError("ENTITLEMENT_REQUIRED")
+        plan = self._plan(app, subject)
+        limits = plan[1]
         answered, history, count = self.store.prepare(
             app, subject, conversation_id, client_id, history_limit=MAX_HISTORY_MESSAGES)
         now = self.clock()
@@ -307,7 +326,7 @@ class ChatService:
             user, reply = answered
             return {"conversationId": str(conversation_id), "userMessage": _view(user),
                     "assistantMessage": _view(reply), "warnings": warnings, "replayed": True,
-                    "usage": self._snapshot(app, subject, now)}
+                    "usage": self._snapshot(app, subject, now, plan)}
         if count + 2 > cs.MAX_MESSAGES:
             raise ChatError("CONVERSATION_FULL")
         if self.provider is None or self.killed():
@@ -318,7 +337,7 @@ class ChatService:
         reserved = self.pricing.cost(input_estimate, MAX_OUTPUT_TOKENS)
         day = self._day(now)
         try:
-            self.store.reserve(app, subject, day, cost=reserved, limits=self.limits)
+            self.store.reserve(app, subject, day, cost=reserved, limits=limits)
         except cs.LimitReached as limit:
             reset = datetime.combine(day + timedelta(days=1), datetime.min.time(), timezone.utc)
             raise ChatError(limit.code, max(1, int(reset.timestamp() - now))) from None
@@ -360,7 +379,7 @@ class ChatService:
         reset = datetime.combine(day + timedelta(days=1), datetime.min.time(), timezone.utc)
         return {"conversationId": str(conversation_id), "userMessage": _view(user),
                 "assistantMessage": _view(reply), "warnings": warnings, "replayed": False,
-                "usage": self._usage_view(usage["calls"], usage["cost"], day, reset.timestamp() - now)}
+                "usage": self._usage_view(usage["calls"], usage["cost"], day, reset.timestamp() - now, plan)}
 
     def _settle(self, app, subject, day, reserved, actual, input_tokens, output_tokens, refund=False):
         try:
@@ -370,7 +389,7 @@ class ChatService:
         except Exception:
             # The full reservation stays charged: ceilings err on the safe side.
             _log("chat_settle_failed")
-            return {"calls": self.limits.user_daily_calls, "cost": self.limits.user_daily_cost}
+            return {"calls": self.limits.user_daily_calls, "cost": 10 ** 15}
 
     @staticmethod
     def _compose(app, context, screening, history):
@@ -532,7 +551,7 @@ def connect_from_environment(env):
     return connect
 
 
-def install_from_environment(application: FastAPI, environ=None):
+def install_from_environment(application: FastAPI, environ=None, subscriptions=None):
     """Enable the chat API only with complete, valid operator configuration."""
     env = os.environ if environ is None else environ
     if env.get("CHAT_ENABLED") != "1" or env.get("AI_ENABLED") != "1":
@@ -559,6 +578,7 @@ def install_from_environment(application: FastAPI, environ=None):
         retention_days = int(env.get("CHAT_RETENTION_DAYS") or 90)
         if not 1 <= retention_days <= 3650:
             raise ValueError("invalid CHAT_RETENTION_DAYS")
+        basic_limits_from_environment(env, limits)
         calls_per_minute = int(env.get("CHAT_CALLS_PER_MINUTE") or 6)
         if not 1 <= calls_per_minute <= 60:
             raise ValueError("invalid CHAT_CALLS_PER_MINUTE")
@@ -567,6 +587,7 @@ def install_from_environment(application: FastAPI, environ=None):
         return False
 
     store = cs.PostgresChatStore(connect, key)
+    basic_limits = basic_limits_from_environment(env, limits)
     access = None
     if env.get("CHAT_REQUIRE_ENTITLEMENT", "1") != "0":
         entitlement_store = entitlements.EntitlementStore(connect)
@@ -578,7 +599,9 @@ def install_from_environment(application: FastAPI, environ=None):
 
     service = ChatService(
         store=store, provider=provider, limits=limits, pricing=pricing, access=access,
-        killed=lambda: env.get("AI_KILL_SWITCH") == "1")
+        killed=lambda: env.get("AI_KILL_SWITCH") == "1",
+        extended=subscriptions.is_extended if subscriptions is not None else None,
+        basic_limits=basic_limits)
     install(application, service=service, authenticate_principal=authenticate,
             limits={"send": SlidingWindowLimiter(calls_per_minute, 60),
                     "read": SlidingWindowLimiter(120, 60), "write": SlidingWindowLimiter(30, 60)})
@@ -600,3 +623,16 @@ def limits_from_environment(env):
     }
     values = {field: int(env[name]) for name, field in names.items() if env.get(name)}
     return cs.ChatLimits(**values)  # rejects non-positive values and anything above 10 USD per month
+
+
+BASIC_USER_DAILY_CALLS = 10
+BASIC_USER_DAILY_COST = 15_000
+
+
+def basic_limits_from_environment(env, extended):
+    """Free basic tier: its per-user ceilings may never exceed the extended (paid) ones."""
+    calls = int(env.get("CHAT_BASIC_USER_DAILY_CALLS") or BASIC_USER_DAILY_CALLS)
+    cost = int(env.get("CHAT_BASIC_USER_DAILY_COST_MICRO_USD") or BASIC_USER_DAILY_COST)
+    return dataclasses.replace(
+        extended, user_daily_calls=min(calls, extended.user_daily_calls),
+        user_daily_cost=min(cost, extended.user_daily_cost))
