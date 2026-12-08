@@ -82,6 +82,10 @@ preflight() {
     need PLAY_PRODUCT_ID
     need_file PLAY_SERVICE_ACCOUNT_HOST_FILE
   fi
+  if enabled AI_SUBSCRIPTIONS_ENABLED; then
+    need PLAY_AI_SUBSCRIPTION_PRODUCT_ID
+    need_file PLAY_SERVICE_ACCOUNT_HOST_FILE
+  fi
   if enabled MEMORY_ENABLED; then need_file MEMORY_ENCRYPTION_KEY_HOST_FILE; fi
   if enabled AI_ENABLED; then
     case "$(get AI_PROVIDER)" in
@@ -108,7 +112,7 @@ preflight() {
 approvals() {
   local name
   if [[ -z "$(get APPROVE_CONTRACT_SCHEMA)" ]]; then export APPROVE_CONTRACT_SCHEMA=1; fi
-  for name in DEVICE_API ENTITLEMENTS MEMORY AI_CHAT DEVICE_PUSH; do
+  for name in DEVICE_API ENTITLEMENTS MEMORY AI_CHAT DEVICE_PUSH AI_SUBSCRIPTIONS; do
     if [[ -z "$(get "APPROVE_${name}_SCHEMA")" ]]; then export "APPROVE_${name}_SCHEMA=1"; fi
   done
 }

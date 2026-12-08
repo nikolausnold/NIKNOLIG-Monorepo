@@ -55,6 +55,7 @@ services:
       APPROVE_MEMORY_SCHEMA: ${APPROVE_MEMORY_SCHEMA:-0}
       APPROVE_AI_CHAT_SCHEMA: ${APPROVE_AI_CHAT_SCHEMA:-0}
       APPROVE_DEVICE_PUSH_SCHEMA: ${APPROVE_DEVICE_PUSH_SCHEMA:-0}
+      APPROVE_AI_SUBSCRIPTIONS_SCHEMA: ${APPROVE_AI_SUBSCRIPTIONS_SCHEMA:-0}
     secrets: [postgres_password, health_password, device_api_password]
     networks: [database]
     depends_on:
@@ -99,6 +100,12 @@ services:
       PLAY_SERVICE_ACCOUNT_FILE: /run/secrets/play_service_account
       PLAY_PACKAGE_NAME: ${PLAY_PACKAGE_NAME:-com.niknolig.defense}
       PLAY_PRODUCT_ID: ${PLAY_PRODUCT_ID:-}
+      # Optional extended-AI subscription (4.99 EUR/month, both apps); needs migration 009 and the Play service account.
+      AI_SUBSCRIPTIONS_ENABLED: ${AI_SUBSCRIPTIONS_ENABLED:-0}
+      PLAY_AI_SUBSCRIPTION_PRODUCT_ID: ${PLAY_AI_SUBSCRIPTION_PRODUCT_ID:-}
+      PLAY_PACKAGE_NAME_NIKNOLIG: ${PLAY_PACKAGE_NAME_NIKNOLIG:-com.niknolig.app}
+      CHAT_BASIC_USER_DAILY_CALLS: ${CHAT_BASIC_USER_DAILY_CALLS:-}
+      CHAT_BASIC_USER_DAILY_COST_MICRO_USD: ${CHAT_BASIC_USER_DAILY_COST_MICRO_USD:-}
       # Push (Firebase Cloud Messaging) is opt-in per app: each app has its own Firebase project and service account
       # file; it needs migration 008. Without a valid file the app's push registration answers 503.
       PUSH_FCM_NIKNOLIG_SERVICE_ACCOUNT_FILE: /run/secrets/niknolig_fcm_service_account

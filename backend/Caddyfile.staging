@@ -44,6 +44,15 @@ staging-api.niknolig.com {
 			}
 		}
 	}
+	@subscriptions path /v1/subscriptions/ai /v1/subscriptions/ai/purchase
+	handle @subscriptions {
+		reverse_proxy 127.0.0.1:8001 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 20s
+			}
+		}
+	}
 	@memory path /v1/memory /v1/memory/* /v1/ai/memory-assist
 	handle @memory {
 		reverse_proxy 127.0.0.1:8001 {
