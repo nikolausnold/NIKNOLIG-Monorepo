@@ -46,6 +46,10 @@
             android:name=".LearningProfileActivity"
             android:exported="false" />
         <activity
+            android:name=".AiSubscriptionActivity"
+            android:label="@string/ai_subscription_title"
+            android:exported="false" />
+        <activity
             android:name=".ChatActivity"
             android:windowSoftInputMode="adjustResize"
             android:exported="false" />

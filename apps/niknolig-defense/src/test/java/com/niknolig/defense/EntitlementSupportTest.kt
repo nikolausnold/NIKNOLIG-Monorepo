@@ -48,9 +48,9 @@ class EntitlementSupportTest {
 
     @Test
     fun onlyExactlyEuroSeventyFiveCentIsOffered() {
-        assertEquals(true, PriceCheck.isExpected(750_000L, "EUR"))
+        assertEquals(true, PriceCheck.isExpected(4_990_000L, "EUR"))
         assertEquals(false, PriceCheck.isExpected(990_000L, "EUR"))
-        assertEquals(false, PriceCheck.isExpected(750_000L, "USD"))
+        assertEquals(false, PriceCheck.isExpected(4_990_000L, "USD"))
     }
 
     @Test

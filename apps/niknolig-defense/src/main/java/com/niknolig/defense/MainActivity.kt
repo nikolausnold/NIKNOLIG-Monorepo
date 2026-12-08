@@ -52,6 +52,10 @@ class MainActivity : Activity() {
             openProtected(ChatActivity::class.java)
         }
 
+        findViewById<Button>(R.id.ai_subscription_button).setOnClickListener {
+            openProtected(AiSubscriptionActivity::class.java)
+        }
+
         findViewById<Button>(R.id.security_dashboard_button).setOnClickListener {
             startActivity(Intent(this, SecurityDashboardActivity::class.java))
         }

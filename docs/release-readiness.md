@@ -207,7 +207,7 @@ Der sichere Mindestumfang nach Identitäts-/SecurityChain-P0-Freigabe ist:
 4. **Storeprodukte und Verifikation:** Play als nicht konsumierbares
    Einmalkaufprodukt, Apple als Non-Consumable-In-App-Purchase konfigurieren,
    keine Subscription und kein externes Payment-Checkout als Umgehung.
-   Produkt-IDs sind noch nicht vergeben. Zielpreis **0,75 € Gesamtpreis** je
+   Produkt-IDs sind noch nicht vergeben. Zielpreis **4,99 € Gesamtpreis** je
    freigegebenem EUR-Storefront bestätigen; Store-Preisstufen, Steuern und
    Länder können das verhindern. Keine eigenmächtige Preisänderung: bei
    fehlendem passenden Produkt/Preis Kauf deaktiviert lassen.
@@ -251,7 +251,7 @@ Der sichere Mindestumfang nach Identitäts-/SecurityChain-P0-Freigabe ist:
 | --- | --- |
 | Noch nicht aktiviert | „Fünf Tage kostenlos aktivieren“, Laufzeit/keine Zahlungsmethode erklären; nur bewusste Bestätigung startet serverseitig. Der separate Notfallzugang ist davon unabhängig. |
 | Aktiver Test | Aktivierungszeit, Endzeit mit Zeitzone, Restdauer aus Serverzeit; Geräteuhränderung verlängert nichts. |
-| Exakt am Ablauf / abgelehntes Upgrade | „Dein kostenloser Defense-Test ist beendet.“ Optional „Dauerhaft für einmalig 0,75 € freischalten“ nur bei bestätigtem Storepreis; kein automatischer Dialog, keine Zahlung bei Ablehnung. NIKNOLIG bleibt nutzbar. |
+| Exakt am Ablauf / abgelehntes Upgrade | „Dein kostenloser Defense-Test ist beendet.“ Optional „Dauerhaft für einmalig 4,99 € freischalten“ nur bei bestätigtem Storepreis; kein automatischer Dialog, keine Zahlung bei Ablehnung. NIKNOLIG bleibt nutzbar. |
 | Erfolgreicher verifizierter Kauf / Restore | Dauerhaft freigeschaltet, Konto synchronisieren, keinen erneuten Kauf anbieten. |
 | Abgebrochen / fehlgeschlagen | Kein neuer Grant, keine automatische Wiederholung; bestehender gültiger Test/Kauf bleibt unverändert. |
 | Pending / Verifikation nicht erreichbar | „Kauf ausstehend“ bzw. „Prüfung nicht verfügbar“, kein vorzeitiger Grant, keinen zweiten Kauf anstoßen; später synchronisieren. |

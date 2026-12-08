@@ -18,7 +18,7 @@ benötigt daher keine `ACCESS_LOCAL_NETWORK`-Berechtigung.
 | AppFunctions / KI-Agenten | keine AppFunctions, keine exportierten Services | identisch | Keine. Vor jeder Einführung: Sicherheitsprüfung, nur nicht-sensible Funktionen, Nutzerbestätigung. |
 | `MANAGE_EXTERNAL_STORAGE` | nicht deklariert | identisch | Keine. |
 | SMS / Call Log | nicht deklariert | identisch | Keine. |
-| Play Billing | keine Billing-Bibliothek, keine digitalen Käufe in der App | identisch | Keine. Vor digitalen Käufen: Play Billing verwenden (siehe `docs/LEGAL-CHECKLIST.md`). |
+| Play Billing | Play Billing 9.1.0: KI-Abo (SUBS) | Play Billing 9.1.0: Einmalkauf (INAPP) und KI-Abo (SUBS) | Produkte in der Play Console anlegen: [docs/play-console-setup.md](play-console-setup.md). |
 | Android 17 / API 37 | `compileSdk`/`targetSdk` 37 | identisch | Siehe unten. |
 
 Einzige Berechtigung beider `src/main`-Manifeste (also der Release-Varianten):
@@ -49,6 +49,6 @@ Nur zutreffende Angaben machen; keine pauschalen Erklärungen:
 - Data safety: tatsächlich übertragene Daten gemäß aktuellem Backend (Support-Tickets, Gesundheits-/Profilangaben nur falls gesendet) und Verschlüsselung in Transit angeben.
 - Datenschutzerklärung-URL je App hinterlegen; getrennt für NIKNOLIG und NIKNOLIG Defense.
 - Berechtigungs-/Sensitive-Permission-Formulare für die Release-APKs: derzeit **keine** nötig. Erst bei späterer Standort-, Kontakt- oder Nearby-Nutzung ausfüllen.
-- Zahlungen: „Enthält Käufe/Abos“ erst setzen, wenn Play Billing implementiert ist.
+- Zahlungen: „Enthält Käufe/Abos“ setzen (Play Billing ist in beiden Apps implementiert); Produkte siehe [docs/play-console-setup.md](play-console-setup.md).
 - Zielgruppe, Inhaltseinstufung, Ads-Erklärung und Zielgerichts-API-Level-Hinweise je App prüfen.
 - Key-Management/Play App Signing je App getrennt bestätigen.

@@ -32,6 +32,10 @@ class MainActivity : Activity() {
             openProtected(ChatActivity::class.java)
         }
 
+        findViewById<Button>(R.id.ai_subscription_button).setOnClickListener {
+            openProtected(AiSubscriptionActivity::class.java)
+        }
+
         mapOf(
             R.id.tasks_button to TasksActivity::class.java,
             R.id.device_status_button to DeviceStatusActivity::class.java,

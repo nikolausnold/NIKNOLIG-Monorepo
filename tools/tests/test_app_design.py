@@ -303,7 +303,7 @@ class AppDesignTests(unittest.TestCase):
 
     def test_defense_android_access_copy_matches_entitlement_rules(self):
         german = values("niknolig-defense", "strings.xml")["defense_access_notice"]
-        for phrase in ("0,75 €", "Kein Abo", "fünf", "NIKNOLIG bleibt kostenlos", "Notrufnummer"):
+        for phrase in ("4,99 €", "Kein Abo", "fünf", "NIKNOLIG bleibt kostenlos", "Notrufnummer"):
             self.assertIn(phrase, german)
         english = {
             element.attrib["name"]: element.text
@@ -312,7 +312,7 @@ class AppDesignTests(unittest.TestCase):
             ).getroot()
         }["defense_access_notice"]
         for phrase in (
-            "five consecutive 24-hour periods", "one-time €0.75", "No subscription",
+            "five consecutive 24-hour periods", "one-time €4.99", "No subscription",
             "NIKNOLIG remains free", "local emergency number",
         ):
             self.assertIn(phrase, english)
@@ -328,6 +328,7 @@ class AppDesignTests(unittest.TestCase):
                 "@+id/learning_profile_button",
                 "@+id/assistant_button",
                 "@+id/chat_button",
+                "@+id/ai_subscription_button",
                 "@+id/tasks_button",
                 "@+id/device_status_button",
                 "@+id/warnings_button",

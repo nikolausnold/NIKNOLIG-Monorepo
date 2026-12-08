@@ -136,9 +136,9 @@ internal class EntitlementClient(private val baseUrl: String) {
 }
 
 
-/** The advertised one-time Defense unlock is exactly 0.75 EUR; anything else is never offered. */
+/** The advertised one-time Defense unlock is exactly 4.99 EUR; anything else is never offered. */
 object PriceCheck {
-    const val EXPECTED_MICROS = 750_000L
+    const val EXPECTED_MICROS = 4_990_000L
     const val EXPECTED_CURRENCY = "EUR"
 
     fun isExpected(priceAmountMicros: Long, currencyCode: String): Boolean =

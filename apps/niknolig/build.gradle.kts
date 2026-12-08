@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":electro-engel-core"))
     implementation(project(":support-core"))
     implementation(project(":device-link-core"))
+    implementation("com.android.billingclient:billing:9.1.0")
     implementation("com.google.zxing:core:3.5.4")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("com.google.firebase:firebase-messaging:26.0.2")

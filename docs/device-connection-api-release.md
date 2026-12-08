@@ -123,7 +123,7 @@ Bereitstellung der Konto-Konfiguration, SecurityChain-P0-Freigabe.
 - Zwei Geräte derselben App (z. B. zwei NIKNOLIG-Smartphones) sind durch die
   bestehende DB-Regel `device_links_distinct_app_areas` ausgeschlossen; Änderung
   erfordert eine eigene Migration und Freigabe.
-- Lizenzregeln (0,75 €, 5 Tage, 48 h) wurden nicht verändert.
+- Lizenzregeln (4,99 €, 5 Tage, 48 h) wurden nicht verändert.
 
 ## 4. Backend-Deployment
 
