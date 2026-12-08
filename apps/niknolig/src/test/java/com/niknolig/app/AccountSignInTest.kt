@@ -234,6 +234,22 @@ class AccountSignInTest {
         assertEquals(null, registrationInputError("a@b.de", "password1", "password1"))
     }
 
+    @Test
+    fun rejectedTokensNameTheirReasonInsteadOfAGenericFailure() {
+        fun token(claims: String) = "h." + java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(claims.toByteArray()) + ".s"
+        val future = System.currentTimeMillis() / 1000 + 600
+        assertEquals(R.string.device_link_error_area_missing, accountTokenRejection(token("{\"exp\":$future}")))
+        assertEquals(
+            R.string.device_link_error_area_mismatch,
+            accountTokenRejection(token("{\"exp\":$future,\"app_metadata\":{\"app_area\":\"other\"}}")),
+        )
+        assertEquals(
+            null,
+            accountTokenRejection(token("{\"exp\":$future,\"app_metadata\":{\"app_area\":\"${DeviceLinkProfile.APP_AREA}\"}}")),
+        )
+    }
+
     private class FakeConnection(
         url: URL,
         private val status: Int,

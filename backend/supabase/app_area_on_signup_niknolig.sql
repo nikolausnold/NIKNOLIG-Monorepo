@@ -1,9 +1,7 @@
--- Sets the server-controlled app_metadata.app_area claim for every new account of ONE Supabase project.
--- The backend rejects tokens without it, and clients cannot set app_metadata themselves.
--- Run once per project in the Supabase SQL editor (never mix areas):
---   NIKNOLIG project:         app_area = 'niknolig'
---   NIKNOLIG Defense project: app_area = 'niknolig-defense'
--- Edit the single literal below before running. Existing accounts: tools/provision_app_area.py.
+-- Sets the server-controlled app_metadata.app_area claim to 'niknolig' for every new account of the
+-- NIKNOLIG Supabase project. Run once in that project's SQL editor and ONLY there (never mix areas).
+-- The backend rejects tokens without the claim; clients cannot set app_metadata themselves.
+-- Existing accounts: tools/provision_app_area.py.
 create or replace function public.set_app_area_on_signup()
 returns trigger
 language plpgsql
