@@ -319,6 +319,7 @@ class LoginActivity : Activity() {
         status.setText(R.string.assistant_signin_running)
         Thread({
             val attempt = AccountSession.signIn().signIn(address, secret)
+            val tokenError = (attempt as? AccountSignInResult.Success)?.let { accountTokenRejection(it.accessToken) }
             val result = if (attempt is AccountSignInResult.Success &&
                 !AccountSession.establish(applicationContext, attempt, attemptId)
             ) {
@@ -338,7 +339,7 @@ class LoginActivity : Activity() {
                 } else {
                     setBusy(false)
                     if (result == AccountSignInResult.EmailNotConfirmed) resendConfirmation.visibility = View.VISIBLE
-                    status.setText(result.messageResource())
+                    status.setText(if (result == AccountSignInResult.Failed && tokenError != null) tokenError else result.messageResource())
                 }
             }
         }, "account-sign-in").start()

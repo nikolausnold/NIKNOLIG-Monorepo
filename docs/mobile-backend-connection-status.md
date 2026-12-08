@@ -323,8 +323,11 @@ bedienbar.
 
 **Externe Voraussetzungen je Supabase-Projekt (nicht im Quellcode nachweisbar):**
 
-- Auth → E-Mail-Provider aktiv, „Confirm email“ aktiv, Site URL/Redirect für Verifizierung und Passwort-Reset gesetzt.
-- `backend/supabase/app_area_on_signup.sql` einmal pro Projekt ausführen (`niknolig` bzw. `niknolig-defense`), damit
+- Auth → E-Mail-Provider aktiv, „Confirm email“ aktiv, Site URL gesetzt und unter Redirect URLs die App-Deep-Links
+  erlaubt: NIKNOLIG-Projekt `com.niknolig.app://auth/**`, Defense-Projekt `com.niknolig.defense://auth/**`
+  (Bestätigung `…://auth/confirmed`, Passwort-Reset `…://auth/recovery`); sonst fällt Supabase auf die Site URL zurück.
+- Im NIKNOLIG-Projekt `backend/supabase/app_area_on_signup_niknolig.sql`, im Defense-Projekt
+  `backend/supabase/app_area_on_signup_niknolig_defense.sql` ausführen (nie vertauschen), damit
   neue Konten den vom Backend verlangten `app_metadata.app_area`-Claim erhalten; ohne ihn schlägt die Anmeldung fehl.
 - Build-Variablen/Secrets für Auth-URL und öffentlichen Schlüssel beider Apps sowie Backend `AUTH_ISSUER`,
   `AUTH_JWKS_URL`, `AUTH_AUDIENCE`.

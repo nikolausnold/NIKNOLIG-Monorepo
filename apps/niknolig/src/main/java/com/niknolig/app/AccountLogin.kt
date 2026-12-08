@@ -11,6 +11,7 @@ import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import org.niknolig.devicelink.AppAreaClaim
+import org.niknolig.devicelink.AppAreaClaimException
 import org.niknolig.devicelink.DeviceLinkService
 import org.niknolig.devicelink.HttpsTransport
 
@@ -90,6 +91,20 @@ internal fun AccountSignInResult.messageResource(): Int = when (this) {
     AccountSignInResult.SamePassword -> R.string.account_error_same_password
     AccountSignInResult.ConfigRejected -> R.string.account_error_config_rejected
 }
+
+/**
+ * Why a freshly issued token cannot be used by this app (account of the other project, missing app_area claim),
+ * or null when it is usable. Lets the sign-in say what is wrong instead of a generic failure.
+ */
+internal fun accountTokenRejection(token: String, nowSeconds: Long = System.currentTimeMillis() / 1000): Int? =
+    try {
+        AppAreaClaim.require(token, DeviceLinkProfile.APP_AREA, nowSeconds)
+        null
+    } catch (error: AppAreaClaimException) {
+        error.deviceLinkMessage()
+    } catch (_: RuntimeException) {
+        R.string.device_link_error_generic
+    }
 
 internal const val MIN_PASSWORD_LENGTH = 8
 

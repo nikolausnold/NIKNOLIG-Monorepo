@@ -16,6 +16,16 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 class BackendContractTests(unittest.TestCase):
+    def test_signup_trigger_scripts_bind_each_project_to_exactly_one_app_area(self):
+        for name, area, other in (
+            ("niknolig", "niknolig", "niknolig-defense"),
+            ("niknolig_defense", "niknolig-defense", "niknolig'"),
+        ):
+            sql = (BACKEND / "supabase" / f"app_area_on_signup_{name}.sql").read_text(encoding="utf-8")
+            self.assertEqual([area], re.findall(r"jsonb_build_object\('app_area', '([^']+)'\)", sql))
+            self.assertIn("before insert on auth.users", sql)
+            self.assertNotIn(other, sql.split("create or replace", 1)[1])
+
     def test_openapi_exposes_health_and_configured_authentication_operations(self):
         contract = (BACKEND / "openapi.yaml").read_text(encoding="utf-8")
         self.assertIn("openapi: 3.1.0", contract)
