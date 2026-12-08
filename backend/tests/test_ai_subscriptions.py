@@ -285,15 +285,17 @@ class PostgreSQLTests(unittest.TestCase):
                             approve_device_push=True, approve_ai_subscriptions=True)
             versions = [r[0] for r in connection.execute(
                 "SELECT version FROM backend_schema_migrations ORDER BY version")]
-            self.assertEqual("010_ai_subscription_privacy_and_retries", versions[-1])
+            self.assertEqual("011_ai_subscription_account_guards", versions[-1])
             migrate.check_ready(connection)
         self.store.ping()
         with self.connect() as connection:
             privileges = connection.execute(
                 "SELECT has_table_privilege(current_user, 'public.ai_subscriptions', 'DELETE'), "
-                "has_table_privilege(current_user, 'public.ai_subscription_token_tombstones', 'DELETE')"
+                "has_table_privilege(current_user, 'public.ai_subscription_token_tombstones', 'DELETE'), "
+                "has_table_privilege(current_user, 'public.ai_subscription_account_guards', 'UPDATE'), "
+                "has_table_privilege(current_user, 'public.ai_subscription_account_guards', 'DELETE')"
             ).fetchone()
-            self.assertEqual((True, False), privileges)
+            self.assertEqual((True, False, True, False), privileges)
 
     def test_requires_authentication(self):
         self.assertEqual(401, self.client.get("/v1/subscriptions/ai").status_code)
@@ -426,6 +428,51 @@ class PostgreSQLTests(unittest.TestCase):
                 "SELECT count(*) FROM ai_subscriptions WHERE app = %s AND account_id = %s",
                 ("niknolig-defense", self.user)).fetchone()[0])
         self.assertEqual(409, self.purchase(subject="after-delete-" + uuid.uuid4().hex).status_code)
+
+    def test_account_erasure_blocks_an_inflight_first_redemption(self):
+        token = "inflight-" + uuid.uuid4().hex
+        fetching = threading.Event()
+        continue_fetch = threading.Event()
+        original_fetch = self.play.fetch
+
+        def delayed_fetch(app, purchase_token, account_id):
+            if purchase_token == token:
+                fetching.set()
+                self.assertTrue(continue_fetch.wait(5))
+            return original_fetch(app, purchase_token, account_id)
+
+        self.play.fetch = delayed_fetch
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            redemption = pool.submit(self.service.redeem, "niknolig", self.user, token)
+            self.assertTrue(fetching.wait(5))
+            self.store.erase("niknolig", self.user)
+            continue_fetch.set()
+            with self.assertRaises(ent.Conflict):
+                redemption.result(timeout=5)
+
+        with psycopg.connect(**self.params) as connection:
+            self.assertIsNone(connection.execute(
+                "SELECT purchase_token FROM ai_subscriptions WHERE app = %s AND account_id = %s",
+                ("niknolig", self.user)).fetchone())
+            guard = connection.execute(
+                "SELECT deleted_at IS NOT NULL FROM ai_subscription_account_guards "
+                "WHERE app = %s AND account_hash = %s",
+                ("niknolig", bytes.fromhex(ent.account_hash(self.user)))).fetchone()
+        self.assertEqual((True,), guard)
+
+    def test_stale_verification_cannot_overwrite_a_newer_terminal_result(self):
+        self.assertEqual(200, self.purchase().status_code)
+        self.expire(verified_at="now() - interval '2 hours'")
+        token, old_revision = self.store.claim_stale_token("niknolig", self.user)
+        new_revision = self.store.begin_verification("niknolig", self.user)
+        expired = dict(self.play.info, state="expired",
+                       expires_at=datetime.now(timezone.utc) - timedelta(days=1))
+        self.assertTrue(self.store.apply_verification(
+            "niknolig", self.user, token, expired, new_revision))
+        self.assertFalse(self.store.apply_verification(
+            "niknolig", self.user, token, self.play.info, old_revision))
+        row, _ = self.store.row("niknolig", self.user)
+        self.assertEqual("expired", row["state"])
 
     def test_second_concurrent_subscription_is_refused_but_a_linked_renewal_is_not(self):
         self.assertEqual(200, self.purchase().status_code)
