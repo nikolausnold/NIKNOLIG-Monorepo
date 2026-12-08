@@ -80,6 +80,7 @@ internal fun AccountSignInResult.messageResource(): Int = when (this) {
     AccountSignInResult.NetworkError -> R.string.device_link_error_offline
     AccountSignInResult.Failed -> R.string.device_link_error_generic
     AccountSignInResult.SignedUp -> R.string.login_register_done
+    AccountSignInResult.ConfirmationResent -> R.string.login_resend_done
     AccountSignInResult.RecoverySent -> R.string.login_recover_done
     AccountSignInResult.WeakPassword -> R.string.account_error_weak_password
     AccountSignInResult.InvalidEmail -> R.string.account_error_invalid_email

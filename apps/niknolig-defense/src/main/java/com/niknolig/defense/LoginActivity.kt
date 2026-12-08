@@ -27,6 +27,7 @@ class LoginActivity : Activity() {
     private lateinit var passwordConfirm: PasswordField
     private lateinit var createAccount: Button
     private lateinit var forgotPassword: Button
+    private lateinit var resendConfirmation: Button
     private lateinit var serverStatus: TextView
     private lateinit var reconnect: Button
     private var busy = false
@@ -124,6 +125,12 @@ class LoginActivity : Activity() {
             setText(R.string.login_forgot_password)
             setOnClickListener { recover() }
         }
+        resendConfirmation = Button(this).apply {
+            id = R.id.login_resend_confirmation
+            setText(R.string.login_resend_confirmation)
+            visibility = View.GONE
+            setOnClickListener { resend() }
+        }
         serverStatus = TextView(this).apply {
             id = R.id.login_server_status
             setTextColor(getColor(R.color.text_secondary))
@@ -155,6 +162,7 @@ class LoginActivity : Activity() {
             addView(submit, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
             addView(createAccount, LinearLayout.LayoutParams(-1, -2))
             addView(forgotPassword, LinearLayout.LayoutParams(-1, -2))
+            addView(resendConfirmation, LinearLayout.LayoutParams(-1, -2))
             addView(offlineTasks, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
             addView(progress)
             addView(serverStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = pad })
@@ -174,6 +182,7 @@ class LoginActivity : Activity() {
         submit.isEnabled = !value
         createAccount.isEnabled = !value
         forgotPassword.isEnabled = !value
+        resendConfirmation.isEnabled = !value
         email.isEnabled = !value
         password.input.isEnabled = !value
         passwordConfirm.input.isEnabled = !value
@@ -187,6 +196,7 @@ class LoginActivity : Activity() {
         submit.setText(if (value) R.string.login_register_submit else R.string.assistant_signin_confirm)
         createAccount.setText(if (value) R.string.login_back_to_signin else R.string.login_create_account)
         forgotPassword.visibility = if (value) View.GONE else View.VISIBLE
+        resendConfirmation.visibility = View.GONE
         status.text = ""
     }
 
@@ -231,6 +241,25 @@ class LoginActivity : Activity() {
         }, "account-recover").start()
     }
 
+    private fun resend() {
+        if (busy) return
+        val address = email.text.toString().trim()
+        registrationInputError(address, "x".repeat(MIN_PASSWORD_LENGTH), "x".repeat(MIN_PASSWORD_LENGTH))?.let {
+            status.setText(it)
+            return
+        }
+        setBusy(true)
+        status.setText(R.string.login_resend_running)
+        Thread({
+            val result = AccountSession.signIn().resendConfirmation(address, AccountRedirects.confirmed)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                setBusy(false)
+                status.setText(result.messageResource())
+            }
+        }, "account-resend").start()
+    }
+
     private fun register() {
         val address = email.text.toString().trim()
         val secret = password.input.text.toString()
@@ -248,6 +277,7 @@ class LoginActivity : Activity() {
                 if (result is AccountSignInResult.SignedUp) {
                     password.input.setText("")
                     setRegistering(false)
+                    resendConfirmation.visibility = View.VISIBLE
                 }
                 status.setText(result.messageResource())
             }
@@ -307,6 +337,7 @@ class LoginActivity : Activity() {
                     openMain()
                 } else {
                     setBusy(false)
+                    if (result == AccountSignInResult.EmailNotConfirmed) resendConfirmation.visibility = View.VISIBLE
                     status.setText(result.messageResource())
                 }
             }

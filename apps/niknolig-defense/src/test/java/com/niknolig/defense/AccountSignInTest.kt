@@ -192,6 +192,25 @@ class AccountSignInTest {
     }
 
     @Test
+    fun resendConfirmationRequestsANewSignupMailAndMapsRejections() {
+        var fake: FakeConnection? = null
+        val client = { status: Int, body: String ->
+            AccountSignIn("https://project.example.test", "public-key") {
+                FakeConnection(it, status, body).also { c -> fake = c }
+            }.resendConfirmation("new@example.test", "app://auth/confirmed")
+        }
+
+        assertEquals(AccountSignInResult.ConfirmationResent, client(200, "{}"))
+        assertEquals(
+            "https://project.example.test/auth/v1/resend?redirect_to=app%3A%2F%2Fauth%2Fconfirmed",
+            fake!!.url.toString(),
+        )
+        assertTrue(fake!!.sent.toString(Charsets.UTF_8).contains("\"type\":\"signup\""))
+        assertEquals(AccountSignInResult.RateLimited, client(429, """{"error_code":"over_email_send_rate_limit"}"""))
+        assertEquals(AccountSignInResult.ConfigRejected, client(401, """{"message":"Invalid API key"}"""))
+    }
+
+    @Test
     fun profileIsLoadedWithTheBearerToken() {
         var fake: FakeConnection? = null
         val profile = AccountSignIn("https://project.example.test", "public-key") {
