@@ -518,8 +518,7 @@ class PostgreSQLTests(unittest.TestCase):
 
         self.play.fetch = retired_old
         self.assertEqual(200, self.purchase(token=replacement).status_code)
-        self.assertEqual(replacement, self.play.calls[-2][1])
-        self.assertEqual(self.token, self.play.calls[-1][1])
+        self.assertEqual([self.token, replacement], [call[1] for call in self.play.calls])
 
     def test_on_hold_past_expiry_is_not_rechecked_until_hourly_refresh(self):
         self.assertEqual(200, self.purchase().status_code)
