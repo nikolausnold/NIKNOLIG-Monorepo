@@ -26,9 +26,9 @@ from uuid import UUID, uuid5, NAMESPACE_URL
 import jwt
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, padding, rsa
 
-from entitlements import PurchaseRejected, PurchaseUnavailable
+from entitlements import PurchaseRejected, PurchaseRetired, PurchaseUnavailable
 
 PREFIX = "apple:"
 BASE_URLS = {"Production": "https://api.storekit.itunes.apple.com",
@@ -59,9 +59,26 @@ def app_account_token(account_id: str) -> str:
 
 def _check_signature(child: x509.Certificate, parent: x509.Certificate) -> None:
     try:
-        parent.public_key().verify(child.signature, child.tbs_certificate_bytes, ec.ECDSA(child.signature_hash_algorithm))
+        key = parent.public_key()
+        if isinstance(key, ec.EllipticCurvePublicKey):
+            key.verify(child.signature, child.tbs_certificate_bytes, ec.ECDSA(child.signature_hash_algorithm))
+        elif isinstance(key, rsa.RSAPublicKey):
+            parameters = child.signature_algorithm_parameters or padding.PKCS1v15()
+            key.verify(child.signature, child.tbs_certificate_bytes, parameters, child.signature_hash_algorithm)
+        elif isinstance(key, dsa.DSAPublicKey):
+            key.verify(child.signature, child.tbs_certificate_bytes, child.signature_hash_algorithm)
+        else:
+            raise TypeError("unsupported certificate signing key")
     except (InvalidSignature, TypeError, ValueError):
         raise PurchaseUnavailable from None
+
+
+def _basic_constraints(cert: x509.Certificate) -> x509.BasicConstraints:
+    return cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+
+
+def _key_usage(cert: x509.Certificate) -> x509.KeyUsage:
+    return cert.extensions.get_extension_for_class(x509.KeyUsage).value
 
 
 class SignedPayloadVerifier:
@@ -84,9 +101,34 @@ class SignedPayloadVerifier:
             if not cert.not_valid_before_utc <= now <= cert.not_valid_after_utc:
                 raise PurchaseUnavailable
             if index + 1 < len(chain):
+                if cert.issuer != chain[index + 1].subject:
+                    raise PurchaseUnavailable
                 _check_signature(cert, chain[index + 1])
+        if chain[-1].issuer != self._root.subject or not (
+                self._root.not_valid_before_utc <= now <= self._root.not_valid_after_utc):
+            raise PurchaseUnavailable
         _check_signature(chain[-1], self._root)
         try:
+            leaf_constraints = _basic_constraints(chain[0])
+            leaf_usage = _key_usage(chain[0])
+            if leaf_constraints.ca or not leaf_usage.digital_signature or leaf_usage.key_cert_sign:
+                raise PurchaseUnavailable
+            for index, cert in enumerate(chain[1:], start=1):
+                constraints = _basic_constraints(cert)
+                usage = _key_usage(cert)
+                subordinate_cas = index - 1
+                if not constraints.ca or not usage.key_cert_sign:
+                    raise PurchaseUnavailable
+                if constraints.path_length is not None and subordinate_cas > constraints.path_length:
+                    raise PurchaseUnavailable
+            root_constraints = _basic_constraints(self._root)
+            root_usage = _key_usage(self._root)
+            if (not root_constraints.ca or not root_usage.key_cert_sign
+                    or (root_constraints.path_length is not None and len(chain) - 1 > root_constraints.path_length)):
+                raise PurchaseUnavailable
+            if self._root.subject != self._root.issuer:
+                raise PurchaseUnavailable
+            _check_signature(self._root, self._root)
             chain[0].extensions.get_extension_for_oid(LEAF_OID)
             chain[1].extensions.get_extension_for_oid(INTERMEDIATE_OID)
         except x509.ExtensionNotFound:
@@ -208,16 +250,20 @@ class AppleSubscriptionVerifier:
 
     def fetch(self, app, purchase_token, account_id):
         info, renewal, status = self.client.subscription(app, transaction_id(purchase_token))
-        state = STATUS_STATES.get(status)
-        if (state is None or info.get("productId") != self.products[app]
+        if (info.get("productId") != self.products[app]
                 or str(info.get("appAccountToken", "")).lower() != app_account_token(account_id)):
-            raise PurchaseRejected  # revoked (status 5), foreign or unknown
-        if info.get("revocationDate") is not None:
+            raise PurchaseRejected
+        if status == 5 or info.get("revocationDate") is not None:
+            raise PurchaseRetired
+        state = STATUS_STATES.get(status)
+        if state is None:
             raise PurchaseRejected
         renewing = renewal.get("autoRenewStatus") == 1
         if state == "active" and not renewing:
             state = "canceled"
-        return {"state": state, "expires_at": _millis(info.get("expiresDate")),
+        expires_at = _millis(renewal.get("gracePeriodExpiresDate")) if status == 4 else _millis(
+            info.get("expiresDate"))
+        return {"state": state, "expires_at": expires_at,
                 "auto_renewing": renewing, "linked_token": None, "acknowledged": True}
 
     def acknowledge(self, app, purchase_token):

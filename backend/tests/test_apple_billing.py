@@ -10,36 +10,47 @@ from urllib import error as urlerror
 import jwt
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import NameOID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import apple_billing as ab
-from entitlements import PurchaseRejected, PurchaseUnavailable
+from entitlements import PurchaseRejected, PurchaseRetired, PurchaseUnavailable
 
 BUNDLE = "com.niknolig.defense"
 ACCOUNT = "account-1"
 
 
-def make_cert(subject, issuer_name, key, signer_key, oid=None, days=30):
+def make_cert(subject, issuer_name, key, signer_key, oid=None, days=30, *, ca=False, path_length=None,
+              key_cert_sign=None):
     now = datetime.now(timezone.utc)
+    key_cert_sign = ca if key_cert_sign is None else key_cert_sign
     builder = (x509.CertificateBuilder()
                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, subject)]))
                .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, issuer_name)]))
                .public_key(key.public_key()).serial_number(x509.random_serial_number())
-               .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=days)))
+               .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=days))
+               .add_extension(x509.BasicConstraints(ca=ca, path_length=path_length if ca else None), critical=True)
+               .add_extension(x509.KeyUsage(
+                   digital_signature=not ca, content_commitment=False, key_encipherment=False,
+                   data_encipherment=False, key_agreement=False, key_cert_sign=key_cert_sign,
+                   crl_sign=key_cert_sign, encipher_only=False, decipher_only=False), critical=True))
     if oid:
         builder = builder.add_extension(x509.UnrecognizedExtension(oid, b"\x05\x00"), critical=False)
     return builder.sign(signer_key, hashes.SHA256())
 
 
 class Pki:
-    def __init__(self, leaf_oid=ab.LEAF_OID):
-        self.root_key, self.mid_key, self.leaf_key = (ec.generate_private_key(ec.SECP256R1()) for _ in range(3))
-        self.root = make_cert("Root", "Root", self.root_key, self.root_key)
-        self.mid = make_cert("Mid", "Root", self.mid_key, self.root_key, ab.INTERMEDIATE_OID)
-        self.leaf = make_cert("Leaf", "Mid", self.leaf_key, self.mid_key, leaf_oid)
+    def __init__(self, leaf_oid=ab.LEAF_OID, *, mid_ca=True, mid_key_cert_sign=True,
+                 root_path_length=1, leaf_ca=False, rsa_root=False):
+        self.root_key = (rsa.generate_private_key(public_exponent=65537, key_size=2048) if rsa_root
+                         else ec.generate_private_key(ec.SECP256R1()))
+        self.mid_key, self.leaf_key = (ec.generate_private_key(ec.SECP256R1()) for _ in range(2))
+        self.root = make_cert("Root", "Root", self.root_key, self.root_key, ca=True, path_length=root_path_length)
+        self.mid = make_cert("Mid", "Root", self.mid_key, self.root_key, ab.INTERMEDIATE_OID,
+                             ca=mid_ca, path_length=0 if mid_ca else None, key_cert_sign=mid_key_cert_sign)
+        self.leaf = make_cert("Leaf", "Mid", self.leaf_key, self.mid_key, leaf_oid, ca=leaf_ca)
         self.root_pem = self.root.public_bytes(serialization.Encoding.PEM)
 
     def sign(self, payload):
@@ -83,6 +94,10 @@ class SignedPayloadTests(unittest.TestCase):
         pki = Pki()
         self.assertEqual("x", ab.SignedPayloadVerifier(pki.root_pem).decode(pki.sign({"a": "x"}))["a"])
 
+    def test_valid_chain_with_rsa_trust_anchor_is_accepted(self):
+        pki = Pki(rsa_root=True)
+        self.assertEqual("x", ab.SignedPayloadVerifier(pki.root_pem).decode(pki.sign({"a": "x"}))["a"])
+
     def test_foreign_root_is_rejected(self):
         with self.assertRaises(PurchaseUnavailable):
             ab.SignedPayloadVerifier(Pki().root_pem).decode(Pki().sign({"a": 1}))
@@ -91,6 +106,13 @@ class SignedPayloadTests(unittest.TestCase):
         pki = Pki(leaf_oid=x509.ObjectIdentifier("1.2.3.4"))
         with self.assertRaises(PurchaseUnavailable):
             ab.SignedPayloadVerifier(pki.root_pem).decode(pki.sign({"a": 1}))
+
+    def test_invalid_ca_key_usage_and_path_length_are_rejected(self):
+        for options in ({"mid_ca": False}, {"mid_key_cert_sign": False}, {"root_path_length": 0},
+                        {"leaf_ca": True}):
+            pki = Pki(**options)
+            with self.assertRaises(PurchaseUnavailable, msg=str(options)):
+                ab.SignedPayloadVerifier(pki.root_pem).decode(pki.sign({"a": 1}))
 
     def test_unsigned_or_garbage_payloads_are_rejected(self):
         verifier = ab.SignedPayloadVerifier(Pki().root_pem)
@@ -136,14 +158,17 @@ class PurchaseTests(unittest.TestCase):
 
 
 class SubscriptionTests(unittest.TestCase):
-    def fetch(self, status, renew=1, **overrides):
+    def fetch(self, status, renew=1, renewal_overrides=None, **overrides):
         pki = Pki()
         expires = int((time.time() + 86400) * 1000)
         info = transaction(productId="ai_monthly", type="Auto-Renewable Subscription", expiresDate=expires)
         info.update(overrides)
+        renewal = {"autoRenewStatus": renew,
+                   "gracePeriodExpiresDate": int((time.time() + 172800) * 1000)}
+        renewal.update(renewal_overrides or {})
         body = {"data": [{"lastTransactions": [{
             "status": status, "signedTransactionInfo": pki.sign(info),
-            "signedRenewalInfo": pki.sign({"autoRenewStatus": renew})}]}]}
+            "signedRenewalInfo": pki.sign(renewal)}]}]}
         apple, _ = client(pki, {"/subscriptions/": body})
         return ab.AppleSubscriptionVerifier(apple, "ai_monthly").fetch(
             "niknolig-defense", "apple:2000000123456789", ACCOUNT)
@@ -158,11 +183,20 @@ class SubscriptionTests(unittest.TestCase):
         self.assertTrue(self.fetch(1)["acknowledged"])
 
     def test_revoked_refunded_and_foreign_are_rejected(self):
-        for status, override in ((5, {}), (1, {"revocationDate": 1}),
-                                 (1, {"appAccountToken": ab.app_account_token("other")}),
-                                 (1, {"productId": "other"}), (9, {})):
-            with self.assertRaises(PurchaseRejected, msg=f"{status}{override}"):
+        cases = ((5, {}, PurchaseRetired),
+                 (5, {"appAccountToken": ab.app_account_token("other")}, PurchaseRejected),
+                 (1, {"revocationDate": 1}, PurchaseRetired),
+                 (1, {"appAccountToken": ab.app_account_token("other")}, PurchaseRejected),
+                 (1, {"productId": "other"}, PurchaseRejected), (9, {}, PurchaseRejected))
+        for status, override, error in cases:
+            with self.assertRaises(error, msg=f"{status}{override}"):
                 self.fetch(status, **override)
+
+    def test_grace_status_uses_verified_grace_expiry(self):
+        expiry = int((time.time() + 86400) * 1000)
+        result = self.fetch(4, expiresDate=int((time.time() - 86400) * 1000),
+                            renewal_overrides={"gracePeriodExpiresDate": expiry})
+        self.assertEqual(datetime.fromtimestamp(expiry / 1000, tz=timezone.utc), result["expires_at"])
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -188,7 +222,10 @@ class ConfigurationTests(unittest.TestCase):
         view = service._view("niknolig", ACCOUNT, None, datetime.now(timezone.utc))
         self.assertNotIn("manageUrl", view)
         self.assertEqual(ab.app_account_token(ACCOUNT), view["appAccountToken"])
-        self.assertEqual(subs.APPLE_MANAGE_URL, view["appleManageUrl"])
+        row = {"state": "active", "expires_at": datetime.now(timezone.utc) + timedelta(days=1),
+               "auto_renewing": True, "store": "apple"}
+        self.assertEqual(subs.APPLE_MANAGE_URL, service._view(
+            "niknolig", ACCOUNT, row, datetime.now(timezone.utc))["manageUrl"])
 
     def test_incomplete_or_invalid_configuration_disables_the_service(self):
         import tempfile

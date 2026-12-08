@@ -1354,4 +1354,5 @@ or `apple:<originalTransactionId>` (AI subscription) to the existing `/v1/entitl
 (`APPLE_ROOT_CA_FILE`); bundle id, environment, product and the per-account `appAccountToken` must match. Refunds
 (`revocationDate`), revoked/expired subscriptions and cancellations are picked up by the existing re-verification on
 status reads. The shared unique-token and one-subscription-per-account rules also prevent double billing across
-Google Play and Apple. Status responses expose `appAccountToken` (and `appleManageUrl` for subscriptions).
+Google Play and Apple. Status responses expose the recorded purchase `store`, a store-matched `manageUrl`,
+and `appAccountToken` when Apple billing is enabled.

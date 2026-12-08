@@ -57,7 +57,8 @@ struct AISubscription: Decodable, Equatable {
     let autoRenewing: Bool
     let expiresAt: String?
     let priceEuro: String?
-    let appleManageUrl: String?
+    let store: String?
+    let manageUrl: String?
     let appAccountToken: String?
 }
 
@@ -142,6 +143,12 @@ final class StoreBilling: ObservableObject {
     private let defenseProductID: String
     private let subscriptionProductID: String
     private var updates: Task<Void, Never>?
+    private var purchaseAccountToken: String?
+    private var sessionGeneration = 0
+
+    deinit {
+        updates?.cancel()
+    }
 
     nonisolated init(app: BillingApp) {
         self.app = app
@@ -180,6 +187,10 @@ final class StoreBilling: ObservableObject {
 
     func signIn(email: String, password: String) async {
         guard let origin = authOrigin, !authKey.isEmpty else { notice = BillingFailure.notConfigured.message; return }
+        sessionGeneration += 1
+        let generation = sessionGeneration
+        accessToken = nil
+        clearSessionState()
         busy = true
         defer { busy = false }
         let base = origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -194,6 +205,7 @@ final class StoreBilling: ObservableObject {
         configuration.httpCookieStorage = nil
         do {
             let (data, response) = try await URLSession(configuration: configuration).data(for: request)
+            guard sessionGeneration == generation else { return }
             guard let http = response as? HTTPURLResponse else { throw BillingFailure.invalid }
             if http.statusCode == 200,
                let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -201,21 +213,33 @@ final class StoreBilling: ObservableObject {
                 accessToken = token
                 notice = nil
                 await refresh()
+                guard isCurrentSession(token, generation: generation) else { return }
+                await replayUnfinishedTransactions()
             } else if [400, 401, 403, 422].contains(http.statusCode) {
                 notice = "E-Mail oder Passwort ist nicht korrekt."
             } else {
                 notice = BillingFailure.unavailable.message
             }
         } catch {
-            notice = BillingFailure.unavailable.message
+            if sessionGeneration == generation { notice = BillingFailure.unavailable.message }
         }
     }
 
     func signOut() {
+        sessionGeneration += 1
         accessToken = nil
+        clearSessionState()
+    }
+
+    private func clearSessionState() {
         entitlement = nil
         subscription = nil
         usage = nil
+        purchaseAccountToken = nil
+    }
+
+    private func isCurrentSession(_ token: String, generation: Int) -> Bool {
+        sessionGeneration == generation && accessToken == token
     }
 
     func loadProducts() async {
@@ -230,19 +254,33 @@ final class StoreBilling: ObservableObject {
 
     func refresh() async {
         guard let api = api, let token = accessToken else { return }
+        let generation = sessionGeneration
         do {
             if app == .defense {
-                entitlement = try await api.send("GET", "/v1/entitlements/defense", token: token, as: DefenseEntitlement.self)
+                let updated = try await api.send(
+                    "GET", "/v1/entitlements/defense", token: token, as: DefenseEntitlement.self)
+                guard isCurrentSession(token, generation: generation) else { return }
+                entitlement = updated
+                if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
             }
             if !subscriptionProductID.isEmpty {
-                subscription = try await api.send("GET", "/v1/subscriptions/ai", token: token, as: AISubscription.self)
+                let updated = try await api.send(
+                    "GET", "/v1/subscriptions/ai", token: token, as: AISubscription.self)
+                guard isCurrentSession(token, generation: generation) else { return }
+                subscription = updated
+                if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
             }
-            usage = try? await api.send("GET", "/v1/chat/usage", token: token, as: AIUsage.self)
+            let updatedUsage = try? await api.send("GET", "/v1/chat/usage", token: token, as: AIUsage.self)
+            guard isCurrentSession(token, generation: generation) else { return }
+            usage = updatedUsage
         } catch let failure as BillingFailure {
+            guard isCurrentSession(token, generation: generation) else { return }
             if failure == .unauthorized { signOut() }
             notice = failure.message
         } catch {
-            notice = BillingFailure.unavailable.message
+            if isCurrentSession(token, generation: generation) {
+                notice = BillingFailure.unavailable.message
+            }
         }
     }
 
@@ -251,19 +289,27 @@ final class StoreBilling: ObservableObject {
 
     private func post(_ path: String) async {
         guard let api = api, let token = accessToken, !busy else { return }
+        let generation = sessionGeneration
         busy = true
         defer { busy = false }
         do {
-            entitlement = try await api.send("POST", path, token: token, as: DefenseEntitlement.self)
+            let updated = try await api.send("POST", path, token: token, as: DefenseEntitlement.self)
+            guard isCurrentSession(token, generation: generation) else { return }
+            entitlement = updated
+            if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
             notice = nil
+            await refresh()
         } catch let failure as BillingFailure {
-            notice = failure.message
+            if isCurrentSession(token, generation: generation) { notice = failure.message }
         } catch {
-            notice = BillingFailure.unavailable.message
+            if isCurrentSession(token, generation: generation) {
+                notice = BillingFailure.unavailable.message
+            }
         }
     }
 
     private func accountToken(for productID: String) -> UUID? {
+        if let purchaseAccountToken, let token = UUID(uuidString: purchaseAccountToken) { return token }
         let text = productID == subscriptionProductID ? subscription?.appAccountToken : entitlement?.appAccountToken
         return text.flatMap { UUID(uuidString: $0) }
     }
@@ -301,29 +347,42 @@ final class StoreBilling: ObservableObject {
     // Finishes the StoreKit transaction only after the backend accepted it, so an outage is retried on next launch.
     private func redeem(_ transaction: StoreTransaction) async -> Bool {
         guard let api = api, let token = accessToken else { return false }
-        guard transaction.revocationDate == nil else { await refresh(); return false }
+        let generation = sessionGeneration
+        guard transaction.revocationDate == nil else {
+            if isCurrentSession(token, generation: generation) { await refresh() }
+            return false
+        }
         guard transaction.appAccountToken == accountToken(for: transaction.productID) else { return false }
         let isSubscription = transaction.productID == subscriptionProductID
         let reference = isSubscription ? String(transaction.originalID) : String(transaction.id)
         let body = ["productId": transaction.productID, "purchaseToken": "apple:" + reference]
         do {
             if isSubscription {
-                subscription = try await api.send("POST", "/v1/subscriptions/ai/purchase", token: token,
-                                                  body: body, as: AISubscription.self)
+                let updated = try await api.send(
+                    "POST", "/v1/subscriptions/ai/purchase", token: token, body: body, as: AISubscription.self)
+                await transaction.finish()
+                guard isCurrentSession(token, generation: generation) else { return true }
+                subscription = updated
+                if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
             } else {
-                entitlement = try await api.send("POST", "/v1/entitlements/defense/purchase", token: token,
-                                                 body: body, as: DefenseEntitlement.self)
+                let updated = try await api.send(
+                    "POST", "/v1/entitlements/defense/purchase", token: token, body: body,
+                    as: DefenseEntitlement.self)
+                await transaction.finish()
+                guard isCurrentSession(token, generation: generation) else { return true }
+                entitlement = updated
+                if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
             }
-            await transaction.finish()
             notice = nil
             await refresh()
             return true
         } catch let failure as BillingFailure {
-            if failure == .conflict { await transaction.finish() }
-            notice = failure.message
+            if isCurrentSession(token, generation: generation) { notice = failure.message }
             return false
         } catch {
-            notice = BillingFailure.unavailable.message
+            if isCurrentSession(token, generation: generation) {
+                notice = BillingFailure.unavailable.message
+            }
             return false
         }
     }
@@ -331,6 +390,15 @@ final class StoreBilling: ObservableObject {
     private func handle(_ result: VerificationResult<StoreTransaction>) async {
         guard case .verified(let transaction) = result, productIDs.contains(transaction.productID) else { return }
         if signedIn { _ = await redeem(transaction) }
+    }
+
+    private func replayUnfinishedTransactions() async {
+        guard let token = accessToken else { return }
+        let generation = sessionGeneration
+        for await result in StoreTransaction.unfinished {
+            guard isCurrentSession(token, generation: generation) else { return }
+            await handle(result)
+        }
     }
 
     func restore() async {
@@ -442,7 +510,7 @@ struct BillingView: View {
 
     private var aiSection: some View {
         Section("Erweiterte KI") {
-            Text("Die Basis-KI ist kostenlos. Die erweiterte KI kostet 4,99 € pro Monat und verlängert sich automatisch, bis Sie in den Apple-ID-Einstellungen kündigen.")
+            Text("Die Basis-KI ist kostenlos. Die erweiterte KI kostet 4,99 € pro Monat und verlängert sich automatisch, bis Sie im jeweiligen Store kündigen.")
             if let subscription = billing.subscription {
                 Text(subscriptionStatus(subscription))
                 if let expires = subscription.expiresAt, subscription.active { Text("Gültig bis: \(expires)") }
@@ -454,7 +522,7 @@ struct BillingView: View {
             if billing.subscription?.active != true, let product = billing.subscriptionProduct {
                 Button("Erweiterte KI abonnieren – \(product.displayPrice) / Monat") { Task { await billing.buy(product) } }
             }
-            if let manage = billing.subscription?.appleManageUrl, let url = URL(string: manage) {
+            if let manage = billing.subscription?.manageUrl, let url = URL(string: manage) {
                 Link("Abo verwalten oder kündigen", destination: url)
             }
             Button("Käufe wiederherstellen") { Task { await billing.restore() } }
@@ -462,10 +530,11 @@ struct BillingView: View {
     }
 
     private func subscriptionStatus(_ subscription: AISubscription) -> String {
+        let store = subscription.store == "apple" ? "Apple" : "Google Play"
         if !subscription.active { return "Kein aktives Abo (Status: \(subscription.state))." }
         return subscription.autoRenewing
-            ? "Abo aktiv, verlängert sich automatisch."
-            : "Abo gekündigt, läuft bis zum Ablauf der bezahlten Laufzeit."
+            ? "Abo aktiv, verlängert sich automatisch über \(store)."
+            : "Abo gekündigt, läuft bis zum Ablauf der bezahlten Laufzeit über \(store)."
     }
 
     private var legalSection: some View {

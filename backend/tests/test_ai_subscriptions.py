@@ -83,10 +83,20 @@ class ViewTests(unittest.TestCase):
         self.assertEqual((True, False), (view["active"], view["autoRenewing"]))
 
     def test_manage_link_points_to_play_for_this_app_and_product(self):
-        view = subs.subscription_view(None, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
+        row = dict(self.row("active", 30), store="google_play")
+        view = subs.subscription_view(row, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
         self.assertEqual(
             f"https://play.google.com/store/account/subscriptions?sku={PRODUCT}&package=com.niknolig.app",
             view["manageUrl"])
+        self.assertEqual("google_play", view["store"])
+
+    def test_manage_link_tracks_recorded_store(self):
+        row = dict(self.row("active", 30), store="apple")
+        view = subs.subscription_view(row, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
+        self.assertEqual("https://apps.apple.com/account/subscriptions", view["manageUrl"])
+        self.assertEqual("apple", view["store"])
+        self.assertNotIn("manageUrl", subs.subscription_view(
+            None, NOW, product_id=PRODUCT, package_name="com.niknolig.app"))
 
 
 class VerifierTests(unittest.TestCase):
@@ -312,6 +322,31 @@ class PostgreSQLTests(unittest.TestCase):
         self.assertIn("package=com.niknolig.app", body["manageUrl"])
         self.assertEqual(("niknolig", self.token, self.user), self.play.calls[0])
         self.assertTrue(self.client.get("/v1/subscriptions/ai", headers=headers("niknolig", self.user)).json()["active"])
+        self.assertEqual("google_play", body["store"])
+
+    def test_store_specific_management_link_is_returned(self):
+        import apple_billing
+
+        apple = FakeVerifier()
+        apple.product_id = PRODUCT
+        self.play.product_id = PRODUCT
+        multi = apple_billing.MultiStoreVerifier(self.play, apple)
+        multi.packages = self.play.packages
+        service = subs.SubscriptionService(self.store, multi, PRODUCT)
+        application = FastAPI()
+        subs.install(application, service=service, authenticate_principal=authenticate)
+        client = TestClient(application)
+
+        for store, token, expected in (
+                ("apple", "apple:2000000123456789", "https://apps.apple.com/account/subscriptions"),
+                ("google_play", "play-" + uuid.uuid4().hex,
+                 f"https://play.google.com/store/account/subscriptions?sku={PRODUCT}&package=com.niknolig.app")):
+            subject = f"{store}-{uuid.uuid4().hex}"
+            response = client.post(
+                "/v1/subscriptions/ai/purchase", headers=headers("niknolig", subject),
+                json={"productId": PRODUCT, "purchaseToken": token})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual((store, expected), (response.json()["store"], response.json()["manageUrl"]))
 
     def test_apple_purchase_cannot_double_bill_an_account_with_an_active_play_subscription(self):
         import apple_billing

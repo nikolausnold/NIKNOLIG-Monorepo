@@ -55,12 +55,20 @@ def subscription_view(row, now, *, product_id=None, package_name=None):
     """Pure status mapping; `now` and the row times come from the database clock."""
     view = {"priceEuro": PRICE_EURO, "periodMonths": 1, "active": False, "state": "none",
             "autoRenewing": False}
-    if product_id and package_name:
-        view["productId"] = product_id
-        view["manageUrl"] = (f"{MANAGE_URL}?sku={quote(product_id, safe='')}"
-                             f"&package={quote(package_name, safe='')}")
     if row is None:
         return view
+    store = row.get("store")
+    if store is not None:
+        view["store"] = store
+    if store == "apple":
+        view["manageUrl"] = APPLE_MANAGE_URL
+    elif store == "google_play":
+        if product_id and package_name:
+            view["productId"] = product_id
+            view["manageUrl"] = (f"{MANAGE_URL}?sku={quote(product_id, safe='')}"
+                                 f"&package={quote(package_name, safe='')}")
+        else:
+            view["manageUrl"] = MANAGE_URL
     live = row["state"] in ACCESS_STATES and row["expires_at"] > now
     state = row["state"] if row["state"] not in ACCESS_STATES or live else "expired"
     view.update(state=state, active=live, autoRenewing=bool(row["auto_renewing"]) and live,
@@ -94,11 +102,13 @@ class SubscriptionStore:
     @staticmethod
     def _read(connection, app, account_id):
         row = connection.execute(
-            "SELECT state, expires_at, auto_renewing, now() FROM ai_subscriptions "
+            "SELECT state, expires_at, auto_renewing, "
+            "CASE WHEN left(purchase_token, 6) = 'apple:' THEN 'apple' ELSE 'google_play' END, now() "
+            "FROM ai_subscriptions "
             "WHERE app = %s AND account_id = %s", (app, account_id)).fetchone()
         if row is None:
             return None, connection.execute("SELECT now()").fetchone()[0]
-        return {"state": row[0], "expires_at": row[1], "auto_renewing": row[2]}, row[3]
+        return {"state": row[0], "expires_at": row[1], "auto_renewing": row[2], "store": row[3]}, row[4]
 
     def row(self, app, account_id):
         with self._connect() as connection:
@@ -352,7 +362,6 @@ class SubscriptionService:
             row, now, product_id=self.product_id if play is not None else None,
             package_name=self._package(app) if play is not None else None)
         if getattr(self.verifier, "apple", None) is not None:
-            view["appleManageUrl"] = APPLE_MANAGE_URL
             view["appAccountToken"] = apple_account_token(account_id)
         return view
 
