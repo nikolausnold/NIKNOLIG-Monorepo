@@ -206,7 +206,11 @@ final class StoreBilling: ObservableObject {
         configuration.timeoutIntervalForRequest = 10
         configuration.httpCookieStorage = nil
         do {
-            let (data, response) = try await URLSession(configuration: configuration).data(for: request)
+            let session = URLSession(
+                configuration: configuration,
+                delegate: NoRedirectDelegate(),
+                delegateQueue: nil)
+            let (data, response) = try await session.data(for: request)
             guard sessionGeneration == generation else { return }
             guard let http = response as? HTTPURLResponse else { throw BillingFailure.invalid }
             if http.statusCode == 200,

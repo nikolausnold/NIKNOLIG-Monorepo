@@ -38,6 +38,8 @@ PRICE_EURO = "4.99"
 MAX_BODY = 4096
 REVERIFY_SECONDS = 3600
 PLAY_RETRY_SECONDS = 30
+FUNDING_REVERIFY_INTERVAL_SECONDS = 1800
+FUNDING_REVERIFY_BATCH_SIZE = 100
 ACCESS_STATES = frozenset({"active", "canceled", "grace"})
 PLAY_STATES = {
     "SUBSCRIPTION_STATE_ACTIVE": "active",
@@ -139,6 +141,23 @@ class SubscriptionStore:
                     "verification_revision + 1 WHERE app = %s AND account_hash = %s "
                     "RETURNING verification_revision", (app, self._account_hash(account_id))).fetchone()[0]
         return row[0], revision
+
+    def stale_funding_accounts(self, after=None, limit=FUNDING_REVERIFY_BATCH_SIZE):
+        query = (
+            "SELECT app, account_id FROM ai_subscriptions "
+            "WHERE state IN ('active', 'canceled', 'grace', 'on_hold') "
+            "AND (verified_at < now() - make_interval(secs => %s) "
+            "OR (expires_at <= now() AND verified_at < expires_at)) "
+            "AND (verification_retry_at IS NULL OR verification_retry_at <= now()) "
+        )
+        params = [REVERIFY_SECONDS]
+        if after is not None:
+            query += "AND (app, account_id) > (%s, %s) "
+            params.extend(after)
+        query += "ORDER BY app, account_id LIMIT %s"
+        params.append(limit)
+        with self._connect() as connection:
+            return connection.execute(query, params).fetchall()
 
     @staticmethod
     def _account_hash(account_id):
@@ -379,6 +398,9 @@ class SubscriptionService:
         except PurchaseUnavailable:
             pass  # keep the recorded state during Play outages; the recorded expiry still bounds access
 
+    def reverify_funding(self, app, account_id):
+        self._refresh(app, account_id)
+
     def _acknowledge(self, app, account_id):
         token = self.store.claim_acknowledgement(app, account_id)
         if token is None:
@@ -533,15 +555,47 @@ def install(application: FastAPI, *, service: SubscriptionService, authenticate_
                     pass
             await asyncio.sleep(PLAY_RETRY_SECONDS)
 
+    async def reverify_funding():
+        cursor = None
+        while True:
+            try:
+                accounts = await asyncio.to_thread(
+                    service.store.stale_funding_accounts, cursor, FUNDING_REVERIFY_BATCH_SIZE)
+                if not accounts:
+                    cursor = None
+                    await asyncio.sleep(FUNDING_REVERIFY_INTERVAL_SECONDS)
+                    continue
+                for app, account_id in accounts:
+                    cursor = (app, account_id)
+                    try:
+                        await asyncio.to_thread(service.reverify_funding, app, account_id)
+                    except Exception:
+                        pass
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                cursor = None
+                try:
+                    sys.stderr.write('{"event":"ai_subscription_funding_reverification_failed"}\n')
+                except (OSError, ValueError):
+                    pass
+                await asyncio.sleep(FUNDING_REVERIFY_INTERVAL_SECONDS)
+
     @application.on_event("startup")
     async def start_acknowledgement_retries():
         application.state.subscription_retry_task = asyncio.create_task(retry_acknowledgements())
+        if callable(getattr(service.store, "stale_funding_accounts", None)):
+            application.state.subscription_funding_task = asyncio.create_task(reverify_funding())
 
     @application.on_event("shutdown")
     async def stop_acknowledgement_retries():
         task = application.state.subscription_retry_task
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        funding_task = getattr(application.state, "subscription_funding_task", None)
+        if funding_task is not None:
+            funding_task.cancel()
+            await asyncio.gather(funding_task, return_exceptions=True)
 
 
 def service_from_environment(env=None, connect=None):

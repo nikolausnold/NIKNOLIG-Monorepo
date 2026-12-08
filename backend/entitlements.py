@@ -37,6 +37,8 @@ MAX_BODY = 4096
 TRIAL_SECONDS = 5 * 24 * 3600
 HARDSHIP_SECONDS = 48 * 3600
 REVERIFY_SECONDS = 6 * 3600
+FUNDING_REVERIFY_INTERVAL_SECONDS = 1800
+FUNDING_REVERIFY_BATCH_SIZE = 100
 PLAY_SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 PLAY_API = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
@@ -161,6 +163,21 @@ class EntitlementStore:
                 "AND purchase_verified_at < now() - make_interval(secs => %s)",
                 (account_id, REVERIFY_SECONDS)).fetchone()
         return row[0] if row else None
+
+    def stale_funding_accounts(self, after=None, limit=FUNDING_REVERIFY_BATCH_SIZE):
+        query = (
+            "SELECT account_id FROM defense_entitlements "
+            "WHERE purchased_at IS NOT NULL AND revoked_at IS NULL "
+            "AND purchase_verified_at < now() - make_interval(secs => %s) "
+        )
+        params = [REVERIFY_SECONDS]
+        if after is not None:
+            query += "AND account_id > %s "
+            params.append(after)
+        query += "ORDER BY account_id LIMIT %s"
+        params.append(limit)
+        with self._connect() as connection:
+            return [row[0] for row in connection.execute(query, params).fetchall()]
 
     def mark_verified(self, account_id, purchase_token, purchased_at):
         with self._connect() as connection:
@@ -365,6 +382,19 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
             return None, _fail(403, "FORBIDDEN", "Operation is not permitted.")
         return principal, None
 
+    def reverify_funding(account_id):
+        if verifier is None:
+            return
+        token = store.reverification_token(account_id)
+        if token is not None:
+            try:
+                purchased_at = verifier.verify(token, account_id, acknowledge=False)
+                store.mark_verified(account_id, token, purchased_at)
+            except PurchaseRejected:
+                store.revoke(account_id, token)
+            except PurchaseUnavailable:
+                pass
+
     async def guarded(request, limiter, work):
         principal, failure = await account(request)
         if failure is not None:
@@ -386,16 +416,7 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
     @router.get("/v1/entitlements/defense")
     async def get_status(request: Request):
         def work(principal):
-            if verifier is not None:
-                token = store.reverification_token(principal)
-                if token is not None:
-                    try:
-                        purchased_at = verifier.verify(token, principal, acknowledge=False)
-                        store.mark_verified(principal, token, purchased_at)
-                    except PurchaseRejected:
-                        store.revoke(principal, token)
-                    except PurchaseUnavailable:
-                        pass  # keep a paid purchase active during Play outages; retried next read
+            reverify_funding(principal)
             status = store.status(principal)
             if getattr(verifier, "apple", None) is not None:
                 status["appAccountToken"] = apple_account_token(principal)
@@ -442,6 +463,46 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
     application.add_middleware(device_api.BodyDeadline, paths=("/v1/entitlements",))
     application.include_router(router)
     application.state.entitlement_store = store
+
+    async def reverify_funding_periodically():
+        cursor = None
+        while True:
+            try:
+                accounts = await asyncio.to_thread(
+                    store.stale_funding_accounts, cursor, FUNDING_REVERIFY_BATCH_SIZE)
+                if not accounts:
+                    cursor = None
+                    await asyncio.sleep(FUNDING_REVERIFY_INTERVAL_SECONDS)
+                    continue
+                for account_id in accounts:
+                    cursor = account_id
+                    try:
+                        await asyncio.to_thread(reverify_funding, account_id)
+                    except Exception:
+                        pass
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                cursor = None
+                try:
+                    sys.stderr.write('{"event":"defense_funding_reverification_failed"}\n')
+                except (OSError, ValueError):
+                    pass
+                await asyncio.sleep(FUNDING_REVERIFY_INTERVAL_SECONDS)
+
+    @application.on_event("startup")
+    async def start_funding_reverification():
+        if (verifier is not None
+                and callable(getattr(store, "stale_funding_accounts", None))):
+            application.state.entitlement_funding_task = asyncio.create_task(
+                reverify_funding_periodically())
+
+    @application.on_event("shutdown")
+    async def stop_funding_reverification():
+        task = getattr(application.state, "entitlement_funding_task", None)
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 def install_from_environment(application: FastAPI, environ=None):

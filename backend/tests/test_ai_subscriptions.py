@@ -167,19 +167,33 @@ class ConfigurationTests(unittest.TestCase):
         subs.SubscriptionStore(lambda: connection).erase("niknolig", "account")
         self.assertIn("to_regclass", connection.query)
 
-    def test_acknowledgement_worker_starts_without_client_traffic(self):
-        ran = threading.Event()
+    def test_background_workers_start_without_client_traffic(self):
+        acknowledged = threading.Event()
+        reverified = threading.Event()
 
         class Service:
-            store = object()
+            class Store:
+                scanned = False
+
+                def stale_funding_accounts(self, after, limit):
+                    if self.scanned:
+                        return []
+                    self.scanned = True
+                    return [("niknolig", "account")]
+
+            store = Store()
 
             def retry_due_acknowledgements(self):
-                ran.set()
+                acknowledged.set()
+
+            def reverify_funding(self, app, account_id):
+                reverified.set()
 
         application = FastAPI()
         subs.install(application, service=Service(), authenticate_principal=authenticate)
         with TestClient(application):
-            self.assertTrue(ran.wait(5))
+            self.assertTrue(acknowledged.wait(5))
+            self.assertTrue(reverified.wait(5))
 
     def test_subscription_routes_are_proxied_in_both_deployments(self):
         backend = Path(__file__).resolve().parents[1]

@@ -209,6 +209,35 @@ class RouteTests(unittest.TestCase):
 
 
 class EnvironmentTests(unittest.TestCase):
+    def test_periodic_funding_reverification_runs_without_client_traffic(self):
+        verified = threading.Event()
+
+        class Store:
+            scanned = False
+
+            def stale_funding_accounts(self, after, limit):
+                if self.scanned:
+                    return []
+                self.scanned = True
+                return ["user-1"]
+
+            def reverification_token(self, account):
+                return TOKEN
+
+            def mark_verified(self, account, token, purchased_at):
+                verified.set()
+
+            def revoke(self, account, token):
+                raise AssertionError("valid purchase was revoked")
+
+        verifier = FakeVerifier()
+        application = FastAPI()
+        ent.install(application, store=Store(), authenticate_principal=authenticate,
+                    verifier=verifier, product_id="defense_unlock")
+        with TestClient(application):
+            self.assertTrue(verified.wait(5))
+        self.assertEqual([(TOKEN, "user-1")], verifier.calls)
+
     def test_disabled_or_incomplete_configuration_adds_no_routes(self):
         app = FastAPI()
         self.assertFalse(ent.install_from_environment(app, {}))
