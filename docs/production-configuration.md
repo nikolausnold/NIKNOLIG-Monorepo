@@ -46,6 +46,19 @@ Client-Kennungen, niemals Service-Account-Dateien. `minSdk` bleibt 26.
 - Optionale Produktions-/Staging-Prüfkonten: `NIKNOLIG_PRODUCTION_TEST_EMAIL/PASSWORD`,
   `NIKNOLIG_DEFENSE_PRODUCTION_TEST_EMAIL/PASSWORD`, `NIKNOLIG_STAGING_*` (siehe Workflows).
 
+## 3a. Automatische Server-Bereitstellung (Backend)
+
+`.github/workflows/backend-deploy.yml` läuft nach erfolgreichen Backend-Tests auf `main` (oder manuell) im GitHub-Environment
+`backend-production`: rsync nach `/opt/nold/backend`, dann `scripts/production-deploy.sh deploy` (Preflight, `pg_dump`-Backup,
+Build, `docker compose up`, wobei der Compose-Dienst `migrate` alle Migrationen 000–008 vor dem API-Start anwendet; danach
+Readiness-Prüfung). Vorlage der Serverkonfiguration: `backend/production.env.example` → `production.env` (Modus 600).
+Ohne die folgenden Werte meldet der Workflow „NOT DEPLOYED“ und deployt nichts:
+
+- Environment-Variablen: `DEPLOY_SSH_HOST`, `DEPLOY_SSH_USER`; Secrets: `DEPLOY_SSH_KEY`, `DEPLOY_SSH_KNOWN_HOSTS` (gepinnter Host-Key).
+- Auf dem Server: `production.env` mit den Variablen aus Abschnitt 1 und Secret-Dateipfaden (`*_HOST_FILE`, `*_SECRET_FILE`).
+- Die `APPROVE_*_SCHEMA`-Freigaben gelten im Deploy-Skript standardmäßig als erteilt; `0` in `production.env` hält eine Migration zurück.
+- Chat-/KI-Limits (`CHAT_*`, `AI_*`) werden nun alle an den API-Container durchgereicht.
+
 ## 4. Nicht im Code lösbar
 
 Backend-Deployment mit den Variablen oben, Supabase-Projekte/Redirect-URLs, Firebase-Projekte, aktives Play-Produkt

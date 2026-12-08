@@ -83,6 +83,18 @@ services:
       # Server-side AI chat is opt-in; it needs migration 007, AI_ENABLED=1 and its own 32-byte key file.
       CHAT_ENABLED: ${CHAT_ENABLED:-0}
       CHAT_ENCRYPTION_KEY_FILE: /run/secrets/chat_encryption_key
+      # Chat/AI behaviour and cost ceilings; empty values fall back to the server-side defaults in chat_api.py/ai_runtime.py.
+      CHAT_REQUIRE_ENTITLEMENT: ${CHAT_REQUIRE_ENTITLEMENT:-1}
+      CHAT_RETENTION_DAYS: ${CHAT_RETENTION_DAYS:-}
+      CHAT_CALLS_PER_MINUTE: ${CHAT_CALLS_PER_MINUTE:-}
+      CHAT_USER_DAILY_CALLS: ${CHAT_USER_DAILY_CALLS:-}
+      CHAT_USER_DAILY_COST_MICRO_USD: ${CHAT_USER_DAILY_COST_MICRO_USD:-}
+      CHAT_APP_DAILY_COST_MICRO_USD: ${CHAT_APP_DAILY_COST_MICRO_USD:-}
+      CHAT_GLOBAL_DAILY_COST_MICRO_USD: ${CHAT_GLOBAL_DAILY_COST_MICRO_USD:-}
+      AI_APP_DAILY_CALLS: ${AI_APP_DAILY_CALLS:-}
+      AI_GLOBAL_DAILY_CALLS: ${AI_GLOBAL_DAILY_CALLS:-}
+      AI_APP_DAILY_TOKENS: ${AI_APP_DAILY_TOKENS:-}
+      AI_CALLS_PER_MINUTE: ${AI_CALLS_PER_MINUTE:-}
       PLAY_SERVICE_ACCOUNT_FILE: /run/secrets/play_service_account
       PLAY_PACKAGE_NAME: ${PLAY_PACKAGE_NAME:-com.niknolig.defense}
       PLAY_PRODUCT_ID: ${PLAY_PRODUCT_ID:-}

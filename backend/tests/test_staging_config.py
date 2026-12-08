@@ -84,5 +84,35 @@ class StagingConfigurationTests(unittest.TestCase):
         self.assertLess(deploy.index("backup"), deploy.index("dc run --rm migrate"))
 
 
+class ProductionDeploymentTests(unittest.TestCase):
+    def setUp(self):
+        self.compose = (BACKEND / "compose.production.yaml").read_text()
+        self.script = (BACKEND / "scripts/production-deploy.sh").read_text()
+        self.workflow = (BACKEND.parent / ".github/workflows/backend-deploy.yml").read_text()
+
+    def test_every_chat_and_ai_setting_reaches_the_api_container(self):
+        for name in (
+            "CHAT_REQUIRE_ENTITLEMENT", "CHAT_RETENTION_DAYS", "CHAT_CALLS_PER_MINUTE",
+            "CHAT_USER_DAILY_CALLS", "CHAT_USER_DAILY_COST_MICRO_USD", "CHAT_APP_DAILY_COST_MICRO_USD",
+            "CHAT_GLOBAL_DAILY_COST_MICRO_USD", "AI_APP_DAILY_CALLS", "AI_GLOBAL_DAILY_CALLS",
+            "AI_APP_DAILY_TOKENS", "AI_CALLS_PER_MINUTE",
+        ):
+            self.assertIn(f"      {name}: ${{{name}", self.compose)
+
+    def test_deploy_backs_up_then_migrates_through_compose_dependencies(self):
+        deploy = self.script.split("deploy() {", 1)[1].split("\n}\n", 1)[0]
+        for earlier, later in (("preflight", "approvals"), ("approvals", "backup"), ("backup", "dc build"),
+                               ("dc build", "dc up -d"), ("dc up -d", "verify")):
+            self.assertLess(deploy.index(earlier), deploy.index(later))
+        self.assertIn("service_completed_successfully", self.compose.split("  api:", 1)[1].split("  proxy:", 1)[0])
+        self.assertIn('[[ "$(stat -c %a "$ENV_FILE")" =~ ^[46]00$ ]]', self.script)
+
+    def test_workflow_deploys_only_tested_main_commits_with_pinned_host_key(self):
+        self.assertIn("workflow_run.conclusion == 'success'", self.workflow)
+        self.assertIn("StrictHostKeyChecking=yes", self.workflow)
+        self.assertIn("DEPLOY_SSH_KNOWN_HOSTS", self.workflow)
+        self.assertIn("persist-credentials: false", self.workflow)
+
+
 if __name__ == "__main__":
     unittest.main()

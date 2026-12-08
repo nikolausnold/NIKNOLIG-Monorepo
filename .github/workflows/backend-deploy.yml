@@ -1,0 +1,72 @@
+name: Backend production deployment
+
+# Deploys backend/ to the production host after the backend contract tests succeeded on main. Database migrations
+# run automatically inside the deployment (compose `migrate` service). Without the SSH secrets the job reports a
+# notice and stays green; it never claims a deployment that did not happen.
+on:
+  workflow_run:
+    workflows: ["Backend contracts and tooling"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: backend-production
+    env:
+      DEPLOY_SSH_HOST: ${{ vars.DEPLOY_SSH_HOST }}
+      DEPLOY_SSH_USER: ${{ vars.DEPLOY_SSH_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      BACKEND_URL: ${{ vars.NIKNOLIG_BACKEND_URL }}
+    steps:
+      - name: Check deployment configuration
+        id: config
+        run: |
+          missing=""
+          for name in DEPLOY_SSH_HOST DEPLOY_SSH_USER DEPLOY_SSH_KEY DEPLOY_SSH_KNOWN_HOSTS; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::notice::NOT DEPLOYED. Missing:$missing (environment backend-production)"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.config.outputs.ready == 'true'
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+          persist-credentials: false
+      - name: Configure SSH
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_deploy ~/.ssh/known_hosts
+      - name: Upload backend and run deployment
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          ssh_cmd="ssh -i $HOME/.ssh/id_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes"
+          target="$DEPLOY_SSH_USER@$DEPLOY_SSH_HOST"
+          rsync -rlpt --exclude 'production.env' --exclude 'backups/' --exclude '.env' --exclude '__pycache__/' \
+            --exclude 'tests/' -e "$ssh_cmd" backend/ "$target:/opt/nold/backend/"
+          $ssh_cmd "$target" "cd /opt/nold/backend && chmod +x scripts/production-deploy.sh && scripts/production-deploy.sh deploy"
+      - name: Verify public readiness
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          [ -n "$BACKEND_URL" ] || { echo "::warning::NIKNOLIG_BACKEND_URL unset; public readiness not verified"; exit 0; }
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 --max-time 10 "$BACKEND_URL/health/ready" | grep -qx '{"status":"ready"}'
+          echo "Public /health/ready verified"
