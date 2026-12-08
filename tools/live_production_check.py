@@ -66,7 +66,8 @@ class Report:
         try:
             ok, detail = fn()
         except Exception as exc:  # network/TLS/DNS failures must fail the run, without leaking URLs
-            self.add(name, "FAIL", type(exc).__name__)
+            reason = getattr(exc, "reason", None)
+            self.add(name, "FAIL", type(exc).__name__ + (f"/{type(reason).__name__}" if reason else ""))
             return False
         self.add(name, "PASS" if ok else "FAIL", detail)
         return ok
@@ -127,11 +128,12 @@ def check_app(report: Report, app: str, base: str, auth_url: str, auth_key: str,
     report.check(f"{app}: password recovery endpoint reachable", recover)
 
     ai_body = {"app": app, "feature": "support", "prompt": "Hallo"}
-    report.check(f"{app}: session rejects anonymous", lambda: _expect(request("GET", f"{base}/v1/session"), 401))
+    # /v1/session exists only in the legacy runtime; the ASGI production app protects /v1/account/*.
+    report.check(f"{app}: account API rejects anonymous", lambda: _expect(request("GET", f"{base}/v1/account/export"), 401))
     report.check(f"{app}: AI rejects anonymous", lambda: _expect(request("POST", f"{base}/v1/ai/support", None, ai_body), 401))
 
     if not creds:
-        for name in ("user sign-in", "backend session", "AI answer"):
+        for name in ("user sign-in", "AI answer"):
             report.add(f"{app}: {name}", "NOT_VERIFIED", "no production test account configured")
         return
 
@@ -149,7 +151,6 @@ def check_app(report: Report, app: str, base: str, auth_url: str, auth_key: str,
         return
     token = sign_in.token
     auth = {"Authorization": f"Bearer {token}"}
-    report.check(f"{app}: backend session", lambda: _session(base, auth, app))
 
     def ai():
         status, body = request("POST", f"{base}/v1/ai/support", auth, ai_body)
@@ -158,11 +159,6 @@ def check_app(report: Report, app: str, base: str, auth_url: str, auth_key: str,
         return ok, f"HTTP {status} {code}".strip()
 
     report.check(f"{app}: AI answer via backend", ai)
-
-
-def _session(base, auth, app):
-    status, body = request("GET", f"{base}/v1/session", auth)
-    return status == 200 and body == {"authenticated": True, "appArea": app}, f"HTTP {status}"
 
 
 def main() -> int:
