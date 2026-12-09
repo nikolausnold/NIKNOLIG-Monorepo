@@ -407,7 +407,12 @@ class PostgreSQLStoreTests(unittest.TestCase):
         self.assertEqual(self.store.start_trial(account)["trialEndsAt"], first["trialEndsAt"])
         token = "purchase-" + uuid.uuid4().hex
         self.assertEqual(self.store.record_purchase(account, token, NOW)["state"], "purchased")
-        self.assertEqual(self.store.record_purchase(account, "other-" + uuid.uuid4().hex, NOW)["state"], "purchased")
+        with self.assertRaises(ent.Conflict):
+            self.store.record_purchase(account, "other-" + uuid.uuid4().hex, NOW)
+        with psycopg.connect(**self.params) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT purchase_token FROM defense_entitlements WHERE account_id = %s",
+                (account,)).fetchone()[0], token)
         with self.assertRaises(ent.Conflict):
             self.store.record_purchase("acct-" + uuid.uuid4().hex, token, NOW)
 

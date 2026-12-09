@@ -234,7 +234,7 @@ class EntitlementStore:
         try:
             with self._connect() as connection:
                 with connection.transaction():
-                    connection.execute(
+                    result = connection.execute(
                         "INSERT INTO defense_entitlements (account_id, purchase_token_hash, "
                         "purchase_token, purchased_at, purchase_verified_at) "
                         "VALUES (%s, %s, %s, %s, now()) "
@@ -247,6 +247,8 @@ class EntitlementStore:
                         "OR defense_entitlements.revoked_at IS NOT NULL "
                         "OR defense_entitlements.purchase_token_hash = EXCLUDED.purchase_token_hash",
                         (account_id, digest, purchase_token, purchased_at))
+                    if result.rowcount == 0:
+                        raise Conflict
                     row, now = self._read(connection, account_id)
                 return entitlement_status(row, now)
         except psycopg.errors.UniqueViolation:
