@@ -373,7 +373,7 @@ final class StoreBilling: ObservableObject {
                 subscription = updated
                 subscriptionStatusKnown = true
                 if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
-                guard !updated.active else {
+                guard !updated.active && updated.state != "on_hold" else {
                     notice = BillingFailure.conflict.message
                     return false
                 }

@@ -84,6 +84,13 @@ class ViewTests(unittest.TestCase):
         view = subs.subscription_view(self.row("canceled", 3, renewing=False), NOW)
         self.assertEqual((True, False), (view["active"], view["autoRenewing"]))
 
+    def test_on_hold_subscription_does_not_expose_play_purchase_product(self):
+        row = dict(self.row("on_hold", 3), store="apple")
+        view = subs.subscription_view(
+            row, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
+        self.assertFalse(view["active"])
+        self.assertNotIn("productId", view)
+
     def test_manage_link_points_to_play_for_this_app_and_product(self):
         row = dict(self.row("active", 30), store="google_play")
         view = subs.subscription_view(row, NOW, product_id=PRODUCT, package_name="com.niknolig.app")

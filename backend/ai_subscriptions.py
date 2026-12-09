@@ -57,7 +57,7 @@ def subscription_view(row, now, *, product_id=None, package_name=None):
     """Pure status mapping; `now` and the row times come from the database clock."""
     view = {"priceEuro": PRICE_EURO, "periodMonths": 1, "active": False, "state": "none",
             "autoRenewing": False}
-    if product_id:
+    if product_id and (row is None or row.get("state") != "on_hold"):
         view["productId"] = product_id
     if row is None:
         return view
