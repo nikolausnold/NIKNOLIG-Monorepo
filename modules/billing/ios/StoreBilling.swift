@@ -30,7 +30,7 @@ enum BillingFailure: Error {
         case .notSignedIn: return "Bitte melden Sie sich zuerst mit Ihrem Konto an."
         case .unauthorized: return "Die Anmeldung ist abgelaufen oder ungültig. Bitte erneut anmelden."
         case .notVerified: return "Der Kauf konnte vom Server nicht bestätigt werden. Es wurde nichts freigeschaltet."
-        case .conflict: return "Für dieses Konto besteht bereits ein aktiver Zugang, z. B. über einen anderen Store. Es wird nicht doppelt abgerechnet."
+        case .conflict: return "Für dieses Konto besteht bereits ein aktiver Zugang, z. B. über einen anderen Store. Der Store-Kauf kann trotzdem berechnet worden sein. Prüfen Sie Ihre Store-Käufe und beantragen Sie gegebenenfalls eine Rückerstattung."
         case .rateLimited: return "Zu viele Anfragen. Bitte später erneut versuchen."
         case .unavailable: return "Der Dienst ist vorübergehend nicht erreichbar. Bitte später erneut versuchen."
         case .invalid: return "Ungültige Antwort des Servers."
