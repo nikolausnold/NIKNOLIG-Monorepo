@@ -417,7 +417,7 @@ final class StoreBilling: ObservableObject {
         }
         guard transaction.appAccountToken == accountToken(for: transaction.productID) else { return false }
         let isSubscription = transaction.productID == subscriptionProductID
-        let reference = isSubscription ? String(transaction.originalID) : String(transaction.id)
+        let reference = String(transaction.originalID)
         let body = ["productId": transaction.productID, "purchaseToken": "apple:" + reference]
         do {
             if isSubscription {
