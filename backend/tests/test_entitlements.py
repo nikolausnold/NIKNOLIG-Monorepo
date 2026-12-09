@@ -53,17 +53,18 @@ class MemoryStore:
 
     stale = False
 
-    def mark_verified(self, account, token):
-        self.verified = (account, token)
+    def mark_verified(self, account, token, purchased_at):
+        self.verified = (account, token, purchased_at)
+        self.rows[account]["purchased_at"] = purchased_at
 
     def revoke(self, account, token):
         self.rows[account]["revoked_at"] = NOW
 
-    def record_purchase(self, account, token):
+    def record_purchase(self, account, token, purchased_at):
         if self.tokens.setdefault(token, account) != account:
             raise ent.Conflict
         row = self.rows.setdefault(account, {"trial_started_at": None, "trial_ends_at": None, "purchased_at": None})
-        row["purchased_at"] = row["purchased_at"] or NOW
+        row["purchased_at"] = purchased_at
         row["revoked_at"] = None
         return self.status(account)
 
@@ -77,6 +78,7 @@ class FakeVerifier:
         self.calls.append((token, account))
         if self.outcome:
             raise self.outcome
+        return NOW
 
 
 def authenticate(token):
@@ -163,12 +165,23 @@ class RouteTests(unittest.TestCase):
 
     def test_verified_purchase_is_recorded_and_bound_to_account(self):
         verifier = FakeVerifier()
-        c = client(verifier)
+        store = MemoryStore()
+        c = client(verifier, store)
         body = c.post("/v1/entitlements/defense/purchase", headers=auth(), json=PURCHASE)
         self.assertEqual((body.status_code, body.json()["state"]), (200, "purchased"))
         self.assertEqual(verifier.calls, [(TOKEN, "user-1")])
+        self.assertEqual(store.rows["user-1"]["purchased_at"], NOW)
         replay = c.post("/v1/entitlements/defense/purchase", headers=auth("defense2"), json=PURCHASE)
         self.assertEqual(replay.status_code, 409)
+
+    def test_app_account_token_is_only_returned_when_apple_billing_is_configured(self):
+        play = FakeVerifier()
+        self.assertNotIn("appAccountToken", client(play).get(
+            "/v1/entitlements/defense", headers=auth()).json())
+        multi_store = FakeVerifier()
+        multi_store.apple = object()
+        response = client(multi_store).get("/v1/entitlements/defense", headers=auth()).json()
+        self.assertEqual(response["appAccountToken"], ent.apple_account_token("user-1"))
 
     def test_revoked_purchase_loses_access_on_next_status(self):
         store = MemoryStore()
@@ -196,6 +209,35 @@ class RouteTests(unittest.TestCase):
 
 
 class EnvironmentTests(unittest.TestCase):
+    def test_periodic_funding_reverification_runs_without_client_traffic(self):
+        verified = threading.Event()
+
+        class Store:
+            scanned = False
+
+            def stale_funding_accounts(self, after, limit):
+                if self.scanned:
+                    return []
+                self.scanned = True
+                return ["user-1"]
+
+            def reverification_token(self, account):
+                return TOKEN
+
+            def mark_verified(self, account, token, purchased_at):
+                verified.set()
+
+            def revoke(self, account, token):
+                raise AssertionError("valid purchase was revoked")
+
+        verifier = FakeVerifier()
+        application = FastAPI()
+        ent.install(application, store=Store(), authenticate_principal=authenticate,
+                    verifier=verifier, product_id="defense_unlock")
+        with TestClient(application):
+            self.assertTrue(verified.wait(5))
+        self.assertEqual([(TOKEN, "user-1")], verifier.calls)
+
     def test_disabled_or_incomplete_configuration_adds_no_routes(self):
         app = FastAPI()
         self.assertFalse(ent.install_from_environment(app, {}))
@@ -290,13 +332,16 @@ class VerifierTests(unittest.TestCase):
 
         with patch.object(ent.PlayPurchaseVerifier, "_access_token", return_value="x"), \
                 patch.object(ent.PlayPurchaseVerifier, "_call", staticmethod(fake_call)):
-            verifier.verify("tok", "user-1")
-        return calls
+            purchased_at = verifier.verify("tok", "user-1")
+        return calls, purchased_at
 
     def test_valid_purchase_is_acknowledged_once(self):
-        good = {"purchaseState": 0, "acknowledgementState": 0, "obfuscatedExternalAccountId": ent.account_hash("user-1")}
-        self.assertTrue(self.run_verify(good)[-1].endswith(":acknowledge"))
-        self.assertEqual(len(self.run_verify({**good, "acknowledgementState": 1})), 1)
+        good = {"purchaseState": 0, "acknowledgementState": 0,
+                "obfuscatedExternalAccountId": ent.account_hash("user-1"), "purchaseTimeMillis": "1796083200000"}
+        calls, purchased_at = self.run_verify(good)
+        self.assertTrue(calls[-1].endswith(":acknowledge"))
+        self.assertEqual(datetime.fromtimestamp(1796083200, tz=timezone.utc), purchased_at)
+        self.assertEqual(len(self.run_verify({**good, "acknowledgementState": 1})[0]), 1)
 
     def test_wrong_account_or_state_is_rejected(self):
         for data in ({"purchaseState": 1, "obfuscatedExternalAccountId": ent.account_hash("user-1")},
@@ -304,6 +349,11 @@ class VerifierTests(unittest.TestCase):
                      {"purchaseState": 0}):
             with self.assertRaises(ent.PurchaseRejected):
                 self.run_verify(data)
+
+    def test_purchase_without_store_payment_time_is_unavailable(self):
+        data = {"purchaseState": 0, "obfuscatedExternalAccountId": ent.account_hash("user-1")}
+        with self.assertRaises(ent.PurchaseUnavailable):
+            self.run_verify(data)
 
     def test_retired_http_status_is_distinct_from_unknown_token(self):
         from urllib.error import HTTPError
@@ -356,15 +406,25 @@ class PostgreSQLStoreTests(unittest.TestCase):
         self.assertEqual(first["state"], "trial")
         self.assertEqual(self.store.start_trial(account)["trialEndsAt"], first["trialEndsAt"])
         token = "purchase-" + uuid.uuid4().hex
-        self.assertEqual(self.store.record_purchase(account, token)["state"], "purchased")
-        self.assertEqual(self.store.record_purchase(account, "other-" + uuid.uuid4().hex)["state"], "purchased")
+        self.assertEqual(self.store.record_purchase(account, token, NOW)["state"], "purchased")
         with self.assertRaises(ent.Conflict):
-            self.store.record_purchase("acct-" + uuid.uuid4().hex, token)
+            self.store.record_purchase(account, "other-" + uuid.uuid4().hex, NOW)
+        with psycopg.connect(**self.params) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT purchase_token FROM defense_entitlements WHERE account_id = %s",
+                (account,)).fetchone()[0], token)
+        with self.assertRaises(ent.Conflict):
+            self.store.record_purchase("acct-" + uuid.uuid4().hex, token, NOW)
 
     def test_revocation_removes_access_and_allows_new_purchase(self):
         account = "acct-" + uuid.uuid4().hex
         token = "purchase-" + uuid.uuid4().hex
-        self.store.record_purchase(account, token)
+        paid_at = NOW - timedelta(days=40)
+        self.store.record_purchase(account, token, paid_at)
+        with psycopg.connect(**self.params) as connection:
+            self.assertEqual(connection.execute(
+                "SELECT purchased_at FROM defense_entitlements WHERE account_id = %s", (account,)
+            ).fetchone()[0], paid_at)
         self.assertIsNone(self.store.reverification_token(account))
         with psycopg.connect(**self.params, autocommit=True) as admin:
             admin.execute("UPDATE defense_entitlements SET purchase_verified_at = now() - interval '7 hours' "
@@ -373,7 +433,7 @@ class PostgreSQLStoreTests(unittest.TestCase):
         self.store.revoke(account, token)
         status = self.store.status(account)
         self.assertEqual((status["state"], status["purchaseRevoked"]), ("trial_available", True))
-        self.assertEqual(self.store.record_purchase(account, "new-" + uuid.uuid4().hex)["state"], "purchased")
+        self.assertEqual(self.store.record_purchase(account, "new-" + uuid.uuid4().hex, NOW)["state"], "purchased")
 
     def test_ping_and_schema_drift_detection(self):
         self.store.ping()
@@ -462,7 +522,7 @@ class PostgreSQLStoreTests(unittest.TestCase):
             self.assertEqual(old.status("old")["state"], "purchased")
             self.assertIsNone(old.reverification_token("old"))
             # A restore backfills the raw token so refunds become detectable.
-            self.assertEqual(old.record_purchase("old", "old-token-0123456789")["state"], "purchased")
+            self.assertEqual(old.record_purchase("old", "old-token-0123456789", NOW)["state"], "purchased")
             with psycopg.connect(**params) as connection:
                 self.assertEqual(connection.execute(
                     "SELECT purchase_token FROM defense_entitlements WHERE account_id = 'old'"

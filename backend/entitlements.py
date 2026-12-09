@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from urllib import error as urlerror
 from urllib import request as urlrequest
 from urllib.parse import quote
@@ -36,6 +37,8 @@ MAX_BODY = 4096
 TRIAL_SECONDS = 5 * 24 * 3600
 HARDSHIP_SECONDS = 48 * 3600
 REVERIFY_SECONDS = 6 * 3600
+FUNDING_REVERIFY_INTERVAL_SECONDS = 1800
+FUNDING_REVERIFY_BATCH_SIZE = 100
 PLAY_SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 PLAY_API = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
@@ -60,6 +63,11 @@ class Conflict(Exception):
 def account_hash(account_id: str) -> str:
     """Opaque account tag the app sets as the billing obfuscated account id."""
     return hashlib.sha256(account_id.encode("utf-8")).hexdigest()
+
+
+def apple_account_token(account_id: str) -> str:
+    from apple_billing import app_account_token
+    return app_account_token(account_id)
 
 
 def token_hash(purchase_token: str) -> bytes:
@@ -156,12 +164,27 @@ class EntitlementStore:
                 (account_id, REVERIFY_SECONDS)).fetchone()
         return row[0] if row else None
 
-    def mark_verified(self, account_id, purchase_token):
+    def stale_funding_accounts(self, after=None, limit=FUNDING_REVERIFY_BATCH_SIZE):
+        query = (
+            "SELECT account_id FROM defense_entitlements "
+            "WHERE purchased_at IS NOT NULL AND revoked_at IS NULL "
+            "AND purchase_verified_at < now() - make_interval(secs => %s) "
+        )
+        params = [REVERIFY_SECONDS]
+        if after is not None:
+            query += "AND account_id > %s "
+            params.append(after)
+        query += "ORDER BY account_id LIMIT %s"
+        params.append(limit)
+        with self._connect() as connection:
+            return [row[0] for row in connection.execute(query, params).fetchall()]
+
+    def mark_verified(self, account_id, purchase_token, purchased_at):
         with self._connect() as connection:
             connection.execute(
-                "UPDATE defense_entitlements SET purchase_verified_at = now() "
+                "UPDATE defense_entitlements SET purchased_at = %s, purchase_verified_at = now() "
                 "WHERE account_id = %s AND purchase_token_hash = %s AND revoked_at IS NULL",
-                (account_id, token_hash(purchase_token)))
+                (purchased_at, account_id, token_hash(purchase_token)))
 
     def revoke(self, account_id, purchase_token):
         with self._connect() as connection:
@@ -205,28 +228,27 @@ class EntitlementStore:
         except psycopg.errors.UndefinedTable:
             raise PurchaseUnavailable from None
 
-    def record_purchase(self, account_id, purchase_token):
+    def record_purchase(self, account_id, purchase_token, purchased_at):
         import psycopg
         digest = token_hash(purchase_token)
         try:
             with self._connect() as connection:
                 with connection.transaction():
-                    connection.execute(
+                    result = connection.execute(
                         "INSERT INTO defense_entitlements (account_id, purchase_token_hash, "
                         "purchase_token, purchased_at, purchase_verified_at) "
-                        "VALUES (%s, %s, %s, now(), now()) "
+                        "VALUES (%s, %s, %s, %s, now()) "
                         "ON CONFLICT (account_id) DO UPDATE SET "
                         "purchase_token_hash = EXCLUDED.purchase_token_hash, "
                         "purchase_token = EXCLUDED.purchase_token, "
-                        "purchased_at = CASE WHEN defense_entitlements.purchased_at IS NOT NULL "
-                        "AND defense_entitlements.revoked_at IS NULL "
-                        "THEN defense_entitlements.purchased_at ELSE now() END, "
+                        "purchased_at = EXCLUDED.purchased_at, "
                         "purchase_verified_at = now(), revoked_at = NULL "
                         "WHERE defense_entitlements.purchased_at IS NULL "
                         "OR defense_entitlements.revoked_at IS NOT NULL "
-                        "OR (defense_entitlements.purchase_token IS NULL "
-                        "AND defense_entitlements.purchase_token_hash = EXCLUDED.purchase_token_hash)",
-                        (account_id, digest, purchase_token))
+                        "OR defense_entitlements.purchase_token_hash = EXCLUDED.purchase_token_hash",
+                        (account_id, digest, purchase_token, purchased_at))
+                    if result.rowcount == 0:
+                        raise Conflict
                     row, now = self._read(connection, account_id)
                 return entitlement_status(row, now)
         except psycopg.errors.UniqueViolation:
@@ -301,15 +323,25 @@ class PlayPurchaseVerifier:
             headers={"Authorization": f"Bearer {self._access_token()}",
                      "Content-Type": "application/json"})
 
-    def verify(self, purchase_token: str, account_id: str, acknowledge: bool = True) -> None:
-        """Raises PurchaseRejected for revoked, refunded, pending or foreign purchases."""
+    def verify(self, purchase_token: str, account_id: str, acknowledge: bool = True) -> datetime:
+        """Returns the verified store payment time; rejects revoked, pending or foreign purchases."""
         url_token = quote(purchase_token, safe="")
         data = self._call(self._request(url_token))
         if (data.get("purchaseState") != 0 or data.get("refundableQuantity") == 0
                 or data.get("obfuscatedExternalAccountId") != account_hash(account_id)):
             raise PurchaseRejected
+        purchase_time = data.get("purchaseTimeMillis")
+        if isinstance(purchase_time, str) and purchase_time.isascii() and purchase_time.isdigit():
+            purchase_time = int(purchase_time)
+        if type(purchase_time) is not int or purchase_time <= 0:
+            raise PurchaseUnavailable
+        try:
+            purchased_at = datetime.fromtimestamp(purchase_time / 1000, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            raise PurchaseUnavailable from None
         if acknowledge and data.get("acknowledgementState") != 1:
             self._call(self._request(f"{url_token}:acknowledge", "POST", b"{}"))
+        return purchased_at
 
 
 class Strict(BaseModel):
@@ -352,6 +384,19 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
             return None, _fail(403, "FORBIDDEN", "Operation is not permitted.")
         return principal, None
 
+    def reverify_funding(account_id):
+        if verifier is None:
+            return
+        token = store.reverification_token(account_id)
+        if token is not None:
+            try:
+                purchased_at = verifier.verify(token, account_id, acknowledge=False)
+                store.mark_verified(account_id, token, purchased_at)
+            except PurchaseRejected:
+                store.revoke(account_id, token)
+            except PurchaseUnavailable:
+                pass
+
     async def guarded(request, limiter, work):
         principal, failure = await account(request)
         if failure is not None:
@@ -373,17 +418,11 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
     @router.get("/v1/entitlements/defense")
     async def get_status(request: Request):
         def work(principal):
-            if verifier is not None:
-                token = store.reverification_token(principal)
-                if token is not None:
-                    try:
-                        verifier.verify(token, principal, acknowledge=False)
-                        store.mark_verified(principal, token)
-                    except PurchaseRejected:
-                        store.revoke(principal, token)
-                    except PurchaseUnavailable:
-                        pass  # keep a paid purchase active during Play outages; retried next read
-            return store.status(principal)
+            reverify_funding(principal)
+            status = store.status(principal)
+            if getattr(verifier, "apple", None) is not None:
+                status["appAccountToken"] = apple_account_token(principal)
+            return status
 
         return await guarded(request, read_limit, work)
 
@@ -397,14 +436,15 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
 
     @router.post("/v1/entitlements/defense/purchase")
     async def purchase(body: PurchaseBody, request: Request):
-        if verifier is None or body.productId != product_id:
+        accepted = (product_id,) if isinstance(product_id, str) else tuple(product_id or ())
+        if verifier is None or body.productId not in accepted:
             if verifier is None:
                 return _fail(503, "SERVICE_UNAVAILABLE", "Purchases are not available.")
             return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
 
         def work(principal):
-            verifier.verify(body.purchaseToken, principal)
-            return store.record_purchase(principal, body.purchaseToken)
+            purchased_at = verifier.verify(body.purchaseToken, principal)
+            return store.record_purchase(principal, body.purchaseToken, purchased_at)
 
         return await guarded(request, write_limit, work)
 
@@ -426,6 +466,46 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
     application.include_router(router)
     application.state.entitlement_store = store
 
+    async def reverify_funding_periodically():
+        cursor = None
+        while True:
+            try:
+                accounts = await asyncio.to_thread(
+                    store.stale_funding_accounts, cursor, FUNDING_REVERIFY_BATCH_SIZE)
+                if not accounts:
+                    cursor = None
+                    await asyncio.sleep(FUNDING_REVERIFY_INTERVAL_SECONDS)
+                    continue
+                for account_id in accounts:
+                    cursor = account_id
+                    try:
+                        await asyncio.to_thread(reverify_funding, account_id)
+                    except Exception:
+                        pass
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                cursor = None
+                try:
+                    sys.stderr.write('{"event":"defense_funding_reverification_failed"}\n')
+                except (OSError, ValueError):
+                    pass
+                await asyncio.sleep(FUNDING_REVERIFY_INTERVAL_SECONDS)
+
+    @application.on_event("startup")
+    async def start_funding_reverification():
+        if (verifier is not None
+                and callable(getattr(store, "stale_funding_accounts", None))):
+            application.state.entitlement_funding_task = asyncio.create_task(
+                reverify_funding_periodically())
+
+    @application.on_event("shutdown")
+    async def stop_funding_reverification():
+        task = getattr(application.state, "entitlement_funding_task", None)
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
 
 def install_from_environment(application: FastAPI, environ=None):
     """Enable the entitlement API only with complete, valid operator configuration."""
@@ -446,14 +526,22 @@ def install_from_environment(application: FastAPI, environ=None):
         if not 1 <= port <= 65535:
             raise ValueError("invalid PGPORT")
         verifier = product_id = None
+        play = apple = None
         if env.get("PLAY_PURCHASES_ENABLED") == "1":
             account_file = env["PLAY_SERVICE_ACCOUNT_FILE"]
             product_id = env["PLAY_PRODUCT_ID"].strip()
             with open(account_file, encoding="utf-8") as handle:
                 account_json = json.load(handle)
-            verifier = PlayPurchaseVerifier(
+            play = PlayPurchaseVerifier(
                 account_json,
                 env.get("PLAY_PACKAGE_NAME", DEFAULT_PACKAGE).strip(), product_id)
+        import apple_billing
+        client = apple_billing.client_from_environment(env)
+        if client is not None:
+            apple = apple_billing.ApplePurchaseVerifier(client, env["APPLE_DEFENSE_PRODUCT_ID"].strip())
+        if play is not None or apple is not None:
+            verifier = apple_billing.MultiStoreVerifier(play, apple)
+            product_id = verifier.product_ids
     except (KeyError, ValueError, TypeError, OSError, RecursionError,
             AuthenticationConfigurationError):
         try:

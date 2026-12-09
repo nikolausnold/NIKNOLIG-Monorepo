@@ -69,6 +69,8 @@ class ViewTests(unittest.TestCase):
     def test_price_and_absent_subscription(self):
         view = subs.subscription_view(None, NOW)
         self.assertEqual(("none", False, "4.99", 1), (view["state"], view["active"], view["priceEuro"], view["periodMonths"]))
+        play = subs.subscription_view(None, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
+        self.assertEqual(PRODUCT, play["productId"])
 
     def test_access_only_for_paid_unexpired_states(self):
         for state in ("active", "canceled", "grace"):
@@ -82,11 +84,29 @@ class ViewTests(unittest.TestCase):
         view = subs.subscription_view(self.row("canceled", 3, renewing=False), NOW)
         self.assertEqual((True, False), (view["active"], view["autoRenewing"]))
 
+    def test_on_hold_subscription_does_not_expose_play_purchase_product(self):
+        row = dict(self.row("on_hold", 3), store="apple")
+        view = subs.subscription_view(
+            row, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
+        self.assertFalse(view["active"])
+        self.assertNotIn("productId", view)
+
     def test_manage_link_points_to_play_for_this_app_and_product(self):
-        view = subs.subscription_view(None, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
+        row = dict(self.row("active", 30), store="google_play")
+        view = subs.subscription_view(row, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
         self.assertEqual(
             f"https://play.google.com/store/account/subscriptions?sku={PRODUCT}&package=com.niknolig.app",
             view["manageUrl"])
+        self.assertEqual("google_play", view["store"])
+
+    def test_manage_link_tracks_recorded_store(self):
+        row = dict(self.row("active", 30), store="apple")
+        view = subs.subscription_view(row, NOW, product_id=PRODUCT, package_name="com.niknolig.app")
+        self.assertEqual("https://apps.apple.com/account/subscriptions", view["manageUrl"])
+        self.assertEqual("apple", view["store"])
+        self.assertEqual(PRODUCT, view["productId"])
+        self.assertNotIn("manageUrl", subs.subscription_view(
+            None, NOW, product_id=PRODUCT, package_name="com.niknolig.app"))
 
 
 class VerifierTests(unittest.TestCase):
@@ -154,19 +174,33 @@ class ConfigurationTests(unittest.TestCase):
         subs.SubscriptionStore(lambda: connection).erase("niknolig", "account")
         self.assertIn("to_regclass", connection.query)
 
-    def test_acknowledgement_worker_starts_without_client_traffic(self):
-        ran = threading.Event()
+    def test_background_workers_start_without_client_traffic(self):
+        acknowledged = threading.Event()
+        reverified = threading.Event()
 
         class Service:
-            store = object()
+            class Store:
+                scanned = False
+
+                def stale_funding_accounts(self, after, limit):
+                    if self.scanned:
+                        return []
+                    self.scanned = True
+                    return [("niknolig", "account")]
+
+            store = Store()
 
             def retry_due_acknowledgements(self):
-                ran.set()
+                acknowledged.set()
+
+            def reverify_funding(self, app, account_id):
+                reverified.set()
 
         application = FastAPI()
         subs.install(application, service=Service(), authenticate_principal=authenticate)
         with TestClient(application):
-            self.assertTrue(ran.wait(5))
+            self.assertTrue(acknowledged.wait(5))
+            self.assertTrue(reverified.wait(5))
 
     def test_subscription_routes_are_proxied_in_both_deployments(self):
         backend = Path(__file__).resolve().parents[1]
@@ -312,6 +346,81 @@ class PostgreSQLTests(unittest.TestCase):
         self.assertIn("package=com.niknolig.app", body["manageUrl"])
         self.assertEqual(("niknolig", self.token, self.user), self.play.calls[0])
         self.assertTrue(self.client.get("/v1/subscriptions/ai", headers=headers("niknolig", self.user)).json()["active"])
+        self.assertEqual("google_play", body["store"])
+
+    def test_store_specific_management_link_is_returned(self):
+        import apple_billing
+
+        apple = FakeVerifier()
+        apple.product_id = PRODUCT
+        self.play.product_id = PRODUCT
+        multi = apple_billing.MultiStoreVerifier(self.play, apple)
+        multi.packages = self.play.packages
+        service = subs.SubscriptionService(self.store, multi, PRODUCT)
+        application = FastAPI()
+        subs.install(application, service=service, authenticate_principal=authenticate)
+        client = TestClient(application)
+
+        for store, token, expected in (
+                ("apple", "apple:2000000123456789", "https://apps.apple.com/account/subscriptions"),
+                ("google_play", "play-" + uuid.uuid4().hex,
+                 f"https://play.google.com/store/account/subscriptions?sku={PRODUCT}&package=com.niknolig.app")):
+            subject = f"{store}-{uuid.uuid4().hex}"
+            response = client.post(
+                "/v1/subscriptions/ai/purchase", headers=headers("niknolig", subject),
+                json={"productId": PRODUCT, "purchaseToken": token})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual((store, expected), (response.json()["store"], response.json()["manageUrl"]))
+
+    def test_apple_purchase_cannot_double_bill_an_account_with_an_active_play_subscription(self):
+        import apple_billing
+
+        class FakeApple(FakeVerifier):
+            product_id = PRODUCT
+
+        apple = FakeApple()
+        self.play.product_id = PRODUCT
+        multi = apple_billing.MultiStoreVerifier(self.play, apple)
+        multi.packages = self.play.packages
+        service = subs.SubscriptionService(self.store, multi, PRODUCT)
+        application = FastAPI()
+        subs.install(application, service=service, authenticate_principal=authenticate)
+        client = TestClient(application)
+        self.assertEqual(200, self.purchase().status_code)
+        response = client.post("/v1/subscriptions/ai/purchase", headers=headers("niknolig", self.user),
+                               json={"productId": PRODUCT, "purchaseToken": "apple:2000000123456789"})
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("apple", apple_billing.PREFIX[:-1])
+        self.assertTrue(apple.calls and apple.calls[0][1].startswith("apple:"))
+
+    def test_monthly_ai_budget_follows_verified_subscriptions(self):
+        import ai_budget
+        import chat_store
+
+        def active():
+            with self.connect() as connection:
+                return connection.execute(
+                    "SELECT count(*) FROM ai_subscriptions WHERE state IN ('active', 'canceled', 'grace') "
+                    "AND expires_at > now()").fetchone()[0]
+
+        policy = ai_budget.BudgetPolicy(approved_cap=10**9, base_allowance=100, revenue_share_percent=100,
+                                        net_subscription=1000)
+        ledger = chat_store.UsageLedger(self.connect, policy)
+        limits = chat_store.ChatLimits(user_daily_cost=10**9, app_daily_cost=10**9, global_daily_cost=10**9,
+                                       global_monthly_cost=10**9)
+        before = 100 + active() * 1000
+        with self.assertRaises(chat_store.LimitReached) as raised:
+            ledger.reserve("niknolig", "b1", chat_store.date(2041, 1, 5), cost=before + 1, limits=limits)
+        self.assertEqual("BUDGET_EXHAUSTED", raised.exception.code)
+        self.assertEqual(200, self.purchase().status_code)
+        after = 100 + active() * 1000
+        self.assertEqual(before + 1000, after)
+        ledger.reserve("niknolig", "b2", chat_store.date(2041, 2, 5), cost=after, limits=limits)
+        with self.assertRaises(chat_store.LimitReached):
+            ledger.reserve("niknolig", "b3", chat_store.date(2041, 2, 6), cost=1, limits=limits)
+        self.expire(state="'revoked'")
+        with self.assertRaises(chat_store.LimitReached):
+            ledger.reserve("niknolig", "b4", chat_store.date(2041, 3, 5), cost=after, limits=limits)
 
     def test_purchase_is_persisted_before_acknowledgement_and_acknowledgement_retries(self):
         self.play.info["acknowledged"] = False
