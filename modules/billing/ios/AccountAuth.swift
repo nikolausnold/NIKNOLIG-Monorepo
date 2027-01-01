@@ -96,6 +96,29 @@ enum AccountLink: Equatable {
     }
 }
 
+/// Redirect target of registration and confirmation e-mails. The account service's default template appends session
+/// tokens to this target, so it must be an HTTPS page on the backend origin and never this app's custom URL scheme.
+enum AccountRedirect {
+    static let confirmationPath = "/account/confirmed"
+
+    static func confirmation(origin: URL?) -> String? {
+        guard let origin, origin.scheme?.lowercased() == "https", let host = origin.host, !host.isEmpty,
+              origin.user == nil, origin.password == nil else { return nil }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = host.lowercased()
+        components.port = origin.port
+        components.path = confirmationPath
+        return components.url?.absoluteString
+    }
+
+    static func isVerifiedHTTPS(_ value: String) -> Bool {
+        guard let url = URL(string: value), url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
+              url.user == nil, url.password == nil, url.path == confirmationPath else { return false }
+        return true
+    }
+}
+
 /// PKCE pair: only the challenge leaves the device with the reset request, the verifier stays in the Keychain.
 struct PKCEPair {
     let verifier: String
@@ -262,13 +285,15 @@ struct AccountAuthClient {
     }
 
     func signUp(email: String, password: String, redirectTo: String) async -> AccountAuthResult {
-        await post("/auth/v1/signup", ["email": email, "password": password], redirectTo: redirectTo,
+        guard AccountRedirect.isVerifiedHTTPS(redirectTo) else { return .notConfigured }
+        return await post("/auth/v1/signup", ["email": email, "password": password], redirectTo: redirectTo,
                    success: .signedUp)
     }
 
     /// The answer never reveals whether the address exists.
     func resendConfirmation(email: String, redirectTo: String) async -> AccountAuthResult {
-        await post("/auth/v1/resend", ["type": "signup", "email": email], redirectTo: redirectTo,
+        guard AccountRedirect.isVerifiedHTTPS(redirectTo) else { return .notConfigured }
+        return await post("/auth/v1/resend", ["type": "signup", "email": email], redirectTo: redirectTo,
                    success: .confirmationResent)
     }
 

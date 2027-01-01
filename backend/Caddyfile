@@ -100,6 +100,24 @@ https://{$BACKEND_HOSTNAME} {
 			}
 		}
 	}
+	# Landing page of the registration e-mail link. The account service may append session tokens to the URL
+	# fragment; the fragment never reaches a server, the script removes it at once and no other content loads.
+	@account_confirmed {
+		method GET
+		path /account/confirmed
+	}
+	handle @account_confirmed {
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'sha256-8A+3er73YJf04rRHGhbZwZQACPiiipi9EPduIeAAIDk='"
+			Referrer-Policy "no-referrer"
+			Content-Type "text/html; charset=utf-8"
+		}
+		respond <<HTML
+			<!doctype html>
+			<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>NIKNOLIG</title><script>history.replaceState(null,"",location.pathname)</script></head>
+			<body><h1>Bestätigung verarbeitet</h1><p>Kehren Sie zur App zurück und melden Sie sich an. Gelingt das nicht, fordern Sie in der App eine neue Bestätigungs-E-Mail an.</p></body></html>
+			HTML 200
+	}
 	handle {
 		respond 404
 	}

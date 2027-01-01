@@ -229,7 +229,7 @@ final class StoreBilling: ObservableObject {
         Task { await self.loadProducts() }
     }
 
-    private var confirmedRedirect: String { "\(linkScheme)://auth/confirmed" }
+    private var confirmedRedirect: String { AccountRedirect.confirmation(origin: api?.origin) ?? "" }
     private var recoveryRedirect: String { "\(linkScheme)://auth/recovery" }
 
     /// Publishes a fresh session after the server rejected neither the token nor this sign-in attempt.
@@ -825,15 +825,21 @@ struct BillingView: View {
             billing.start()
             if billing.signedIn { await billing.refresh() } else { await billing.restoreSession() }
         }
-        .onReceive(inbox.$pending) { url in
-            guard let url else { return }
-            Task { @MainActor in
-                guard inbox.pending == url else { return }
-                inbox.pending = nil
-                await billing.handle(link: url)
-            }
+        .onReceive(inbox.$pending) { _ in
+            Task { @MainActor in await processPendingLink() }
+        }
+        .onChange(of: billing.busy) { busy in
+            if !busy { Task { @MainActor in await processPendingLink() } }
         }
         .disabled(billing.busy)
+    }
+
+    /// The link stays in the inbox while another action runs: its single-use code cannot be requested again.
+    @MainActor
+    private func processPendingLink() async {
+        guard !billing.busy, let url = inbox.pending else { return }
+        inbox.pending = nil
+        await billing.handle(link: url)
     }
 
     private var accountSection: some View {

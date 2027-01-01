@@ -6,10 +6,30 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
-/** Deep links the account service redirects to; the scheme is this app's own application ID, so the two apps never collide. */
+/**
+ * Redirect targets of the account service e-mails. The recovery link carries only a single-use PKCE code that is useless
+ * without this app's verifier. The confirmation link may carry session tokens, so it is an HTTPS page on the backend
+ * host and never a custom URL scheme, which Android does not bind exclusively to one app.
+ */
 internal object AccountRedirects {
+    const val CONFIRMED_PATH = "/account/confirmed"
+
     val recovery: String get() = "${BuildConfig.APPLICATION_ID}://auth/recovery"
-    val confirmed: String get() = "${BuildConfig.APPLICATION_ID}://auth/confirmed"
+    /** Empty when the backend origin is not a valid HTTPS origin, which the account client rejects. */
+    val confirmed: String get() = confirmation(BuildConfig.BACKEND_BASE_URL).orEmpty()
+
+    fun confirmation(backendBaseUrl: String): String? {
+        val uri = runCatching { java.net.URI(backendBaseUrl.trim()) }.getOrNull() ?: return null
+        val host = uri.host
+        if (uri.scheme?.lowercase() != "https" || host.isNullOrEmpty() || uri.rawUserInfo != null) return null
+        return java.net.URI("https", null, host.lowercase(), uri.port, CONFIRMED_PATH, null, null).toString()
+    }
+
+    fun isVerifiedHttps(value: String): Boolean {
+        val uri = runCatching { java.net.URI(value) }.getOrNull() ?: return false
+        return uri.scheme?.lowercase() == "https" && !uri.host.isNullOrEmpty() && uri.rawUserInfo == null &&
+            uri.rawPath == CONFIRMED_PATH
+    }
 }
 
 /** PKCE pair: only the challenge leaves the device with the reset request, the verifier stays app-private. */

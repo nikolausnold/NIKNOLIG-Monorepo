@@ -298,18 +298,32 @@ internal class AccountSignIn(
         tokenRequest("pkce", mapOf("auth_code" to authCode, "code_verifier" to codeVerifier), AccountSignInResult.Failed)
 
     /** Creates the account in this app's Supabase project; the project sends the verification e-mail. */
-    fun signUp(email: String, password: String, redirectTo: String? = null): AccountSignInResult = post(
-        "/auth/v1/signup${redirectQuery(redirectTo)}",
-        mapOf("email" to email, "password" to password),
-        AccountSignInResult.Failed,
-    ) { AccountSignInResult.SignedUp }
+    fun signUp(email: String, password: String, redirectTo: String? = null): AccountSignInResult =
+        if (!isConfirmationRedirect(redirectTo)) {
+            AccountSignInResult.NotConfigured
+        } else {
+            post(
+                "/auth/v1/signup${redirectQuery(redirectTo)}",
+                mapOf("email" to email, "password" to password),
+                AccountSignInResult.Failed,
+            ) { AccountSignInResult.SignedUp }
+        }
+
+    /** Confirmation mails may carry session tokens, so only the verified HTTPS page (or the service default) is allowed. */
+    private fun isConfirmationRedirect(redirectTo: String?): Boolean =
+        redirectTo == null || AccountRedirects.isVerifiedHttps(redirectTo)
 
     /** Asks Supabase to send the verification e-mail again; the answer never reveals whether the address exists. */
-    fun resendConfirmation(email: String, redirectTo: String? = null): AccountSignInResult = post(
-        "/auth/v1/resend${redirectQuery(redirectTo)}",
-        mapOf("type" to "signup", "email" to email),
-        AccountSignInResult.Failed,
-    ) { AccountSignInResult.ConfirmationResent }
+    fun resendConfirmation(email: String, redirectTo: String? = null): AccountSignInResult =
+        if (!isConfirmationRedirect(redirectTo)) {
+            AccountSignInResult.NotConfigured
+        } else {
+            post(
+                "/auth/v1/resend${redirectQuery(redirectTo)}",
+                mapOf("type" to "signup", "email" to email),
+                AccountSignInResult.Failed,
+            ) { AccountSignInResult.ConfirmationResent }
+        }
 
     /** Asks Supabase to send the password-reset e-mail; the answer never reveals whether the address exists. */
     fun recover(email: String, redirectTo: String? = null, codeChallenge: String? = null): AccountSignInResult = post(
