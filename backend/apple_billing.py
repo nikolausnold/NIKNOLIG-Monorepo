@@ -227,6 +227,8 @@ class ApplePurchaseVerifier:
     """One-time Defense purchase (non-consumable) verified with the App Store Server API."""
 
     def __init__(self, client: AppleClient, product_id: str):
+        if not isinstance(product_id, str) or not product_id.strip():
+            raise ValueError("an Apple Defense product is required")
         self.client, self.product_id = client, product_id
         self.product_ids = (product_id,)
 

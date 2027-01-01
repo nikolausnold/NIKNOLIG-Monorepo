@@ -5,6 +5,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 from urllib import error as urlerror
 
 import jwt
@@ -230,6 +231,28 @@ class ConfigurationTests(unittest.TestCase):
                "APPLE_AI_SUBSCRIPTION_PRODUCT_ID": "ai_monthly"}
         env.update(extra)
         return env
+
+    def test_defense_entitlements_require_apple_product_id(self):
+        import tempfile
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        import entitlements as ent
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = {**self.env(directory), "ENTITLEMENTS_ENABLED": "1",
+                   "DEVICE_API_DB_PASSWORD_FILE": "unused", "PGHOST": "localhost",
+                   "PGDATABASE": "test", "DEVICE_API_DB_USER": "test"}
+            with patch("database.read_secret", return_value="password"), \
+                    patch("device_api.principal_authenticator_from_env", return_value=lambda token: None):
+                for value in (None, "", "   ", "defense_full"):
+                    with self.subTest(product_id=value):
+                        config = dict(env)
+                        if value is not None:
+                            config["APPLE_DEFENSE_PRODUCT_ID"] = value
+                        app = FastAPI()
+                        self.assertEqual(value == "defense_full", ent.install_from_environment(app, config))
+                        if value != "defense_full":
+                            self.assertEqual(404, TestClient(app).get("/v1/entitlements/defense").status_code)
 
     def test_apple_only_subscription_service_is_built_and_reports_apple_fields(self):
         import tempfile
