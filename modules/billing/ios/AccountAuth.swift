@@ -26,6 +26,8 @@ enum AccountAuthResult: Equatable {
     case alreadyRegistered
     case passwordChanged
     case samePassword
+    case credentialStorageFailed
+    case requestRejected
     /// The account service refused this app's own configuration (key, project or provider), not the user's input.
     case configRejected
 
@@ -50,6 +52,8 @@ enum AccountAuthResult: Equatable {
         case .passwordChanged: return "Ihr Passwort wurde geändert. Bitte melden Sie sich mit dem neuen Passwort an."
         case .samePassword: return "Das neue Passwort muss sich vom bisherigen unterscheiden."
         case .configRejected: return "Der Kontodienst hat die Konfiguration dieser App abgelehnt. Bitte die App aktualisieren oder den Support kontaktieren."
+        case .credentialStorageFailed: return "Die Sitzung konnte nicht sicher auf diesem Gerät gespeichert werden. Bitte versuchen Sie es erneut."
+        case .requestRejected: return "Die Anfrage wurde abgelehnt. Bitte später erneut versuchen."
         }
     }
 
@@ -139,9 +143,12 @@ struct AccountKeychain {
 
     @discardableResult
     func save(_ account: String, _ value: String) -> Bool {
-        delete(account)
+        let data = Data(value.utf8)
+        let status = SecItemUpdate(query(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
         var request = query(account)
-        request[kSecValueData as String] = Data(value.utf8)
+        request[kSecValueData as String] = data
         request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         return SecItemAdd(request as CFDictionary, nil) == errSecSuccess
     }
@@ -155,6 +162,7 @@ struct AccountKeychain {
 struct AccountCredentialsStore {
     private static let refreshAccount = "refresh_token"
     private static let verifierAccount = "recovery_verifier"
+    private static let stagedVerifierAccount = "recovery_verifier_staged"
     private static let verifierLifetime: TimeInterval = 3_600
     private let keychain: AccountKeychain
 
@@ -163,26 +171,32 @@ struct AccountCredentialsStore {
     }
 
     var refreshToken: String? { keychain.load(Self.refreshAccount) }
-    func saveRefreshToken(_ token: String) { keychain.save(Self.refreshAccount, token) }
+    func saveRefreshToken(_ token: String) -> Bool { keychain.save(Self.refreshAccount, token) }
     func clearRefreshToken() { keychain.delete(Self.refreshAccount) }
 
     func saveVerifier(_ verifier: String, now: Date = Date()) -> Bool {
         keychain.save(Self.verifierAccount, "\(Int(now.timeIntervalSince1970))|\(verifier)")
     }
 
-    func loadVerifier(now: Date = Date()) -> String? {
-        guard let stored = keychain.load(Self.verifierAccount) else { return nil }
+    func stageVerifier(_ verifier: String, now: Date = Date()) -> Bool {
+        keychain.save(Self.stagedVerifierAccount, "\(Int(now.timeIntervalSince1970))|\(verifier)")
+    }
+
+    func loadVerifier(now: Date = Date(), staged: Bool = false) -> String? {
+        let account = staged ? Self.stagedVerifierAccount : Self.verifierAccount
+        guard let stored = keychain.load(account) else { return nil }
         let parts = stored.split(separator: "|", maxSplits: 1)
         guard parts.count == 2, let issued = TimeInterval(parts[0]),
               now.timeIntervalSince1970 - issued >= 0, now.timeIntervalSince1970 - issued <= Self.verifierLifetime
         else {
-            clearVerifier()
+            keychain.delete(account)
             return nil
         }
         return String(parts[1])
     }
 
     func clearVerifier() { keychain.delete(Self.verifierAccount) }
+    func clearStagedVerifier() { keychain.delete(Self.stagedVerifierAccount) }
 }
 
 private final class AccountNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
@@ -237,7 +251,7 @@ struct AccountAuthClient {
 
     /// A rejected refresh token maps to `invalidCredentials`; only real transport loss is retryable.
     func refresh(_ refreshToken: String) async -> AccountAuthResult {
-        await token("refresh_token", ["refresh_token": refreshToken], rejection: .invalidCredentials, credentialsAnswer: true)
+        await token("refresh_token", ["refresh_token": refreshToken], rejection: .failed, credentialsAnswer: true)
     }
 
     /// Redeems the PKCE code from a recovery link; the verifier proves that this app instance asked for it.
@@ -260,7 +274,7 @@ struct AccountAuthClient {
     func recover(email: String, redirectTo: String, challenge: String) async -> AccountAuthResult {
         await post("/auth/v1/recover",
                    ["email": email, "code_challenge": challenge, "code_challenge_method": "s256"],
-                   redirectTo: redirectTo, success: .recoverySent)
+                   redirectTo: redirectTo, success: .recoverySent, rejection: .requestRejected)
     }
 
     func changePassword(accessToken: String, newPassword: String) async -> AccountAuthResult {
@@ -294,14 +308,14 @@ struct AccountAuthClient {
 
     private func post(_ path: String, _ body: [String: String], redirectTo: String? = nil,
                       query: [URLQueryItem] = [], method: String = "POST", bearer: String? = nil,
-                      success: AccountAuthResult) async -> AccountAuthResult {
+                      success: AccountAuthResult, rejection: AccountAuthResult = .failed) async -> AccountAuthResult {
         guard isConfigured else { return .notConfigured }
         var items = query
         if let redirectTo { items.append(URLQueryItem(name: "redirect_to", value: redirectTo)) }
         guard let request = makeRequest(path, query: items, method: method, body: body, bearer: bearer) else {
             return .failed
         }
-        return await perform(request, rejection: .failed, credentialsAnswer: false) { _ in success }
+        return await perform(request, rejection: rejection, credentialsAnswer: false) { _ in success }
     }
 
     private func token(_ grant: String, _ body: [String: String], rejection: AccountAuthResult,

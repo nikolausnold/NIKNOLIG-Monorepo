@@ -159,6 +159,14 @@ final class StoreBilling: ObservableObject {
     private var updates: Task<Void, Never>?
     private var purchaseAccountToken: String?
     private var sessionGeneration = 0
+    private var renewal: (token: String, generation: Int, task: Task<AccountAuthResult, Never>)?
+
+    private enum RenewalResult {
+        case renewed
+        case rejected
+        case failed(String)
+        case superseded
+    }
 
     deinit {
         updates?.cancel()
@@ -227,7 +235,14 @@ final class StoreBilling: ObservableObject {
     /// Publishes a fresh session after the server rejected neither the token nor this sign-in attempt.
     private func establish(_ access: String, refresh: String?, generation: Int) async {
         guard sessionGeneration == generation else { return }
-        if let refresh { credentials.saveRefreshToken(refresh) } else { credentials.clearRefreshToken() }
+        if let refresh {
+            guard credentials.saveRefreshToken(refresh) else {
+                notice = AccountAuthResult.credentialStorageFailed.message
+                return
+            }
+        } else {
+            credentials.clearRefreshToken()
+        }
         accessToken = access
         notice = nil
         await refreshStatus(token: access, generation: generation)
@@ -283,11 +298,23 @@ final class StoreBilling: ObservableObject {
         info = nil
         guard !email.trimmingCharacters(in: .whitespaces).isEmpty else { notice = AccountAuthResult.invalidEmail.message; return }
         guard let pair = PKCEPair.create() else { notice = AccountAuthResult.failed.message; return }
-        guard credentials.saveVerifier(pair.verifier) else { notice = AccountAuthResult.failed.message; return }
+        guard !busy, credentials.stageVerifier(pair.verifier) else { notice = AccountAuthResult.failed.message; return }
         busy = true
         defer { busy = false }
         let result = await auth.recover(
             email: email.trimmingCharacters(in: .whitespaces), redirectTo: recoveryRedirect, challenge: pair.challenge)
+        if credentials.loadVerifier(staged: true) == pair.verifier {
+            if result == .recoverySent {
+                if credentials.saveVerifier(pair.verifier) {
+                    credentials.clearStagedVerifier()
+                } else {
+                    notice = AccountAuthResult.credentialStorageFailed.message
+                    return
+                }
+            } else if [.invalidEmail, .rateLimited, .notConfigured, .configRejected, .requestRejected].contains(result) {
+                credentials.clearStagedVerifier()
+            }
+        }
         report(result)
     }
 
@@ -315,6 +342,10 @@ final class StoreBilling: ObservableObject {
         case .invalid:
             notice = "Der Link ist ungültig. Bitte fordern Sie einen neuen an."
         case .recovery(let code):
+            guard credentials.loadVerifier(staged: true) == nil else {
+                notice = "Die letzte Anfrage ist noch nicht bestätigt. Bitte warten Sie oder fordern Sie einen neuen Link an."
+                return true
+            }
             guard let verifier = credentials.loadVerifier() else {
                 notice = "Dieser Link passt nicht zu einer Anfrage auf diesem Gerät. Bitte fordern Sie das Zurücksetzen in dieser App an."
                 return true
@@ -375,15 +406,53 @@ final class StoreBilling: ObservableObject {
         }
     }
 
-    /// Renews an expired access token with the stored refresh token; false means the user must sign in again.
-    private func renewSession(expired token: String) async -> Bool {
-        guard accessToken == token, let stored = credentials.refreshToken else { return false }
+    private func renewSession(expired token: String, generation: Int) async -> RenewalResult {
+        guard sessionGeneration == generation else { return .superseded }
+        guard accessToken == token else { return accessToken == nil ? .superseded : .renewed }
+        guard let stored = credentials.refreshToken else { return .rejected }
+        let task: Task<AccountAuthResult, Never>
+        if let renewal, renewal.token == token, renewal.generation == generation {
+            task = renewal.task
+        } else {
+            let auth = self.auth
+            task = Task { await auth.refresh(stored) }
+            renewal = (token, generation, task)
+        }
+        let result = await task.value
+        guard sessionGeneration == generation else { return .superseded }
+        guard accessToken == token else { return accessToken == nil ? .superseded : .renewed }
+        guard credentials.refreshToken == stored else { return .superseded }
+        if renewal?.token == token && renewal?.generation == generation { renewal = nil }
+        switch result {
+        case .success(let access, let refresh):
+            guard credentials.saveRefreshToken(refresh ?? stored) else {
+                return .failed(AccountAuthResult.credentialStorageFailed.message)
+            }
+            accessToken = access
+            return .renewed
+        case .invalidCredentials:
+            return .rejected
+        default:
+            return .failed(result.message)
+        }
+    }
+
+    func chatRenewal() -> (String) async -> String? {
         let generation = sessionGeneration
-        guard case .success(let access, let refresh) = await auth.refresh(stored),
-              isCurrentSession(token, generation: generation) else { return false }
-        credentials.saveRefreshToken(refresh ?? stored)
-        accessToken = access
-        return true
+        return { [weak self] token in
+            guard let self else { return nil }
+            switch await self.renewSession(expired: token, generation: generation) {
+            case .renewed:
+                return self.sessionGeneration == generation ? self.accessToken : nil
+            case .rejected:
+                if self.isCurrentSession(token, generation: generation) { self.signOut() }
+            case .failed(let message):
+                if self.isCurrentSession(token, generation: generation) { self.notice = message }
+            case .superseded:
+                break
+            }
+            return nil
+        }
     }
 
     func signOut() {
@@ -444,13 +513,23 @@ final class StoreBilling: ObservableObject {
             guard isCurrentSession(token, generation: generation) else { return }
             usage = updatedUsage
         } catch let failure as BillingFailure {
-            guard isCurrentSession(token, generation: generation) else { return }
+            guard sessionGeneration == generation else { return }
             if failure == .unauthorized {
-                if renewing, await renewSession(expired: token) {
-                    await refresh(renewing: false)
-                    return
+                if renewing {
+                    switch await renewSession(expired: token, generation: generation) {
+                    case .renewed:
+                        await refresh(renewing: false)
+                    case .rejected:
+                        if isCurrentSession(token, generation: generation) { signOut(); notice = failure.message }
+                    case .failed(let message):
+                        if isCurrentSession(token, generation: generation) { notice = message }
+                    case .superseded:
+                        break
+                    }
+                } else if isCurrentSession(token, generation: generation) {
+                    if isCurrentSession(token, generation: generation) { notice = failure.message }
                 }
-                signOut()
+                return
             }
             notice = failure.message
         } catch {
@@ -503,7 +582,7 @@ final class StoreBilling: ObservableObject {
         busy = true
         defer { busy = false }
         guard await checkPurchaseEligibility(product.id, token: sessionToken, generation: generation) else { return }
-        guard isCurrentSession(sessionToken, generation: generation) else { return }
+        guard sessionGeneration == generation, accessToken != nil else { return }
         guard let token = accountToken(for: product.id) else {
             notice = BillingFailure.unavailable.message
             await refresh()
@@ -529,7 +608,7 @@ final class StoreBilling: ObservableObject {
         }
     }
 
-    private func checkPurchaseEligibility(_ productID: String, token: String, generation: Int) async -> Bool {
+    private func checkPurchaseEligibility(_ productID: String, token: String, generation: Int, renewing: Bool = true) async -> Bool {
         guard let api = api else {
             notice = BillingFailure.notConfigured.message
             return false
@@ -569,8 +648,22 @@ final class StoreBilling: ObservableObject {
             }
             return true
         } catch let failure as BillingFailure {
+            guard sessionGeneration == generation else { return false }
+            if failure == .unauthorized, renewing {
+                switch await renewSession(expired: token, generation: generation) {
+                case .renewed:
+                    guard let current = accessToken, sessionGeneration == generation else { return false }
+                    return await checkPurchaseEligibility(productID, token: current, generation: generation, renewing: false)
+                case .rejected:
+                    if isCurrentSession(token, generation: generation) { signOut(); notice = failure.message }
+                case .failed(let message):
+                    if isCurrentSession(token, generation: generation) { notice = message }
+                case .superseded:
+                    break
+                }
+                return false
+            }
             guard isCurrentSession(token, generation: generation) else { return false }
-            if failure == .unauthorized { signOut() }
             notice = failure.message
             return false
         } catch {
@@ -708,8 +801,11 @@ struct BillingView: View {
         }
         .onReceive(inbox.$pending) { url in
             guard let url else { return }
-            inbox.pending = nil
-            Task { await billing.handle(link: url) }
+            Task { @MainActor in
+                guard inbox.pending == url else { return }
+                inbox.pending = nil
+                await billing.handle(link: url)
+            }
         }
         .disabled(billing.busy)
     }
@@ -846,7 +942,7 @@ struct BillingView: View {
             }
             if let origin = billing.backendOrigin, let token = billing.accessToken {
                 NavigationLink("KI-Assistent öffnen") {
-                    AIChatView(origin: origin, token: token, onUnauthorized: { billing.signOut() })
+                    AIChatView(origin: origin, token: token, onUnauthorized: billing.chatRenewal())
                 }
             }
             if let manage = billing.subscription?.manageUrl, let url = URL(string: manage) {

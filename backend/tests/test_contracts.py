@@ -625,12 +625,32 @@ class IosAccountFlowTests(unittest.TestCase):
         billing = (root / "modules/billing/ios/StoreBilling.swift").read_text(encoding="utf-8")
         self.assertIn("func saveVerifier(_ verifier: String, now: Date = Date()) -> Bool", auth)
         request = billing.split("func requestPasswordReset(", 1)[1].split("private func report(", 1)[0]
-        self.assertLess(request.index("guard credentials.saveVerifier"), request.index("await auth.recover"))
+        self.assertLess(request.index("credentials.stageVerifier"), request.index("await auth.recover"))
+        self.assertGreater(request.index("credentials.saveVerifier"), request.index("await auth.recover"))
+        self.assertIn(".requestRejected", request)
         handler = billing.split("func handle(link url: URL)", 1)[1].split("func completePasswordReset", 1)[0]
         self.assertEqual(1, handler.count("credentials.clearVerifier()"))
         self.assertIn("if credentials.loadVerifier() == verifier { credentials.clearVerifier() }", handler)
         section = billing.split("private var accountSection:", 1)[1].split("private func switchMode", 1)[0]
         self.assertLess(section.index("if billing.recoveryPending"), section.index("else if billing.signedIn"))
+
+    def test_account_credentials_and_session_retry_wiring(self):
+        root = BACKEND.parent
+        auth = (root / "modules/billing/ios/AccountAuth.swift").read_text(encoding="utf-8")
+        billing = (root / "modules/billing/ios/StoreBilling.swift").read_text(encoding="utf-8")
+        chat = (root / "modules/billing/ios/AIChat.swift").read_text(encoding="utf-8")
+        save = auth.split("func save(_ account:", 1)[1].split("func delete(", 1)[0]
+        self.assertLess(save.index("SecItemUpdate"), save.index("SecItemAdd"))
+        self.assertIn("errSecItemNotFound", save)
+        self.assertNotIn("delete(account)", save)
+        renewal = billing.split("private func renewSession(", 1)[1].split("func chatRenewal()", 1)[0]
+        self.assertIn("task = renewal.task", renewal)
+        self.assertIn("credentials.refreshToken == stored", renewal)
+        self.assertIn("case .invalidCredentials:", renewal)
+        self.assertIn("credentialStorageFailed", renewal)
+        self.assertIn("renewing: false", billing.split("private func checkPurchaseEligibility", 1)[1])
+        self.assertIn("return try await operation(renewed)", chat)
+        self.assertNotIn("if failure == .unauthorized { onUnauthorized() }", chat)
 
 
 class ContainerImageTests(unittest.TestCase):
