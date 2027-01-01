@@ -70,6 +70,10 @@ private struct DefenseHomeView: View {
             }
         }
         .tint(Color(red: 0.66, green: 0.87, blue: 0.24))
+        .onOpenURL { url in
+            AccountLinkInbox.shared.pending = url
+            if path.last != .billing { path.append(.billing) }
+        }
     }
 }
 

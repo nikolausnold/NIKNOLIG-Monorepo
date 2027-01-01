@@ -145,11 +145,15 @@ final class StoreBilling: ObservableObject {
     @Published private(set) var usage: AIUsage?
     @Published private(set) var products: [String: Product] = [:]
     @Published private(set) var busy = false
+    @Published private(set) var recoveryPending = false
     @Published var notice: String?
+    @Published var info: String?
 
     private let api: BillingAPI?
-    private let authOrigin: URL?
-    private let authKey: String
+    private let auth: AccountAuthClient
+    private let credentials: AccountCredentialsStore
+    private let linkScheme: String
+    private var recoveryToken: String?
     private let defenseProductID: String
     private let subscriptionProductID: String
     private var updates: Task<Void, Never>?
@@ -170,13 +174,15 @@ final class StoreBilling: ObservableObject {
             return url
         }
         api = https(setting("BackendBaseURL")).map { BillingAPI(origin: $0) }
-        authOrigin = https(setting("AccountAuthURL"))
-        authKey = setting("AccountAuthKey")
+        auth = AccountAuthClient(origin: https(setting("AccountAuthURL")), publicKey: setting("AccountAuthKey"))
+        let scheme = Bundle.main.bundleIdentifier ?? ""
+        linkScheme = scheme
+        credentials = AccountCredentialsStore(bundleIdentifier: scheme)
         defenseProductID = setting("DefensePurchaseProductID")
         subscriptionProductID = setting("AISubscriptionProductID")
     }
 
-    var isConfigured: Bool { api != nil && authOrigin != nil && !authKey.isEmpty }
+    var isConfigured: Bool { api != nil && auth.isConfigured && !linkScheme.isEmpty }
     var signedIn: Bool { accessToken != nil }
     var defenseProduct: Product? { products[defenseProductID] }
     var backendOrigin: URL? { api?.origin }
@@ -215,54 +221,181 @@ final class StoreBilling: ObservableObject {
         Task { await self.loadProducts() }
     }
 
+    private var confirmedRedirect: String { "\(linkScheme)://auth/confirmed" }
+    private var recoveryRedirect: String { "\(linkScheme)://auth/recovery" }
+
+    /// Publishes a fresh session after the server rejected neither the token nor this sign-in attempt.
+    private func establish(_ access: String, refresh: String?, generation: Int) async {
+        guard sessionGeneration == generation else { return }
+        if let refresh { credentials.saveRefreshToken(refresh) } else { credentials.clearRefreshToken() }
+        accessToken = access
+        notice = nil
+        await refreshStatus(token: access, generation: generation)
+    }
+
+    private func refreshStatus(token: String, generation: Int) async {
+        await refresh()
+        guard isCurrentSession(token, generation: generation) else { return }
+        await replayUnfinishedTransactions()
+    }
+
     func signIn(email: String, password: String) async {
-        guard let origin = authOrigin, !authKey.isEmpty else { notice = BillingFailure.notConfigured.message; return }
+        guard auth.isConfigured else { notice = BillingFailure.notConfigured.message; return }
         sessionGeneration += 1
         let generation = sessionGeneration
         accessToken = nil
         clearSessionState()
+        info = nil
         busy = true
         defer { busy = false }
-        let base = origin.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: base + "/auth/v1/token?grant_type=password") else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue(authKey, forHTTPHeaderField: "apikey")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["email": email, "password": password])
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 10
-        configuration.httpCookieStorage = nil
-        do {
-            let session = URLSession(
-                configuration: configuration,
-                delegate: NoRedirectDelegate(),
-                delegateQueue: nil)
-            let (data, response) = try await session.data(for: request)
-            guard sessionGeneration == generation else { return }
-            guard let http = response as? HTTPURLResponse else { throw BillingFailure.invalid }
-            if http.statusCode == 200,
-               let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let token = object["access_token"] as? String, !token.isEmpty {
-                accessToken = token
-                notice = nil
-                await refresh()
-                guard isCurrentSession(token, generation: generation) else { return }
-                await replayUnfinishedTransactions()
-            } else if [400, 401, 403, 422].contains(http.statusCode) {
-                notice = "E-Mail oder Passwort ist nicht korrekt."
-            } else {
-                notice = BillingFailure.unavailable.message
-            }
-        } catch {
-            if sessionGeneration == generation { notice = BillingFailure.unavailable.message }
+        let result = await auth.signIn(email: email.trimmingCharacters(in: .whitespaces), password: password)
+        guard sessionGeneration == generation else { return }
+        if case .success(let access, let refresh) = result {
+            await establish(access, refresh: refresh, generation: generation)
+        } else {
+            notice = result.message
         }
+    }
+
+    func signUp(email: String, password: String, confirmation: String) async {
+        info = nil
+        if let problem = AccountAuthClient.inputError(email: email, password: password, confirmation: confirmation) {
+            notice = problem
+            return
+        }
+        busy = true
+        defer { busy = false }
+        let result = await auth.signUp(
+            email: email.trimmingCharacters(in: .whitespaces), password: password, redirectTo: confirmedRedirect)
+        report(result)
+    }
+
+    func resendConfirmation(email: String) async {
+        info = nil
+        guard !email.trimmingCharacters(in: .whitespaces).isEmpty else { notice = AccountAuthResult.invalidEmail.message; return }
+        busy = true
+        defer { busy = false }
+        report(await auth.resendConfirmation(
+            email: email.trimmingCharacters(in: .whitespaces), redirectTo: confirmedRedirect))
+    }
+
+    func requestPasswordReset(email: String) async {
+        info = nil
+        guard !email.trimmingCharacters(in: .whitespaces).isEmpty else { notice = AccountAuthResult.invalidEmail.message; return }
+        guard let pair = PKCEPair.create() else { notice = AccountAuthResult.failed.message; return }
+        busy = true
+        defer { busy = false }
+        let result = await auth.recover(
+            email: email.trimmingCharacters(in: .whitespaces), redirectTo: recoveryRedirect, challenge: pair.challenge)
+        if result == .recoverySent { credentials.saveVerifier(pair.verifier) }
+        report(result)
+    }
+
+    private func report(_ result: AccountAuthResult) {
+        switch result {
+        case .signedUp, .confirmationResent, .recoverySent:
+            notice = nil
+            info = result.message
+        default:
+            notice = result.message
+        }
+    }
+
+    /// Handles the redirect of the confirmation or recovery e-mail; returns false for links that are not ours.
+    @discardableResult
+    func handle(link url: URL) async -> Bool {
+        guard let link = AccountLink.parse(url, scheme: linkScheme) else { return false }
+        notice = nil
+        info = nil
+        switch link {
+        case .confirmed:
+            info = "Ihre E-Mail-Adresse ist bestätigt. Sie können sich jetzt anmelden."
+        case .expired:
+            credentials.clearVerifier()
+            notice = "Der Link ist abgelaufen oder wurde bereits verwendet. Bitte fordern Sie einen neuen an."
+        case .invalid:
+            notice = "Der Link ist ungültig. Bitte fordern Sie einen neuen an."
+        case .recovery(let code):
+            guard let verifier = credentials.loadVerifier() else {
+                notice = "Dieser Link passt nicht zu einer Anfrage auf diesem Gerät. Bitte fordern Sie das Zurücksetzen in dieser App an."
+                return true
+            }
+            busy = true
+            defer { busy = false }
+            let result = await auth.exchange(code: code, verifier: verifier)
+            if case .success(let access, _) = result {
+                credentials.clearVerifier()
+                recoveryToken = access
+                recoveryPending = true
+                info = "Bitte wählen Sie ein neues Passwort."
+            } else {
+                // The code is single-use; only a transport problem leaves the verifier for another attempt.
+                if !result.isRetryable { credentials.clearVerifier() }
+                notice = result.isRetryable || result == .notConfigured || result == .configRejected
+                    ? result.message : "Der Link ist abgelaufen oder ungültig. Bitte fordern Sie einen neuen an."
+            }
+        }
+        return true
+    }
+
+    func completePasswordReset(password: String, confirmation: String) async {
+        guard let token = recoveryToken else { recoveryPending = false; return }
+        if password.count < AccountAuthClient.minimumPasswordLength { notice = AccountAuthResult.weakPassword.message; return }
+        if password != confirmation { notice = "Die Passwörter stimmen nicht überein."; return }
+        busy = true
+        defer { busy = false }
+        let result = await auth.changePassword(accessToken: token, newPassword: password)
+        if result == .passwordChanged {
+            recoveryToken = nil
+            recoveryPending = false
+            await auth.signOut(accessToken: token)
+            notice = nil
+            info = result.message
+        } else {
+            notice = result.message
+        }
+    }
+
+    func cancelPasswordReset() {
+        let token = recoveryToken
+        recoveryToken = nil
+        recoveryPending = false
+        if let token { Task { await auth.signOut(accessToken: token) } }
+    }
+
+    /// Restores the stored session after a restart; a rejected refresh token ends it, transport failures keep it.
+    func restoreSession() async {
+        guard accessToken == nil, !recoveryPending, let stored = credentials.refreshToken else { return }
+        sessionGeneration += 1
+        let generation = sessionGeneration
+        switch await auth.refresh(stored) {
+        case .success(let access, let refresh):
+            await establish(access, refresh: refresh ?? stored, generation: generation)
+        case .invalidCredentials:
+            if sessionGeneration == generation { credentials.clearRefreshToken() }
+        default:
+            break
+        }
+    }
+
+    /// Renews an expired access token with the stored refresh token; false means the user must sign in again.
+    private func renewSession(expired token: String) async -> Bool {
+        guard accessToken == token, let stored = credentials.refreshToken else { return false }
+        let generation = sessionGeneration
+        guard case .success(let access, let refresh) = await auth.refresh(stored),
+              isCurrentSession(token, generation: generation) else { return false }
+        credentials.saveRefreshToken(refresh ?? stored)
+        accessToken = access
+        return true
     }
 
     func signOut() {
         sessionGeneration += 1
+        let token = accessToken
         accessToken = nil
+        credentials.clearRefreshToken()
         clearSessionState()
+        if let token { Task { await auth.signOut(accessToken: token) } }
     }
 
     private func clearSessionState() {
@@ -288,7 +421,7 @@ final class StoreBilling: ObservableObject {
         }
     }
 
-    func refresh() async {
+    func refresh(renewing: Bool = true) async {
         guard let api = api, let token = accessToken else { return }
         let generation = sessionGeneration
         if app == .defense { entitlementStatusKnown = false }
@@ -315,7 +448,13 @@ final class StoreBilling: ObservableObject {
             usage = updatedUsage
         } catch let failure as BillingFailure {
             guard isCurrentSession(token, generation: generation) else { return }
-            if failure == .unauthorized { signOut() }
+            if failure == .unauthorized {
+                if renewing, await renewSession(expired: token) {
+                    await refresh(renewing: false)
+                    return
+                }
+                signOut()
+            }
             notice = failure.message
         } catch {
             if isCurrentSession(token, generation: generation) {
@@ -525,10 +664,26 @@ final class StoreBilling: ObservableObject {
     }
 }
 
+/// Carries confirmation and recovery links from the app's URL handler to the billing screen.
+@MainActor
+final class AccountLinkInbox: ObservableObject {
+    static let shared = AccountLinkInbox()
+    @Published var pending: URL?
+}
+
+private enum AccountMode {
+    case signIn
+    case register
+    case reset
+}
+
 struct BillingView: View {
     @StateObject private var billing: StoreBilling
+    @ObservedObject private var inbox = AccountLinkInbox.shared
+    @State private var mode = AccountMode.signIn
     @State private var email = ""
     @State private var password = ""
+    @State private var confirmation = ""
 
     init(app: BillingApp) {
         _billing = StateObject(wrappedValue: StoreBilling(app: app))
@@ -542,6 +697,9 @@ struct BillingView: View {
                 aiSection
                 legalSection
             }
+            if let info = billing.info {
+                Section { Text(info) }
+            }
             if let notice = billing.notice {
                 Section { Text(notice).foregroundStyle(.red) }
             }
@@ -549,7 +707,12 @@ struct BillingView: View {
         .navigationTitle("Zahlungen")
         .task {
             billing.start()
-            await billing.refresh()
+            if billing.signedIn { await billing.refresh() } else { await billing.restoreSession() }
+        }
+        .onReceive(inbox.$pending) { url in
+            guard let url else { return }
+            inbox.pending = nil
+            Task { await billing.handle(link: url) }
         }
         .disabled(billing.busy)
     }
@@ -558,24 +721,81 @@ struct BillingView: View {
         Section("Konto") {
             if billing.signedIn {
                 Button("Abmelden") { billing.signOut() }
+            } else if billing.recoveryPending {
+                Text("Neues Passwort festlegen (mindestens \(AccountAuthClient.minimumPasswordLength) Zeichen).")
+                SecureField("Neues Passwort", text: $password).textContentType(.newPassword)
+                SecureField("Neues Passwort wiederholen", text: $confirmation).textContentType(.newPassword)
+                Button("Passwort speichern") {
+                    let secret = password, repeated = confirmation
+                    password = ""
+                    confirmation = ""
+                    Task { await billing.completePasswordReset(password: secret, confirmation: repeated) }
+                }
+                .disabled(password.isEmpty || confirmation.isEmpty)
+                Button("Abbrechen") {
+                    password = ""
+                    confirmation = ""
+                    billing.cancelPasswordReset()
+                }
             } else if billing.isConfigured {
-                Text("Käufe werden an Ihr NIKNOLIG-Konto gebunden. Bitte melden Sie sich an.")
+                Text("Käufe werden an Ihr NIKNOLIG-Konto gebunden. Bitte melden Sie sich an oder registrieren Sie sich; NIKNOLIG ist kostenlos.")
                 TextField("E-Mail", text: $email)
                     .textContentType(.username)
+                    .keyboardType(.emailAddress)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                SecureField("Passwort", text: $password)
-                    .textContentType(.password)
-                Button("Anmelden") {
-                    let mail = email, secret = password
-                    password = ""
-                    Task { await billing.signIn(email: mail, password: secret) }
+                switch mode {
+                case .signIn:
+                    SecureField("Passwort", text: $password).textContentType(.password)
+                    Button("Anmelden") {
+                        let mail = email, secret = password
+                        password = ""
+                        Task { await billing.signIn(email: mail, password: secret) }
+                    }
+                    .disabled(email.isEmpty || password.isEmpty)
+                    Button("Konto erstellen") { switchMode(.register) }
+                    Button("Passwort vergessen?") { switchMode(.reset) }
+                    Button("Bestätigungs-E-Mail erneut senden") {
+                        let mail = email
+                        Task { await billing.resendConfirmation(email: mail) }
+                    }
+                    .disabled(email.isEmpty)
+                case .register:
+                    SecureField("Passwort (mindestens \(AccountAuthClient.minimumPasswordLength) Zeichen)", text: $password)
+                        .textContentType(.newPassword)
+                    SecureField("Passwort wiederholen", text: $confirmation).textContentType(.newPassword)
+                    Text("Mit der Registrierung erhalten Sie eine E-Mail zur Bestätigung Ihrer Adresse. Erst danach ist die Anmeldung möglich.")
+                        .foregroundStyle(.secondary)
+                    Button("Registrieren") {
+                        let mail = email, secret = password, repeated = confirmation
+                        password = ""
+                        confirmation = ""
+                        Task { await billing.signUp(email: mail, password: secret, confirmation: repeated) }
+                    }
+                    .disabled(email.isEmpty || password.isEmpty || confirmation.isEmpty)
+                    Button("Ich habe bereits ein Konto") { switchMode(.signIn) }
+                case .reset:
+                    Text("Wir senden Ihnen einen Link zum Zurücksetzen des Passworts. Öffnen Sie ihn auf diesem Gerät.")
+                        .foregroundStyle(.secondary)
+                    Button("Link zum Zurücksetzen senden") {
+                        let mail = email
+                        Task { await billing.requestPasswordReset(email: mail) }
+                    }
+                    .disabled(email.isEmpty)
+                    Button("Zurück zur Anmeldung") { switchMode(.signIn) }
                 }
-                .disabled(email.isEmpty || password.isEmpty)
             } else {
                 Text(BillingFailure.notConfigured.message)
             }
         }
+    }
+
+    private func switchMode(_ newMode: AccountMode) {
+        password = ""
+        confirmation = ""
+        billing.notice = nil
+        billing.info = nil
+        mode = newMode
     }
 
     private var defenseSection: some View {

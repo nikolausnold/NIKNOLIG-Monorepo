@@ -596,6 +596,27 @@ class BackendContractTests(unittest.TestCase):
                     self.assertFalse(validator.is_valid(invalid))
 
 
+class IosAccountFlowTests(unittest.TestCase):
+    def test_both_ios_targets_compile_account_flows_and_register_own_link_scheme(self):
+        root = BACKEND.parent
+        project = (root / "apps/ios/NIKNOLIG.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+        self.assertEqual(1, project.count("AccountAuth.swift */ = {isa = PBXFileReference"))
+        self.assertEqual(4, len(re.findall(r"AccountAuth\.swift in (?:NIKNOLIG|Defense) Sources", project)))
+        self.assertEqual(4, project.count('INFOPLIST_FILE = "AccountLinks-Info.plist"'))
+        plist = (root / "apps/ios/AccountLinks-Info.plist").read_text(encoding="utf-8")
+        self.assertIn("<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>", plist)
+        auth = (root / "modules/billing/ios/AccountAuth.swift").read_text(encoding="utf-8")
+        for endpoint in ("/auth/v1/signup", "/auth/v1/resend", "/auth/v1/recover", "/auth/v1/user", "/auth/v1/logout"):
+            self.assertIn(endpoint, auth)
+        self.assertIn('"code_challenge_method": "s256"', auth)
+        billing = (root / "modules/billing/ios/StoreBilling.swift").read_text(encoding="utf-8")
+        for call in ("func signUp(", "func resendConfirmation(", "func requestPasswordReset(",
+                     "func completePasswordReset(", "func restoreSession("):
+            self.assertIn(call, billing)
+        for filename in ("NIKNOLIGApp.swift", "NIKNOLIGDefenseApp.swift"):
+            self.assertIn(".onOpenURL", (root / "apps/ios" / filename).read_text(encoding="utf-8"))
+
+
 class ContainerImageTests(unittest.TestCase):
     def test_image_contains_every_local_module_the_asgi_app_imports(self):
         import ast
