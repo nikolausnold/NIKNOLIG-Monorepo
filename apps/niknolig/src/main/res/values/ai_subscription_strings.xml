@@ -35,4 +35,7 @@
     <string name="ai_subscription_error_manage">Google Play konnte nicht geöffnet werden. Öffne Google Play &gt; Zahlungen &amp; Abos &gt; Abos.</string>
     <string name="chat_plan_basic">Basisversion</string>
     <string name="chat_plan_extended">Erweiterte KI</string>
+    <string name="ai_subscription_manage_apple">Apple-Abo in den Apple-Einstellungen verwalten oder kündigen</string>
+    <string name="ai_subscription_status_on_hold_apple">Die Zahlung für dein Apple-Abo ist fehlgeschlagen. Bitte aktualisiere deine Zahlungsmethode in deiner Apple-ID. Bis dahin gilt die Basisversion.</string>
+    <string name="ai_subscription_message_apple">Dein Abo läuft über Apple (App Store). Verwalten und kündigen kannst du es auch auf Android über dein Apple-Konto im Browser; ein zweites Abo über Google Play ist erst nach Ablauf möglich.</string>
 </resources>

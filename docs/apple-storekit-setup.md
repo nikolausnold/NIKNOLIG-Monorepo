@@ -2,8 +2,12 @@
 
 Der Code liegt in iOS `modules/billing/ios/StoreBilling.swift` und Backend `backend/apple_billing.py`. Folgende
 Schritte sind außerhalb des Repositorys nötig und **nicht** automatisiert; ohne sie ist Apple-Billing nicht aktiv.
-Neue KI-Abos sind in beiden iOS-Apps deaktiviert, bis eine authentifizierte erweiterte KI verfügbar ist;
-bestehende Abos können weiterhin angezeigt, verwaltet und wiederhergestellt werden.
+Das KI-Abo (4,99 € pro Monat) kann in beiden iOS-Apps abgeschlossen werden, sobald der Server Apple-Käufe prüfen kann
+(`/v1/subscriptions/ai` meldet Produkt und `appAccountToken`); die App bietet nur ein Produkt mit genau diesem
+Preis und Zeitraum an und beendet die StoreKit-Transaktion erst nach serverseitiger Bestätigung. Die
+authentifizierte KI (`modules/billing/ios/AIChat.swift`) nutzt `/v1/chat/*` mit dem Konto-Token; Plan, Limits und
+Budget entscheidet ausschließlich der Server. Apple-Abos lassen sich auch unter Android über den Apple-Konto-Link
+verwalten; solange ein Apple-Abo Zugang gewähren kann, wird kein zweites über Google Play angeboten (Server: 409).
 
 ## App Store Connect
 

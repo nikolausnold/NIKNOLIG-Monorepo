@@ -18,7 +18,11 @@ gehören (409 bei Konflikt). Es gibt keine simulierten Zahlungen.
 
 - Google Play: Play Store → Zahlungen & Abos → Abos.
 - Apple: Einstellungen → Apple-ID → Abonnements (Link in der App: https://apps.apple.com/account/subscriptions).
-- Der Zugang bleibt bis zum Ende der bezahlten Laufzeit; Erstattungen entzieht der Server beim nächsten Abgleich.
+- Apple-Abos lassen sich auch unter Android über diesen Link verwalten; Google-Abos nur im Play Store.
+- Der Zugang bleibt bis zum Ende der bezahlten Laufzeit; Erstattungen, Kündigungen und Ablauf verarbeitet der Server
+  automatisch (stündlicher Abgleich je Abo, Google-`voidedpurchases` alle 30 Minuten, Apple-Transaktionshistorie).
+- Bezahlte KI wird nur freigeschaltet, wenn die Kaufverifizierung konfiguriert ist und den Kauf bestätigt hat;
+  ohne Verifizierung gilt immer die kostenlose Basis-KI.
 
 ## Anzeige in der App
 
@@ -29,7 +33,9 @@ Zahlungsstatus, Restzeit, KI-Verbrauch (Aufrufe/Kostenanteil/Reset) und Preise z
 
 Siehe `docs/openai-ai-deployment.md`: Standard 10 USD/Monat; Erhöhung nur mit identischer
 `AI_BUDGET_APPROVED_MICRO_USD`; optional einnahmenbasiertes Budget (`AI_DYNAMIC_BUDGET=1`). Die Reservierung
-erfolgt atomar in der Datenbank, Überschreitungen werden mit `429 BUDGET_EXHAUSTED` verhindert.
+erfolgt atomar in der Datenbank, Überschreitungen werden mit `429 BUDGET_EXHAUSTED` verhindert. Einnahmen kommen aus
+dem Zahlungsbuch (ein Ereignis je verifizierter Zahlung mit Zahlungszeitpunkt, nie doppelt; Erstattungen entwerten).
+Preise (4,99 € Abo monatlich, 4,99 € Defense einmalig) und die dynamischen Kostenlimits bleiben unverändert.
 
 ## Rechtlich (extern, offen)
 

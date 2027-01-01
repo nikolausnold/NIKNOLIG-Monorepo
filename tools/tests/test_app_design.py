@@ -301,25 +301,45 @@ class AppDesignTests(unittest.TestCase):
                     self.assertIn(f"case .{state}", text)
                 self.assertIn("Das bestätigt weder KI- noch Produktfunktionen.", text)
 
-    def test_ios_ai_checkout_is_disabled_without_blocking_existing_purchases(self):
+    def test_ios_ai_subscription_is_sold_only_after_server_verification_is_ready(self):
         source = (ROOT / "modules/billing/ios/StoreBilling.swift").read_text()
         buy = source.split("    func buy(_ product: Product) async {", 1)[1].split(
             "    private func checkPurchaseEligibility", 1
         )[0]
-        self.assertIn("guard product.id != subscriptionProductID else {", buy)
-        self.assertLess(buy.index("guard product.id != subscriptionProductID"), buy.index("product.purchase("))
+        self.assertIn("isAgreedSubscriptionPrice(product)", buy)
+        self.assertLess(buy.index("isAgreedSubscriptionPrice"), buy.index("product.purchase("))
+        self.assertLess(buy.index("checkPurchaseEligibility"), buy.index("product.purchase("))
+        eligibility = source.split("    private func checkPurchaseEligibility", 1)[1].split(
+            "    // Finishes the StoreKit transaction", 1
+        )[0]
+        self.assertIn("appleVerificationReady", eligibility)
+        self.assertIn("blocksNewPurchase", eligibility)
+        self.assertIn('product.price == Decimal(string: "4.99")', source)
+        self.assertIn('currencyCode == "EUR"', source)
+        self.assertIn("transaction.finish()", source)
         ai_section = source.split("    private var aiSection: some View {", 1)[1].split(
             "    private func subscriptionStatus", 1
         )[0]
-        self.assertNotIn("billing.buy(", ai_section)
+        self.assertIn("billing.canOfferSubscription", ai_section)
+        self.assertIn("billing.buy(product)", ai_section)
+        self.assertIn("AIChatView(", ai_section)
         self.assertIn("billing.restore()", ai_section)
         self.assertIn("billing.subscription?.manageUrl", ai_section)
+        self.assertNotIn("nicht verfügbar", source.split("    func buy(", 1)[1].split("checkPurchaseEligibility", 1)[0])
         self.assertIn("billing.buy(product)", source.split("    private var defenseSection:", 1)[1].split(
             "    private func defenseStatus", 1
         )[0])
         project = (ROOT / "apps/ios/NIKNOLIG.xcodeproj/project.pbxproj").read_text()
         for target in ("NIKNOLIG", "Defense"):
             self.assertIn(f"StoreBilling.swift in {target} Sources", project)
+            self.assertIn(f"AIChat.swift in {target} Sources", project)
+
+    def test_ios_chat_uses_authenticated_backend_endpoints(self):
+        chat = (ROOT / "modules/billing/ios/AIChat.swift").read_text()
+        for path in ("/v1/chat/messages", "/v1/chat/conversations", "/v1/chat/usage"):
+            self.assertIn(path, chat)
+        self.assertIn('"Bearer \\(token)"', chat)
+        self.assertIn("clientMessageId", chat)
 
     def test_defense_android_access_copy_matches_entitlement_rules(self):
         german = values("niknolig-defense", "strings.xml")["defense_access_notice"]

@@ -60,6 +60,14 @@ struct AISubscription: Decodable, Equatable {
     let store: String?
     let manageUrl: String?
     let appAccountToken: String?
+    let productId: String?
+
+    /// The server only returns an account token when Apple purchase verification is configured.
+    /// `productId` may describe the Google Play product and is not an Apple readiness signal.
+    var appleVerificationReady: Bool { appAccountToken != nil }
+
+    /// A paid subscription on either store may still renew or recover, so no second one is sold meanwhile.
+    var blocksNewPurchase: Bool { active || state == "on_hold" }
 }
 
 struct AIUsage: Decodable, Equatable {
@@ -70,7 +78,7 @@ struct AIUsage: Decodable, Equatable {
     let plan: String
 }
 
-private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
@@ -171,6 +179,27 @@ final class StoreBilling: ObservableObject {
     var isConfigured: Bool { api != nil && authOrigin != nil && !authKey.isEmpty }
     var signedIn: Bool { accessToken != nil }
     var defenseProduct: Product? { products[defenseProductID] }
+    var backendOrigin: URL? { api?.origin }
+
+    /// The extended-AI subscription costs exactly 4,99 EUR per month; any other App Store offer is never sold.
+    var subscriptionProduct: Product? {
+        guard let product = products[subscriptionProductID], Self.isAgreedSubscriptionPrice(product) else { return nil }
+        return product
+    }
+
+    /// Selling starts only after the server confirmed it can verify Apple purchases for this account.
+    var canOfferSubscription: Bool {
+        signedIn && subscriptionStatusKnown && subscription?.appleVerificationReady == true
+            && subscription?.blocksNewPurchase == false && subscriptionProduct != nil
+    }
+
+    private static func isAgreedSubscriptionPrice(_ product: Product) -> Bool {
+        guard product.type == .autoRenewable, product.price == Decimal(string: "4.99"),
+              product.priceFormatStyle.currencyCode == "EUR",
+              let subscription = product.subscription, subscription.introductoryOffer == nil else { return false }
+        let period = subscription.subscriptionPeriod
+        return period.unit == .month && period.value == 1
+    }
 
     private var productIDs: [String] {
         [app == .defense ? defenseProductID : "", subscriptionProductID].filter { !$0.isEmpty }
@@ -327,9 +356,11 @@ final class StoreBilling: ObservableObject {
 
     func buy(_ product: Product) async {
         guard !busy else { return }
-        guard product.id != subscriptionProductID else {
-            notice = "Neue Abonnements für erweiterte KI sind in dieser iOS-Version nicht verfügbar."
-            return
+        if product.id == subscriptionProductID {
+            guard Self.isAgreedSubscriptionPrice(product) else {
+                notice = "Dieses Abonnement entspricht nicht dem vereinbarten Preis von 4,99 € pro Monat und wird nicht angeboten."
+                return
+            }
         }
         guard let sessionToken = accessToken else { notice = BillingFailure.notSignedIn.message; return }
         let generation = sessionGeneration
@@ -376,7 +407,11 @@ final class StoreBilling: ObservableObject {
                 subscription = updated
                 subscriptionStatusKnown = true
                 if let accountToken = updated.appAccountToken { purchaseAccountToken = accountToken }
-                guard !updated.active && updated.state != "on_hold" else {
+                guard updated.appleVerificationReady else {
+                    notice = "Erweiterte KI kann derzeit nicht gekauft werden, weil der Server Apple-Käufe noch nicht prüfen kann. Es wurde nichts berechnet."
+                    return false
+                }
+                guard !updated.blocksNewPurchase else {
                     notice = BillingFailure.conflict.message
                     return false
                 }
@@ -576,14 +611,26 @@ struct BillingView: View {
 
     private var aiSection: some View {
         Section("Erweiterte KI") {
-            Text("Die erweiterte KI ist in dieser iOS-Version nicht verfügbar. Neue Abonnements können hier nicht abgeschlossen werden.")
+            Text("Die Basis-KI ist kostenlos. Die erweiterte KI kostet 4,99 € pro Monat, wird über Ihre Apple-ID abgerechnet und erst freigeschaltet, nachdem der Server den Kauf bei Apple bestätigt hat.")
             if let subscription = billing.subscription {
                 Text(subscriptionStatus(subscription))
                 if let expires = subscription.expiresAt, subscription.active { Text("Gültig bis: \(expires)") }
             }
+            if billing.canOfferSubscription, let product = billing.subscriptionProduct {
+                Button("Erweiterte KI abonnieren – \(product.displayPrice) pro Monat") {
+                    Task { await billing.buy(product) }
+                }
+            } else if billing.signedIn, billing.subscriptionStatusKnown, billing.subscription?.blocksNewPurchase == false {
+                Text("Das Abonnement ist derzeit nicht verfügbar, bis der Server Apple-Käufe prüfen kann.")
+            }
             if let usage = billing.usage {
                 let tier = usage.plan == "extended" ? "erweiterte" : "Basis"
                 Text("KI-Nutzung heute: \(usage.callsUsed) von \(usage.callsLimit) Anfragen, Tageskontingent zu \(usage.costUsedPercent) % genutzt (\(tier)-KI).")
+            }
+            if let origin = billing.backendOrigin, let token = billing.accessToken {
+                NavigationLink("KI-Assistent öffnen") {
+                    AIChatView(origin: origin, token: token, onUnauthorized: { billing.signOut() })
+                }
             }
             if let manage = billing.subscription?.manageUrl, let url = URL(string: manage) {
                 Link("Abo verwalten oder kündigen", destination: url)

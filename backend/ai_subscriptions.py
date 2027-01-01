@@ -14,8 +14,9 @@ import asyncio
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
+from urllib import error as urlerror
 from urllib import request as urlrequest
 from uuid import uuid4
 
@@ -25,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 import device_api
+import payment_ledger
 from authentication import AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken
 from entitlements import (
     Conflict, PLAY_API, PlayPurchaseVerifier, PurchaseRejected, PurchaseRetired, PurchaseUnavailable,
@@ -40,6 +42,10 @@ REVERIFY_SECONDS = 3600
 PLAY_RETRY_SECONDS = 30
 FUNDING_REVERIFY_INTERVAL_SECONDS = 1800
 FUNDING_REVERIFY_BATCH_SIZE = 100
+VOIDED_POLL_SECONDS = 1800
+VOIDED_LOOKBACK_DAYS = 14
+VOIDED_MAX_PAGES = 20
+VOIDED_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 ACCESS_STATES = frozenset({"active", "canceled", "grace"})
 PLAY_STATES = {
     "SUBSCRIPTION_STATE_ACTIVE": "active",
@@ -77,6 +83,17 @@ def subscription_view(row, now, *, product_id=None, package_name=None):
     view.update(state=state, active=live, autoRenewing=bool(row["auto_renewing"]) and live,
                 expiresAt=row["expires_at"].isoformat())
     return view
+
+
+def record_payment(connection, purchase_token, info):
+    """Books the verified latest subscription payment and voids refunded ones in the payment ledger."""
+    for order_id in info.get("voided_orders") or ():
+        payment_ledger.void_event(connection, payment_ledger.subscription_key(purchase_token, order_id))
+    payment = info.get("payment")
+    if payment:
+        payment_ledger.record(
+            connection, kind="subscription", purchase_token=purchase_token, paid_at=payment["paid_at"],
+            event_key=payment_ledger.subscription_key(purchase_token, payment["order_id"]))
 
 
 class SubscriptionStore:
@@ -200,7 +217,10 @@ class SubscriptionStore:
                     (info["state"], info["expires_at"], info["auto_renewing"],
                      info.get("acknowledged", False), info.get("acknowledged", False), app, account_id,
                      token_hash(purchase_token)))
-                return cursor.rowcount == 1
+                if cursor.rowcount != 1:
+                    return False
+                record_payment(connection, purchase_token, info)
+                return True
 
     def revoke(self, app, account_id, purchase_token, revision):
         with self._connect() as connection:
@@ -213,7 +233,12 @@ class SubscriptionStore:
                     "verification_retry_at = NULL "
                     "WHERE app = %s AND account_id = %s AND purchase_token_hash = %s",
                     (app, account_id, token_hash(purchase_token)))
+                payment_ledger.void_token(connection, purchase_token)
                 return cursor.rowcount == 1
+
+    def void_payment(self, event_key):
+        with self._connect() as connection:
+            payment_ledger.void_event(connection, event_key)
 
     def claim_acknowledgement(self, app, account_id):
         with self._connect() as connection:
@@ -312,6 +337,7 @@ class SubscriptionStore:
                         "THEN NULL ELSE ai_subscriptions.acknowledgement_retry_at END",
                         (app, account_id, digest, purchase_token, info["state"],
                          info["expires_at"], info["auto_renewing"], info.get("acknowledged", False)))
+                    record_payment(connection, purchase_token, info)
                     return self._read(connection, app, account_id)
         except psycopg.errors.UniqueViolation:
             raise Conflict from None
@@ -359,9 +385,100 @@ class PlaySubscriptionVerifier(PlayPurchaseVerifier):
         renewing = isinstance(plan, dict) and plan.get("autoRenewEnabled") is True
         acknowledged = data.get("acknowledgementState") == "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED"
         linked = data.get("linkedPurchaseToken")
-        return {"state": state, "expires_at": expires.astimezone(timezone.utc),
+        expires = expires.astimezone(timezone.utc)
+        return {"state": state, "expires_at": expires,
                 "auto_renewing": renewing, "linked_token": linked if isinstance(linked, str) else None,
-                "acknowledged": acknowledged}
+                "acknowledged": acknowledged, "payment": self._payment(app, purchase_token, data, items[0])}
+
+    def _payment(self, app, purchase_token, data, item):
+        """Latest charged renewal: test purchases, free trials and zero-price phases are never revenue."""
+        order_id = item.get("latestSuccessfulOrderId")
+        if (not isinstance(order_id, str) or not 0 < len(order_id) <= 128 or "testPurchase" in data
+                or "freeTrial" in (item.get("offerPhase") or {})):
+            return None
+        plan = item.get("autoRenewingPlan")
+        price = plan.get("recurringPrice") if isinstance(plan, dict) else None
+        if isinstance(price, dict) and not (price.get("units") not in (None, "0") or price.get("nanos")):
+            return None
+        package = quote(self.packages[app], safe="")
+        try:
+            order = self._call(urlrequest.Request(
+                f"{PLAY_API}/{package}/orders/{quote(order_id, safe='')}",
+                method="GET", headers={"Authorization": "Bearer " + self._access_token()}))
+        except (PurchaseRejected, PurchaseRetired, PurchaseUnavailable):
+            return None
+        if (not isinstance(order, dict) or order.get("orderId") != order_id
+                or order.get("purchaseToken") != purchase_token or order.get("state") != "PROCESSED"):
+            return None
+        total = order.get("total")
+        if not isinstance(total, dict) or not ({"units", "nanos"} & total.keys()):
+            return None
+        units, nanos = total.get("units", "0"), total.get("nanos", 0)
+        if (not isinstance(units, str) or not units.isascii() or not units.isdigit() or len(units) > 18
+                or type(nanos) is not int or not 0 <= nanos < 1_000_000_000
+                or (int(units) == 0 and nanos == 0)):
+            return None
+        history = order.get("orderHistory")
+        event = history.get("processedEvent") if isinstance(history, dict) else None
+        timestamp = event.get("eventTime") if isinstance(event, dict) else None
+        if not isinstance(timestamp, str):
+            return None
+        try:
+            paid_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            if paid_at.tzinfo is None:
+                return None
+            paid_at = paid_at.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            return None
+        if paid_at > datetime.now(timezone.utc):
+            return None
+        return {"order_id": order_id, "paid_at": paid_at}
+
+    @staticmethod
+    def _call_voided(req):
+        try:
+            with urlrequest.urlopen(req, timeout=4) as response:  # noqa: S310 fixed https URL
+                raw = response.read(VOIDED_MAX_RESPONSE_BYTES + 1)
+            if len(raw) > VOIDED_MAX_RESPONSE_BYTES:
+                raise PurchaseUnavailable
+            data = json.loads(raw)
+        except (urlerror.URLError, OSError, TimeoutError, ValueError, UnicodeDecodeError):
+            raise PurchaseUnavailable from None
+        if not isinstance(data, dict):
+            raise PurchaseUnavailable
+        return data
+
+    def voided(self, app, since):
+        """(kind, purchase token, order id) Google voided (refunds, chargebacks) since `since`."""
+        package = quote(self.packages[app], safe="")
+        found, page = [], None
+        for kind in (0, 1):
+            page = None
+            for _ in range(VOIDED_MAX_PAGES):
+                query = f"startTime={int(since.timestamp() * 1000)}&type={kind}&maxResults=1000"
+                if page:
+                    query += f"&token={quote(page, safe='')}"
+                data = self._call_voided(urlrequest.Request(
+                    f"{PLAY_API}/{package}/purchases/voidedpurchases?{query}",
+                    headers={"Authorization": f"Bearer {self._access_token()}"}))
+                purchases = data.get("voidedPurchases", [])
+                if not isinstance(purchases, list):
+                    raise PurchaseUnavailable
+                for item in purchases:
+                    if isinstance(item, dict) and isinstance(item.get("purchaseToken"), str):
+                        found.append(("purchase" if kind == 0 else "subscription",
+                                      item["purchaseToken"], item.get("orderId")))
+                pagination = data.get("tokenPagination")
+                if pagination is not None and not isinstance(pagination, dict):
+                    raise PurchaseUnavailable
+                page = pagination.get("nextPageToken") if isinstance(pagination, dict) else None
+                if page is not None and not isinstance(page, str):
+                    raise PurchaseUnavailable
+                if not page:
+                    break
+            else:
+                raise PurchaseUnavailable
+        return found
 
     def acknowledge(self, app, purchase_token: str) -> None:
         url_token = quote(purchase_token, safe="")
@@ -400,6 +517,23 @@ class SubscriptionService:
 
     def reverify_funding(self, app, account_id):
         self._refresh(app, account_id)
+
+    def process_voided(self, entitlements=None, now=None):
+        """Voids refunded Google payments in the ledger and revokes refunded one-time purchases."""
+        play = getattr(self.verifier, "play", self.verifier)
+        if not callable(getattr(play, "voided", None)):
+            return 0
+        since = (now or datetime.now(timezone.utc)) - timedelta(days=VOIDED_LOOKBACK_DAYS)
+        handled = 0
+        for app in APPS:
+            for kind, token, order_id in play.voided(app, since):
+                if kind == "subscription":
+                    if isinstance(order_id, str) and order_id:
+                        self.store.void_payment(payment_ledger.subscription_key(token, order_id))
+                elif entitlements is not None:
+                    entitlements.revoke_voided(token)
+                handled += 1
+        return handled
 
     def _acknowledge(self, app, account_id):
         token = self.store.claim_acknowledgement(app, account_id)
@@ -581,8 +715,24 @@ def install(application: FastAPI, *, service: SubscriptionService, authenticate_
                     pass
                 await asyncio.sleep(FUNDING_REVERIFY_INTERVAL_SECONDS)
 
+    async def poll_voided():
+        while True:
+            try:
+                await asyncio.to_thread(
+                    service.process_voided, getattr(application.state, "entitlement_store", None))
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                try:
+                    sys.stderr.write('{"event":"ai_subscription_voided_poll_failed"}\n')
+                except (OSError, ValueError):
+                    pass
+            await asyncio.sleep(VOIDED_POLL_SECONDS)
+
     @application.on_event("startup")
     async def start_acknowledgement_retries():
+        if getattr(getattr(service, "verifier", None), "play", True) is not None:
+            application.state.subscription_voided_task = asyncio.create_task(poll_voided())
         application.state.subscription_retry_task = asyncio.create_task(retry_acknowledgements())
         if callable(getattr(service.store, "stale_funding_accounts", None)):
             application.state.subscription_funding_task = asyncio.create_task(reverify_funding())
@@ -592,6 +742,10 @@ def install(application: FastAPI, *, service: SubscriptionService, authenticate_
         task = application.state.subscription_retry_task
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        voided_task = getattr(application.state, "subscription_voided_task", None)
+        if voided_task is not None:
+            voided_task.cancel()
+            await asyncio.gather(voided_task, return_exceptions=True)
         funding_task = getattr(application.state, "subscription_funding_task", None)
         if funding_task is not None:
             funding_task.cancel()

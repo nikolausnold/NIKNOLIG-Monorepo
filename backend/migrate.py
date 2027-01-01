@@ -23,6 +23,8 @@ DEVICE_PUSH = "008_device_push"
 AI_SUBSCRIPTIONS = "009_ai_subscriptions"
 AI_SUBSCRIPTION_PRIVACY = "010_ai_subscription_privacy_and_retries"
 AI_SUBSCRIPTION_ACCOUNT_GUARDS = "011_ai_subscription_account_guards"
+PAYMENT_REVENUE_LEDGER = "012_payment_revenue_ledger"
+DEFENSE_REVENUE_REVERIFICATION = "013_defense_revenue_reverification"
 # Checksum of 003 as first released in #230 (it already contained the 004 columns); #232 slimmed
 # 003 and moved those columns into 004. Databases that applied the first release keep working.
 LEGACY_ENTITLEMENTS_CHECKSUM = "4304c1b8411980a1416815bf6e6e691ddecee20b90bada22368235bf64ae133f"
@@ -41,7 +43,33 @@ AI_CHAT_TABLES = ("ai_conversations", "ai_messages", "ai_usage")
 DEVICE_PUSH_TABLES = ("device_push_tokens",)
 AI_SUBSCRIPTION_TABLES = (
     "ai_subscriptions", "ai_subscription_token_tombstones", "ai_subscription_account_guards",
+    "payment_revenue_events",
 )
+PAYMENT_LEDGER_COLUMNS = {
+    ("payment_revenue_events", "event_key_hash"): ("bytea", "NO", "NO"),
+    ("payment_revenue_events", "store"): ("text", "NO", "NO"),
+    ("payment_revenue_events", "kind"): ("text", "NO", "NO"),
+    ("payment_revenue_events", "source_token_hash"): ("bytea", "NO", "NO"),
+    ("payment_revenue_events", "paid_at"): ("timestamptz", "NO", "NO"),
+    ("payment_revenue_events", "verified_at"): ("timestamptz", "NO", "NO"),
+    ("payment_revenue_events", "voided_at"): ("timestamptz", "YES", "NO"),
+}
+PAYMENT_LEDGER_CONSTRAINTS = {
+    ("payment_revenue_events", "payment_revenue_events_pkey"): ("p", "PRIMARY KEY (event_key_hash)"),
+    ("payment_revenue_events", "payment_revenue_events_key_length"):
+        ("c", "CHECK (octet_length(event_key_hash) = 32)"),
+    ("payment_revenue_events", "payment_revenue_events_token_length"):
+        ("c", "CHECK (octet_length(source_token_hash) = 32)"),
+    ("payment_revenue_events", "payment_revenue_events_store"):
+        ("c", "CHECK (store = ANY (ARRAY['apple'::text, 'google_play'::text]))"),
+    ("payment_revenue_events", "payment_revenue_events_kind"):
+        ("c", "CHECK (kind = ANY (ARRAY['subscription'::text, 'purchase'::text]))"),
+}
+PAYMENT_LEDGER_INDEXES = {
+    "payment_revenue_events_pkey":
+        "CREATE UNIQUE INDEX payment_revenue_events_pkey ON public.payment_revenue_events "
+        "USING btree (event_key_hash)",
+}
 _MEMORY_APP_CHECK = "CHECK (app = ANY (ARRAY['niknolig'::text, 'niknolig-defense'::text]))"
 _MEMORY_SUBJECT_CHECK = "CHECK (length(subject) >= 1 AND length(subject) <= 128)"
 MEMORY_COLUMNS = {
@@ -330,6 +358,7 @@ DEVICE_API_PRIVILEGES = {
     "ai_subscriptions": "SELECT, INSERT, UPDATE, DELETE",
     "ai_subscription_token_tombstones": "SELECT, INSERT",
     "ai_subscription_account_guards": "SELECT, INSERT, UPDATE",
+    "payment_revenue_events": "SELECT, INSERT, UPDATE",
 }
 DEVICE_API_COLUMNS = {
     ("device_installations", "public_key"): ("bytea", "YES", "NO"),
@@ -563,25 +592,14 @@ def _check_records(records):
     subscriptions = (AI_SUBSCRIPTIONS, checksum(AI_SUBSCRIPTIONS))
     subscription_privacy = (AI_SUBSCRIPTION_PRIVACY, checksum(AI_SUBSCRIPTION_PRIVACY))
     subscription_account_guards = (AI_SUBSCRIPTION_ACCOUNT_GUARDS, checksum(AI_SUBSCRIPTION_ACCOUNT_GUARDS))
-    if records not in (baseline, contract, device, entitlements, entitlements + [revocation],
-                       entitlements + [revocation, hardship],
-                       entitlements + [revocation, hardship, memory],
-                       entitlements + [revocation, hardship, memory, chat],
-                       legacy, legacy + [revocation], legacy + [revocation, hardship],
-                       legacy + [revocation, hardship, memory],
-                       legacy + [revocation, hardship, memory, chat],
-                       entitlements + [revocation, hardship, memory, chat, push],
-                       legacy + [revocation, hardship, memory, chat, push],
-                       entitlements + [revocation, hardship, memory, chat, push, subscriptions],
-                       legacy + [revocation, hardship, memory, chat, push, subscriptions],
-                       entitlements + [revocation, hardship, memory, chat, push, subscriptions,
-                                       subscription_privacy],
-                       legacy + [revocation, hardship, memory, chat, push, subscriptions,
-                                 subscription_privacy],
-                       entitlements + [revocation, hardship, memory, chat, push, subscriptions,
-                                       subscription_privacy, subscription_account_guards],
-                       legacy + [revocation, hardship, memory, chat, push, subscriptions,
-                                 subscription_privacy, subscription_account_guards]):
+    ledger = (PAYMENT_REVENUE_LEDGER, checksum(PAYMENT_REVENUE_LEDGER))
+    defense_revenue = (DEFENSE_REVENUE_REVERIFICATION, checksum(DEFENSE_REVENUE_REVERIFICATION))
+    tail = [revocation, hardship, memory, chat, push, subscriptions, subscription_privacy,
+            subscription_account_guards, ledger, defense_revenue]
+    accepted = [baseline, contract, device]
+    for head in (entitlements, legacy):
+        accepted.extend(head + tail[:count] for count in range(len(tail) + 1))
+    if records not in accepted:
         raise RuntimeError("Unknown, incomplete or changed migration history")
 
 
@@ -589,7 +607,7 @@ def _entitlement_version(records):
     """3: final 003; 4: 003+004; 5: 003-005; 'legacy': first-release 003 that already holds the 004 columns."""
     if len(records) == 4 and records[3][1] == LEGACY_ENTITLEMENTS_CHECKSUM:
         return "legacy"
-    return {4: 3, 5: 4, 6: 5, 7: 5, 8: 5, 9: 5, 10: 5, 11: 5, 12: 5}.get(len(records), 0)
+    return {4: 3, 5: 4, 6: 5, 7: 5, 8: 5, 9: 5, 10: 5, 11: 5, 12: 5, 13: 5, 14: 5}.get(len(records), 0)
 
 
 def _constraint_checks(expected, message):
@@ -615,7 +633,7 @@ def _constraint_checks(expected, message):
 def _contract_checks(applied, device_api_applied=False, entitlements_version=0, memory_applied=False,
                      ai_chat_applied=False, device_push_applied=False,
                      ai_subscriptions_applied=False, ai_subscriptions_updated=False,
-                     ai_subscription_guards_applied=False):
+                     ai_subscription_guards_applied=False, payment_ledger_applied=False):
     rows = yield (
         "SELECT name, to_regclass('public.' || name) IS NOT NULL FROM "
         "(VALUES ('device_installations'), ('device_links')) AS objects(name)"
@@ -669,6 +687,7 @@ def _contract_checks(applied, device_api_applied=False, entitlements_version=0, 
     yield from _ai_subscription_schema_checks(
         required=ai_subscriptions_applied, legacy=ai_subscriptions_applied and not ai_subscriptions_updated,
         guarded=ai_subscription_guards_applied)
+    yield from _payment_ledger_schema_checks(required=payment_ledger_applied)
 
 
 def _entitlement_schema_checks(version=None):
@@ -931,6 +950,42 @@ def _device_push_schema_checks(required):
         raise RuntimeError("Required device push indexes have drifted")
 
 
+def _payment_ledger_schema_checks(required):
+    rows = yield "SELECT to_regclass('public.payment_revenue_events') IS NOT NULL"
+    if rows != [(bool(required),)]:
+        raise RuntimeError("Payment revenue ledger does not match migration history")
+    if not required:
+        return
+    columns = yield (
+        "SELECT c.relname, a.attname, t.typname, CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END, "
+        "CASE WHEN a.attidentity = 'a' THEN 'YES' ELSE 'NO' END "
+        "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "JOIN pg_attribute a ON a.attrelid = c.oid JOIN pg_type t ON t.oid = a.atttypid "
+        "WHERE n.nspname = 'public' AND c.relname = 'payment_revenue_events' "
+        "AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped"
+    )
+    if {(t, c): (u, n, i) for t, c, u, n, i in columns} != PAYMENT_LEDGER_COLUMNS:
+        raise RuntimeError("Required payment revenue ledger columns have drifted")
+    constraints = yield (
+        "SELECT r.relname, c.conname, c.contype, pg_get_constraintdef(c.oid, true) "
+        "FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid "
+        "JOIN pg_namespace n ON n.oid = r.relnamespace "
+        "WHERE n.nspname = 'public' AND r.relname = 'payment_revenue_events' "
+        "AND c.convalidated AND NOT c.condeferrable AND NOT c.condeferred"
+    )
+    if {(t, n): (k, d) for t, n, k, d in constraints} != PAYMENT_LEDGER_CONSTRAINTS:
+        raise RuntimeError("Required payment revenue ledger constraints have drifted")
+    indexes = yield (
+        "SELECT idx.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+        "JOIN pg_class idx ON idx.oid = i.indexrelid JOIN pg_class tab ON tab.oid = i.indrelid "
+        "JOIN pg_namespace n ON n.oid = tab.relnamespace WHERE n.nspname = 'public' "
+        "AND tab.relname = 'payment_revenue_events' "
+        "AND i.indisvalid AND i.indisready AND i.indimmediate"
+    )
+    if dict(indexes) != PAYMENT_LEDGER_INDEXES:
+        raise RuntimeError("Required payment revenue ledger indexes have drifted")
+
+
 def _ai_subscription_schema_checks(required, legacy=False, guarded=False):
     rows = yield (
         "SELECT name, to_regclass('public.' || name) IS NOT NULL FROM "
@@ -1019,7 +1074,8 @@ def _readiness_checks():
     entitlements_version = _entitlement_version(records)
     yield from _contract_checks(len(records) >= 2, len(records) >= 3, entitlements_version,
                                 len(records) >= 7, len(records) >= 8, len(records) >= 9,
-                                len(records) >= 10, len(records) >= 11, len(records) >= 12)
+                                len(records) >= 10, len(records) >= 11, len(records) >= 12,
+                                len(records) >= 13)
 
 
 def _run_checks(connection, checks):
@@ -1036,7 +1092,8 @@ def _check_contract_invariants(connection, records):
     _run_checks(connection, _contract_checks(
         len(records) >= 2, len(records) >= 3, _entitlement_version(records),
         len(records) >= 7, len(records) >= 8, len(records) >= 9,
-        len(records) >= 10, len(records) >= 11, len(records) >= 12))
+        len(records) >= 10, len(records) >= 11, len(records) >= 12,
+                                len(records) >= 13))
 
 
 def check_ready(connection):
@@ -1376,6 +1433,12 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
             if len(records) == 11:
                 _apply_script(connection, AI_SUBSCRIPTION_ACCOUNT_GUARDS)
                 records = _records(connection)
+            if len(records) == 12:
+                _apply_script(connection, PAYMENT_REVENUE_LEDGER)
+                records = _records(connection)
+            if len(records) == 13:
+                _apply_script(connection, DEFENSE_REVENUE_REVERIFICATION)
+                records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)
         if len(records) >= 3:
@@ -1414,7 +1477,7 @@ def main():
     )
     parser.add_argument(
         "--approve-ai-subscriptions-schema", action="store_true",
-        help="Apply 009 (optional extended-AI Play subscription ledger) after 008; requires release approval",
+        help="Apply 009-012 (optional extended-AI subscriptions and the verified payment revenue ledger) after 008; requires release approval",
     )
     args = parser.parse_args()
     try:
