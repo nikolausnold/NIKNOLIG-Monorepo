@@ -127,21 +127,27 @@ class AiSubscriptionActivity : Activity(), PurchasesUpdatedListener {
     private fun render() {
         val current = status
         val active = current?.active == true
+        val apple = current?.isApple == true
+        // An Apple subscription blocks a second Google Play one until it ends; it is managed in the Apple account.
+        val blockedByApple = apple && current?.blocksNewPurchase == true
         subscribeButton.isEnabled = !busy && current != null && !active && !pendingPurchase &&
-            current.productId != null
-        subscribeButton.visibility = if (active) View.GONE else View.VISIBLE
+            current.productId != null && !blockedByApple
+        subscribeButton.visibility = if (active || blockedByApple) View.GONE else View.VISIBLE
         restoreButton.isEnabled = !busy && current?.productId != null
         manageButton.visibility = if (current?.manageUrl != null && current.state != "none") View.VISIBLE else View.GONE
+        manageButton.setText(if (apple) R.string.ai_subscription_manage_apple else R.string.ai_subscription_manage)
         statusView.text = when {
             current == null -> getString(R.string.ai_subscription_status_loading)
             active && current.autoRenewing -> getString(R.string.ai_subscription_status_active, dateOf(current))
             active -> getString(R.string.ai_subscription_status_canceled, dateOf(current))
+            current.state == "on_hold" && apple -> getString(R.string.ai_subscription_status_on_hold_apple)
             current.state == "on_hold" -> getString(R.string.ai_subscription_status_on_hold)
             current.state == "expired" || current.state == "revoked" ->
                 getString(R.string.ai_subscription_status_expired)
             else -> getString(R.string.ai_subscription_status_none)
         }
         if (pendingPurchase && !active) message(R.string.ai_subscription_message_pending)
+        else if (blockedByApple) message(R.string.ai_subscription_message_apple)
     }
 
     private fun dateOf(value: AiSubscriptionStatus): String =

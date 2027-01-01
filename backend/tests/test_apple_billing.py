@@ -211,6 +211,27 @@ class SubscriptionTests(unittest.TestCase):
             with self.assertRaises(error, msg=f"{status}{override}"):
                 self.fetch(status, **override)
 
+    def test_latest_charge_is_the_payment_and_free_trials_are_not(self):
+        paid = self.fetch(1, transactionId="2000000555", price=4990)["payment"]
+        self.assertEqual(("2000000555", datetime.fromtimestamp(1796083200, tz=timezone.utc)),
+                         (paid["order_id"], paid["paid_at"]))
+        for override in ({"offerDiscountType": "FREE_TRIAL"}, {"price": 0}, {}):
+            self.assertIsNone(self.fetch(1, **override)["payment"])
+
+    def test_refunded_renewals_are_reported(self):
+        pki = Pki()
+        info = transaction(productId="ai_monthly", originalTransactionId="2000000123456789",
+                           expiresDate=int((time.time() + 86400) * 1000))
+        refunded = {**info, "transactionId": "2000000111", "revocationDate": 1}
+        apple, fake = client(pki, {
+            "/subscriptions/": {"data": [{"lastTransactions": [{
+                "status": 1, "signedTransactionInfo": pki.sign(info), "signedRenewalInfo": pki.sign({})}]}]},
+            "/v2/history/": {"signedTransactions": [pki.sign(refunded)], "hasMore": False}})
+        result = ab.AppleSubscriptionVerifier(apple, "ai_monthly").fetch(
+            "niknolig-defense", "apple:2000000123456789", ACCOUNT)
+        self.assertEqual(["2000000111"], result["voided_orders"])
+        self.assertTrue(any("revoked=true" in r.full_url for r in fake.requests))
+
     def test_grace_status_uses_verified_grace_expiry(self):
         expiry = int((time.time() + 86400) * 1000)
         result = self.fetch(4, expiresDate=int((time.time() - 86400) * 1000),

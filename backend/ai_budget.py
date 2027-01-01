@@ -5,9 +5,10 @@ holds across concurrent requests and API processes. All amounts are whole micro-
 
     ceiling = min(approved cap, base allowance + max(0, revenue - operating cost) * share / 100)
 
-Revenue is counted only from server-verified state: unexpired paid subscriptions and non-revoked
-Defense purchases of the current UTC month, each at an operator-configured net amount (after store
-fees and tax). Refunds, cancellations and expiry therefore lower the ceiling immediately.
+Revenue is counted only from the store-verified payment ledger (payment_ledger): every subscription
+renewal and every Defense purchase is one event at its verified payment time, counted once in the UTC month
+it was paid, at an operator-configured net amount (after store fees and tax). Refunds void the event and a
+stale store verification stops it counting, so refunds and lapsed verification lower the ceiling at once.
 Without the dynamic policy the static, explicitly approved monthly cap applies.
 """
 
@@ -15,8 +16,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import payment_ledger
+
 DEFAULT_MONTHLY_BUDGET = 10_000_000  # safe default; anything higher needs AI_BUDGET_APPROVED_MICRO_USD
-SUBSCRIPTION_STATES = ("active", "canceled", "grace")
 SUBSCRIPTION_VERIFICATION_MAX_AGE_SECONDS = 3600
 PURCHASE_VERIFICATION_MAX_AGE_SECONDS = 6 * 3600
 
@@ -44,20 +46,10 @@ class BudgetPolicy:
         return min(self.approved_cap, self.base_allowance + funded)
 
     def monthly_ceiling(self, connection, month_start) -> int:
-        """Reads verified revenue drivers on `connection` (inside the ledger transaction)."""
-        subscriptions = purchases = 0
-        if connection.execute("SELECT to_regclass('public.ai_subscriptions')").fetchone()[0] is not None:
-            subscriptions = connection.execute(
-                "SELECT count(*) FROM ai_subscriptions WHERE state = ANY(%s) AND expires_at > now() "
-                "AND verified_at >= now() - make_interval(secs => %s)",
-                (list(SUBSCRIPTION_STATES), SUBSCRIPTION_VERIFICATION_MAX_AGE_SECONDS)).fetchone()[0]
-        if connection.execute("SELECT to_regclass('public.defense_entitlements')").fetchone()[0] is not None:
-            purchases = connection.execute(
-                "SELECT count(*) FROM defense_entitlements WHERE purchased_at IS NOT NULL "
-                "AND revoked_at IS NULL AND purchase_verified_at >= "
-                "now() - make_interval(secs => %s) "
-                "AND (purchased_at AT TIME ZONE 'UTC')::date >= %s",
-                (PURCHASE_VERIFICATION_MAX_AGE_SECONDS, month_start)).fetchone()[0]
+        """Counts verified payments of this UTC month on `connection` (inside the ledger transaction)."""
+        subscriptions, purchases = payment_ledger.counts(connection, month_start, max_age_seconds={
+            "subscription": SUBSCRIPTION_VERIFICATION_MAX_AGE_SECONDS,
+            "purchase": PURCHASE_VERIFICATION_MAX_AGE_SECONDS})
         return self.ceiling(subscriptions, purchases)
 
 

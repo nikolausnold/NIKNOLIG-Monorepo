@@ -16,7 +16,14 @@ data class AiSubscriptionStatus(
     val expiresAt: String?,
     val productId: String?,
     val manageUrl: String?,
-)
+    /** google_play or apple; an Apple subscription can only be managed in the Apple account, also from Android. */
+    val store: String? = null,
+) {
+    val isApple: Boolean get() = store == "apple"
+
+    /** A second subscription on the other store is refused by the server while this one may still renew or pay out. */
+    val blocksNewPurchase: Boolean get() = state == "active" || state == "canceled" || state == "grace" || state == "on_hold"
+}
 
 enum class AiSubscriptionFailure { AUTH_REQUIRED, NOT_AVAILABLE, NOT_VERIFIED, CONFLICT, RATE_LIMITED, UNAVAILABLE, OFFLINE }
 
@@ -103,5 +110,6 @@ class AiSubscriptionClient(
         expiresAt = map["expiresAt"] as? String,
         productId = map["productId"] as? String,
         manageUrl = AiSubscriptionPrice.safeManageUrl(map["manageUrl"] as? String),
+        store = (map["store"] as? String)?.takeIf { it == "apple" || it == "google_play" },
     )
 }

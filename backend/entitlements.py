@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from starlette.concurrency import run_in_threadpool
 
 import device_api
+import payment_ledger
 from authentication import AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken
 
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -181,18 +182,39 @@ class EntitlementStore:
 
     def mark_verified(self, account_id, purchase_token, purchased_at):
         with self._connect() as connection:
-            connection.execute(
-                "UPDATE defense_entitlements SET purchased_at = %s, purchase_verified_at = now() "
-                "WHERE account_id = %s AND purchase_token_hash = %s AND revoked_at IS NULL",
-                (purchased_at, account_id, token_hash(purchase_token)))
+            with connection.transaction():
+                cursor = connection.execute(
+                    "UPDATE defense_entitlements SET purchased_at = %s, purchase_verified_at = now() "
+                    "WHERE account_id = %s AND purchase_token_hash = %s AND revoked_at IS NULL",
+                    (purchased_at, account_id, token_hash(purchase_token)))
+                if cursor.rowcount == 1:
+                    self._book_payment(connection, purchase_token, purchased_at)
+
+    @staticmethod
+    def _book_payment(connection, purchase_token, purchased_at, reopen=False):
+        payment_ledger.record(
+            connection, kind="purchase", purchase_token=purchase_token, paid_at=purchased_at,
+            event_key=payment_ledger.purchase_key(purchase_token), reopen=reopen)
 
     def revoke(self, account_id, purchase_token):
         with self._connect() as connection:
-            connection.execute(
-                "UPDATE defense_entitlements SET revoked_at = now() "
-                "WHERE account_id = %s AND purchase_token_hash = %s "
-                "AND purchased_at IS NOT NULL AND revoked_at IS NULL",
-                (account_id, token_hash(purchase_token)))
+            with connection.transaction():
+                connection.execute(
+                    "UPDATE defense_entitlements SET revoked_at = now() "
+                    "WHERE account_id = %s AND purchase_token_hash = %s "
+                    "AND purchased_at IS NOT NULL AND revoked_at IS NULL",
+                    (account_id, token_hash(purchase_token)))
+                payment_ledger.void_token(connection, purchase_token)
+
+    def revoke_voided(self, purchase_token):
+        """Store-reported refund: revokes the purchase of whichever account holds the token."""
+        with self._connect() as connection:
+            with connection.transaction():
+                connection.execute(
+                    "UPDATE defense_entitlements SET revoked_at = now() "
+                    "WHERE purchase_token_hash = %s AND purchased_at IS NOT NULL AND revoked_at IS NULL",
+                    (token_hash(purchase_token),))
+                payment_ledger.void_token(connection, purchase_token)
 
     def start_trial(self, account_id):
         with self._connect() as connection:
@@ -249,6 +271,7 @@ class EntitlementStore:
                         (account_id, digest, purchase_token, purchased_at))
                     if result.rowcount == 0:
                         raise Conflict
+                    self._book_payment(connection, purchase_token, purchased_at, reopen=True)
                     row, now = self._read(connection, account_id)
                 return entitlement_status(row, now)
         except psycopg.errors.UniqueViolation:

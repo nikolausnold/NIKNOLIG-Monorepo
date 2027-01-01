@@ -46,6 +46,20 @@ class AiSubscriptionClientTest {
     }
 
     @Test
+    fun appleSubscriptionIsRecognisedAndBlocksAnotherPurchaseWhileItCanStillPay() {
+        val apple = "https://apps.apple.com/account/subscriptions"
+        fun statusOf(extra: Map<String, Any?>) = (AiSubscriptionClient(Fake {
+            TransportResponse(200, active + extra)
+        }) { "jwt" }.status() as AiSubscriptionOutcome.Success).status
+
+        val running = statusOf(mapOf("store" to "apple", "manageUrl" to apple))
+        assertTrue(running.isApple)
+        assertTrue(running.blocksNewPurchase)
+        assertFalse(statusOf(mapOf("store" to "apple", "state" to "expired", "active" to false)).blocksNewPurchase)
+        assertNull(statusOf(mapOf("store" to "other")).store)
+    }
+
+    @Test
     fun acceptsExactAppleSubscriptionManagementLink() {
         val apple = "https://apps.apple.com/account/subscriptions"
         val fake = Fake { TransportResponse(200, active + ("manageUrl" to apple)) }

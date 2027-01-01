@@ -35,4 +35,7 @@
     <string name="ai_subscription_error_manage">Google Play could not be opened. Open Google Play &gt; Payments &amp; subscriptions &gt; Subscriptions.</string>
     <string name="chat_plan_basic">Basic</string>
     <string name="chat_plan_extended">Extended AI</string>
+    <string name="ai_subscription_manage_apple">Manage or cancel Apple subscription in Apple settings</string>
+    <string name="ai_subscription_status_on_hold_apple">Payment for your Apple subscription failed. Please update your payment method in your Apple ID. Until then the basic version applies.</string>
+    <string name="ai_subscription_message_apple">Your subscription is billed by Apple (App Store). You can manage or cancel it from Android through your Apple account in the browser; a second subscription via Google Play is possible only after it ends.</string>
 </resources>

@@ -34,7 +34,7 @@ ab). Der Tarif muss in der jeweiligen App aktiviert sein. Kündigung, Wiederhers
 
 ## 4. Backend-Variablen (`production.env`, siehe `docs/production-configuration.md`)
 
-- `APPROVE_AI_SUBSCRIPTIONS_SCHEMA=1` (einmalig, Migrationen 009–011), danach `AI_SUBSCRIPTIONS_ENABLED=1`.
+- `APPROVE_AI_SUBSCRIPTIONS_SCHEMA=1` (einmalig, Migrationen 009–012, inkl. Zahlungsbuch für das einnahmenbasierte KI-Budget), danach `AI_SUBSCRIPTIONS_ENABLED=1`.
 - `PLAY_AI_SUBSCRIPTION_PRODUCT_ID`, `PLAY_PACKAGE_NAME_NIKNOLIG=com.niknolig.app`, `PLAY_PACKAGE_NAME=com.niknolig.defense`,
   `PLAY_PRODUCT_ID` (Defense-Einmalkauf), `ENTITLEMENTS_ENABLED=1`, `PLAY_PURCHASES_ENABLED=1`.
 - KI-Kostenschutz (alle optional, Monatsbudget standardmäßig 10 USD, höher nur mit `AI_BUDGET_APPROVED_MICRO_USD`): `CHAT_BASIC_USER_DAILY_CALLS`,

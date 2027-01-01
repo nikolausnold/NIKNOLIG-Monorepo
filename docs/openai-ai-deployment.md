@@ -17,8 +17,13 @@ kein echter OpenAI-Aufruf, kein Serverzugriff. Produktionsfreigabe bleibt an Sec
   ist (ausdrückliche Freigabe); sonst bleibt die KI deaktiviert (fail closed).
   Optional (`AI_DYNAMIC_BUDGET=1`): Das Monatsbudget folgt den verifizierten Einnahmen,
   `min(Freigabe-Cap, Basisbudget + max(0, Einnahmen − laufende Betriebskosten) × Anteil)`. Einnahmen sind nur
-  serverseitig verifizierte, nicht abgelaufene KI-Abos und nicht erstattete Defense-Käufe des Monats zum
-  konfigurierten Nettobetrag (`AI_NET_SUBSCRIPTION_MICRO_USD`, `AI_NET_PURCHASE_MICRO_USD`); Betriebskosten über
+  Zahlungen aus dem Zahlungsbuch `payment_revenue_events` (Migration 012): jede vom Store bestätigte
+  Abo-Verlängerung und jeder Defense-Kauf ist genau ein Ereignis (Schlüssel aus Store-Bestell-/Transaktions-ID bzw.
+  Kauf-Token-Hash, daher nie doppelt gezählt, auch nicht bei Wiederherstellung, Gerätewechsel oder Kontolöschung) und
+  zählt nur im UTC-Monat seines verifizierten Zahlungszeitpunkts, solange es nicht erstattet ist und die
+  Store-Prüfung frisch ist (Abos ≤ 1 h, Käufe ≤ 6 h). Testkäufe, Probezeiträume und 0-Preis-Angebote zählen nicht.
+  Erstattungen entwertet der Server automatisch: Google über `voidedpurchases` (alle 30 Minuten, 14 Tage Rückblick),
+  Apple über die Transaktionshistorie (`revoked=true`) beim Abgleich. Betrag je Ereignis ist der konfigurierte Nettobetrag (`AI_NET_SUBSCRIPTION_MICRO_USD`, `AI_NET_PURCHASE_MICRO_USD`); Betriebskosten über
   `AI_OPERATING_COST_MICRO_USD`, Anteil `AI_BUDGET_REVENUE_SHARE_PERCENT` (0–100), Basisbudget für die kostenlose
   Basis-KI `AI_BUDGET_BASE_ALLOWANCE_MICRO_USD`. Erstattungen, Kündigungen und Ablauf senken das Budget sofort.
   Bei Erreichen antwortet die API `429 BUDGET_EXHAUSTED`; kein OpenAI-Aufruf findet mehr statt.

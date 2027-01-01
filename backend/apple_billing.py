@@ -216,6 +216,24 @@ class AppleClient:
                 return info, (self.verifier.decode(renewal) if isinstance(renewal, str) else {}), item.get("status")
         raise PurchaseRejected
 
+    def revoked_transaction_ids(self, app, txid, max_pages=10):
+        """Transaction ids of refunded/revoked auto-renewable charges of this subscription."""
+        found, revision = [], None
+        for _ in range(max_pages):
+            path = f"/inApps/v2/history/{quote(txid, safe='')}?revoked=true&productType=AUTO_RENEWABLE"
+            if revision:
+                path += f"&revision={quote(revision, safe='')}"
+            data = self._get(app, path)
+            for signed in data.get("signedTransactions") or []:
+                if isinstance(signed, str):
+                    info = self._transaction(app, signed)
+                    if info.get("originalTransactionId") == txid and _ID.fullmatch(str(info.get("transactionId"))):
+                        found.append(str(info["transactionId"]))
+            revision = data.get("revision")
+            if data.get("hasMore") is not True or not isinstance(revision, str):
+                return found
+        raise PurchaseUnavailable
+
 
 def _millis(value):
     if type(value) is not int or value <= 0:
@@ -268,8 +286,27 @@ class AppleSubscriptionVerifier:
             state = "canceled"
         expires_at = _millis(renewal.get("gracePeriodExpiresDate")) if status == 4 else _millis(
             info.get("expiresDate"))
+        try:
+            voided = self.client.revoked_transaction_ids(app, transaction_id(purchase_token))
+        except (PurchaseRejected, PurchaseUnavailable):
+            voided = []  # refunds of older renewals are retried at the next re-verification
         return {"state": state, "expires_at": expires_at,
-                "auto_renewing": renewing, "linked_token": None, "acknowledged": True}
+                "auto_renewing": renewing, "linked_token": None, "acknowledged": True,
+                "payment": self._payment(info), "voided_orders": voided}
+
+    @staticmethod
+    def _payment(info):
+        """Latest charged transaction; free trials, zero-price offers and unpaid promotions are not revenue."""
+        txid = str(info.get("transactionId", ""))
+        price = info.get("price")
+        if (not _ID.fullmatch(txid) or info.get("offerDiscountType") == "FREE_TRIAL"
+                or (price is not None and not (type(price) is int and price > 0))):
+            return None
+        try:
+            paid_at = _millis(info.get("purchaseDate"))
+        except PurchaseUnavailable:
+            return None
+        return {"order_id": txid, "paid_at": paid_at}
 
     def acknowledge(self, app, purchase_token):
         return None  # StoreKit transactions are finished by the app; Apple needs no server acknowledgement

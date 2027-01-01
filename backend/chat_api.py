@@ -265,7 +265,7 @@ class ChatService:
                  max_concurrent=4, clock=time.time, audit=_log, extended=None, basic_limits=None):
         self.store, self.provider = store, provider
         self.limits = limits or cs.ChatLimits()
-        # `extended(app, subject)` is the server-verified paid tier; without it every account gets `limits`.
+        # `extended(app, subject)` is the server-verified paid tier; without a verifier nobody gets it.
         self.extended = extended
         self.basic_limits = basic_limits or self.limits
         self.pricing = pricing or Pricing()
@@ -279,7 +279,7 @@ class ChatService:
     def _plan(self, app, subject):
         """(plan name, limits): the paid tier only when the subscription is verified as active."""
         if self.extended is None:
-            return "extended", self.limits
+            return "basic", self.basic_limits
         try:
             paid = bool(self.extended(app, subject))
         except Exception:
@@ -634,9 +634,8 @@ BASIC_USER_DAILY_COST = 15_000
 def subscription_checker(env, subscriptions):
     if subscriptions is not None:
         return subscriptions.is_extended
-    if env.get("AI_SUBSCRIPTIONS_ENABLED") == "1":
-        return lambda app, subject: False
-    return None
+    # Paid AI needs working purchase verification; without it every account stays on the free basic tier.
+    return lambda app, subject: False
 
 
 def basic_limits_from_environment(env, extended):

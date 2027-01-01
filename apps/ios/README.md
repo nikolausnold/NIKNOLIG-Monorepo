@@ -8,7 +8,7 @@ credentials, or runtime code with the other.
 The apps implement local learning-profile preferences, a truthful local
 assistant preview in NIKNOLIG, offline FAQs and typed escalation tickets through
 the shared support core, separate user-triggered liveness and readiness checks, and
-user-confirmed email handoff. The iOS code does not call the AI-support endpoint.
+user-confirmed email handoff. The support flow itself does not call the AI endpoint; AI chat lives in the billing screen.
 The Defense home screen places the emergency limitation first and directs users
 in immediate danger to local emergency services. Health results distinguish
 unconfigured, timeout, network, HTTP, and invalid-response states; `ready` only
@@ -81,5 +81,8 @@ This repository does not create or retrieve those credentials.
 StoreKit 2 purchase/restore, and server validation via the backend. It needs `NIKNOLIG_ACCOUNT_AUTH_URL`/`_KEY`
 (Defense: `NIKNOLIG_DEFENSE_...`); when empty the screen reports "not configured". See
 `docs/apple-storekit-setup.md` for the required App Store Connect setup.
-New AI subscriptions are disabled in both iOS apps until an authenticated extended-AI feature is available.
-Existing subscription status, management and restoration remain available.
+`modules/billing/ios/AIChat.swift` is the authenticated AI chat (`/v1/chat/*`, account token only); plan, limits and
+budget are decided by the server. The 4.99 EUR/month AI subscription is sold only when the backend reports that it
+can verify Apple purchases, the product has exactly that price and period, and no other subscription is active; the
+StoreKit transaction is finished only after the backend confirmed it. Restore, management and refunds are handled
+through the same backend verification.
