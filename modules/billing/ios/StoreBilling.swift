@@ -527,11 +527,11 @@ final class StoreBilling: ObservableObject {
                         break
                     }
                 } else if isCurrentSession(token, generation: generation) {
-                    if isCurrentSession(token, generation: generation) { notice = failure.message }
+                    notice = failure.message
                 }
                 return
             }
-            notice = failure.message
+            if isCurrentSession(token, generation: generation) { notice = failure.message }
         } catch {
             if isCurrentSession(token, generation: generation) {
                 notice = BillingFailure.unavailable.message
