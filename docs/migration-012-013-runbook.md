@@ -30,6 +30,22 @@ wird neu bestätigt. Preise (Defense 4,99 € einmalig, KI-Abo 4,99 € monatlic
 
    Erwartet vor dem Rollout: Versionen bis `011_…`; nach dem Rollout zusätzlich `012_payment_revenue_ledger` und
    `013_defense_revenue_reverification`.
+4. Vor dem Deployment die unveränderliche Image-ID des **laufenden API-Containers** erfassen, nicht den beim Build
+   überschriebenen Tag `niknolig-health-backend:local`. Das Image anhand dieser ID in einem geschützten Speicher
+   außerhalb der Image-Bereinigung aufbewahren (z. B. mit `docker image save`); die Wiederherstellbarkeit und den
+   Hash des Archivs prüfen. ID und Archiv mit der anschließend erzeugten Pre-012/013-Backup-ID verknüpfen:
+
+   ```bash
+   cd /opt/nold/backend
+   API_CONTAINER=$(env -u COMPOSE_PROJECT_NAME docker compose --project-name backend \
+     --project-directory /opt/nold/backend --env-file production.env -f compose.production.yaml ps -q api)
+   test -n "$API_CONTAINER"
+   PRE_MIGRATION_IMAGE_ID=$(docker inspect --format '{{.Image}}' "$API_CONTAINER")
+   docker image inspect "$PRE_MIGRATION_IMAGE_ID"
+   printf 'Pre-migration API image ID: %s\n' "$PRE_MIGRATION_IMAGE_ID"
+   ```
+
+   Bei fehlendem laufenden Container oder nicht sicher aufbewahrtem Image nicht fortfahren.
 
 ## Deployment
 
@@ -43,17 +59,18 @@ wird neu bestätigt. Preise (Defense 4,99 € einmalig, KI-Abo 4,99 € monatlic
 
 Unmittelbar nach dem Deployment das in diesem Lauf vor der Migration erzeugte Backup identifizieren und seine Backup-ID
 (den UTC-Zeitstempel im Dateinamen `pre-deploy-<UTC-Zeitstempel>.sql.age`), Zeitpunkt, Ciphertext-SHA-256,
-PostgreSQL-Version und verwendete Image-Digests protokollieren. Diese ID ist der Wiederherstellungspunkt vor 012/013.
+PostgreSQL-Version und die vor dem Deployment erfasste API-Image-ID samt Image-Archiv protokollieren. Diese ID ist der Wiederherstellungspunkt vor 012/013.
 Die verschlüsselte Datei aus `/opt/nold/backups` in einen geschützten, separaten Speicher außerhalb dieses automatisch
 rotierten Verzeichnisses kopieren. Vor dem nächsten Deployment Quelle und Archivkopie per SHA-256 vergleichen und die
 Archivkopie mit dem freigegebenen age-Identitätsschlüssel auf Lesbarkeit prüfen:
 
 ```bash
+set -o pipefail
 : "${BACKUP_ID:?Set the UTC timestamp from the pre-deploy filename}"
 : "${BACKUP_ARCHIVE_FILE:?Set the protected archive-copy path outside /opt/nold/backups}"
 sha256sum "/opt/nold/backups/pre-deploy-${BACKUP_ID}.sql.age" "$BACKUP_ARCHIVE_FILE"
 age --decrypt --identity "$AGE_IDENTITY_FILE" "$BACKUP_ARCHIVE_FILE" \
-  | pg_restore --list > /dev/null
+  | pg_restore --file=/dev/null
 ```
 
 Die beiden Hashes müssen übereinstimmen und der Prüfaufruf erfolgreich sein. Nur die verschlüsselte Archivkopie
@@ -94,7 +111,10 @@ Entscheidungsreihenfolge – jeweils die kleinste ausreichende Maßnahme:
    - Die zuvor archivierte Backup-ID verwenden. Das Backup mit `age --decrypt` in eine **isolierte, leere** Datenbank
      einspielen (`pg_restore`); Historie, Prüfsummen, Zeilenzahlen und Anwendungsinvarianten prüfen. In dieser isolierten
      Umgebung zusätzlich das freigegebene Image aus der protokollierten Backup-ID gegen die wiederhergestellte Datenbank
-     starten und Readiness sowie die relevanten Anwendungsprüfungen bestätigen. Bei Fehlern nicht umschalten.
+     starten und Readiness sowie die relevanten Anwendungsprüfungen bestätigen. Für diese Übung ausschließlich
+     nichtproduktive Zugangsdaten und Dienste verwenden und ausgehend den Zugriff auf sämtliche Produktionsanbieter
+     (insbesondere Apple und Google Play) netzseitig sperren; eine isolierte Datenbank allein genügt nicht. Bei Fehlern
+     oder nicht nachgewiesener Isolation nicht umschalten.
    - Erst nach ausdrücklicher Freigabe Produktionsdatenbankverbindung und zugehöriges, mit dem wiederhergestellten
      Schema kompatibles Image als einen Cutover umstellen. `proxy` bleibt zunächst gestoppt: API starten und Readiness
      intern prüfen, dann `proxy` starten, während öffentlicher Zugriff weiterhin netzseitig gesperrt ist. HTTPS-Ziel
