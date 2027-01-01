@@ -342,25 +342,31 @@ final class StoreBilling: ObservableObject {
         case .invalid:
             notice = "Der Link ist ungültig. Bitte fordern Sie einen neuen an."
         case .recovery(let code):
-            guard credentials.loadVerifier(staged: true) == nil else {
-                notice = "Die letzte Anfrage ist noch nicht bestätigt. Bitte warten Sie oder fordern Sie einen neuen Link an."
+            guard !busy else {
+                notice = "Die Anfrage wird noch bearbeitet. Bitte versuchen Sie es erneut."
                 return true
             }
-            guard let verifier = credentials.loadVerifier() else {
+            let verifiers = [credentials.loadVerifier(), credentials.loadVerifier(staged: true)].compactMap { $0 }
+            guard !verifiers.isEmpty else {
                 notice = "Dieser Link passt nicht zu einer Anfrage auf diesem Gerät. Bitte fordern Sie das Zurücksetzen in dieser App an."
                 return true
             }
             busy = true
             defer { busy = false }
-            let result = await auth.exchange(code: code, verifier: verifier)
-            if case .success(let access, _) = result {
-                if credentials.loadVerifier() == verifier { credentials.clearVerifier() }
-                recoveryToken = access
-                recoveryPending = true
-                info = "Bitte wählen Sie ein neues Passwort."
-            } else {
+            for verifier in verifiers {
+                let result = await auth.exchange(code: code, verifier: verifier)
+                if case .success(let access, _) = result {
+                    if credentials.loadVerifier() == verifier { credentials.clearVerifier() }
+                    if credentials.loadVerifier(staged: true) == verifier { credentials.clearStagedVerifier() }
+                    recoveryToken = access
+                    recoveryPending = true
+                    notice = nil
+                    info = "Bitte wählen Sie ein neues Passwort."
+                    break
+                }
                 notice = result.isRetryable || result == .notConfigured || result == .configRejected
                     ? result.message : "Der Link ist abgelaufen oder ungültig. Bitte fordern Sie einen neuen an."
+                if result != .verifierMismatch { break }
             }
         }
         return true
@@ -437,21 +443,25 @@ final class StoreBilling: ObservableObject {
         }
     }
 
-    func chatRenewal() -> (String) async -> String? {
+    func chatRenewal() -> (String) async throws -> String {
         let generation = sessionGeneration
         return { [weak self] token in
-            guard let self else { return nil }
+            guard let self else { throw ChatFailure.unauthorized }
             switch await self.renewSession(expired: token, generation: generation) {
             case .renewed:
-                return self.sessionGeneration == generation ? self.accessToken : nil
+                guard self.sessionGeneration == generation, let token = self.accessToken else {
+                    throw ChatFailure.unauthorized
+                }
+                return token
             case .rejected:
                 if self.isCurrentSession(token, generation: generation) { self.signOut() }
             case .failed(let message):
                 if self.isCurrentSession(token, generation: generation) { self.notice = message }
+                throw ChatFailure.renewalUnavailable(message)
             case .superseded:
                 break
             }
-            return nil
+            throw ChatFailure.unauthorized
         }
     }
 
@@ -675,14 +685,15 @@ final class StoreBilling: ObservableObject {
     }
 
     // Finishes the StoreKit transaction only after the backend accepted it, so an outage is retried on next launch.
-    private func redeem(_ transaction: StoreTransaction) async -> Bool {
+    private func redeem(_ transaction: StoreTransaction, renewing: Bool = true) async -> Bool {
         guard let api = api, let token = accessToken else { return false }
         let generation = sessionGeneration
         guard transaction.revocationDate == nil else {
             if isCurrentSession(token, generation: generation) { await refresh() }
             return false
         }
-        guard transaction.appAccountToken == accountToken(for: transaction.productID) else { return false }
+        guard let account = accountToken(for: transaction.productID),
+              transaction.appAccountToken == account else { return false }
         let isSubscription = transaction.productID == subscriptionProductID
         let reference = String(transaction.originalID)
         let body = ["productId": transaction.productID, "purchaseToken": "apple:" + reference]
@@ -707,6 +718,21 @@ final class StoreBilling: ObservableObject {
             await refresh()
             return true
         } catch let failure as BillingFailure {
+            if failure == .unauthorized, renewing, sessionGeneration == generation {
+                switch await renewSession(expired: token, generation: generation) {
+                case .renewed:
+                    guard sessionGeneration == generation, accessToken != nil,
+                          accountToken(for: transaction.productID) == account else { return false }
+                    return await redeem(transaction, renewing: false)
+                case .rejected:
+                    if isCurrentSession(token, generation: generation) { signOut(); notice = failure.message }
+                case .failed(let message):
+                    if isCurrentSession(token, generation: generation) { notice = message }
+                case .superseded:
+                    break
+                }
+                return false
+            }
             if isCurrentSession(token, generation: generation) { notice = failure.message }
             return false
         } catch {

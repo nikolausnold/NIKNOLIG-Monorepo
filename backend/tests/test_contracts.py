@@ -631,6 +631,9 @@ class IosAccountFlowTests(unittest.TestCase):
         handler = billing.split("func handle(link url: URL)", 1)[1].split("func completePasswordReset", 1)[0]
         self.assertEqual(1, handler.count("credentials.clearVerifier()"))
         self.assertIn("if credentials.loadVerifier() == verifier { credentials.clearVerifier() }", handler)
+        self.assertIn("credentials.loadVerifier(staged: true)", handler)
+        self.assertIn("if result != .verifierMismatch { break }", handler)
+        self.assertIn('case code == "bad_code_verifier": return .verifierMismatch', auth)
         section = billing.split("private var accountSection:", 1)[1].split("private func switchMode", 1)[0]
         self.assertLess(section.index("if billing.recoveryPending"), section.index("else if billing.signedIn"))
 
@@ -650,6 +653,13 @@ class IosAccountFlowTests(unittest.TestCase):
         self.assertIn("credentialStorageFailed", renewal)
         self.assertIn("renewing: false", billing.split("private func checkPurchaseEligibility", 1)[1])
         self.assertIn("return try await operation(renewed)", chat)
+        self.assertIn("case .rateLimited, .providerUnavailable, .unavailable, .renewalUnavailable: return true", chat)
+        self.assertIn("throw ChatFailure.renewalUnavailable(message)", billing)
+        redemption = billing.split("private func redeem(", 1)[1].split("private func handle(", 1)[0]
+        self.assertIn("return await redeem(transaction, renewing: false)", redemption)
+        self.assertIn("accountToken(for: transaction.productID) == account", redemption)
+        self.assertLess(redemption.index('"/v1/subscriptions/ai/purchase"'), redemption.index("await transaction.finish()"))
+        self.assertLess(redemption.index('"/v1/entitlements/defense/purchase"'), redemption.rindex("await transaction.finish()"))
         self.assertNotIn("if failure == .unauthorized { onUnauthorized() }", chat)
 
 

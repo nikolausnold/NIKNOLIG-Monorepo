@@ -28,6 +28,7 @@ enum AccountAuthResult: Equatable {
     case samePassword
     case credentialStorageFailed
     case requestRejected
+    case verifierMismatch
     /// The account service refused this app's own configuration (key, project or provider), not the user's input.
     case configRejected
 
@@ -54,6 +55,7 @@ enum AccountAuthResult: Equatable {
         case .configRejected: return "Der Kontodienst hat die Konfiguration dieser App abgelehnt. Bitte die App aktualisieren oder den Support kontaktieren."
         case .credentialStorageFailed: return "Die Sitzung konnte nicht sicher auf diesem Gerät gespeichert werden. Bitte versuchen Sie es erneut."
         case .requestRejected: return "Die Anfrage wurde abgelehnt. Bitte später erneut versuchen."
+        case .verifierMismatch: return "Der Link passt nicht zu dieser Anfrage."
         }
     }
 
@@ -375,6 +377,7 @@ struct AccountAuthClient {
         case code == "weak_password": return .weakPassword
         case code == "user_already_exists" || code == "email_exists": return .alreadyRegistered
         case code == "same_password": return .samePassword
+        case code == "bad_code_verifier": return .verifierMismatch
         case code == "validation_failed" || code == "email_address_invalid": return .invalidEmail
         case code == "over_email_send_rate_limit" || code == "over_request_rate_limit": return .rateLimited
         case code.map { configurationRejections.contains($0) } == true || message.lowercased().contains("api key"):

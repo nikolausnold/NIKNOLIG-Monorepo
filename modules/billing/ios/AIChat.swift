@@ -79,11 +79,12 @@ enum ChatFailure: Error, Equatable {
     case validation
     case unavailable
     case invalid
+    case renewalUnavailable(String)
 
     /// Failures after which the same message may be sent again with the same client message id.
     var isRetryable: Bool {
         switch self {
-        case .rateLimited, .providerUnavailable, .unavailable: return true
+        case .rateLimited, .providerUnavailable, .unavailable, .renewalUnavailable: return true
         default: return false
         }
     }
@@ -103,6 +104,7 @@ enum ChatFailure: Error, Equatable {
         case .validation: return "Die Nachricht wurde abgelehnt. Bitte kürzen oder ändern Sie sie."
         case .unavailable: return "Der Dienst ist vorübergehend nicht erreichbar. Bitte später erneut versuchen."
         case .invalid: return "Ungültige Antwort des Servers."
+        case .renewalUnavailable(let message): return message
         }
     }
 
@@ -209,12 +211,12 @@ final class AIChatModel: ObservableObject {
 
     private let api: AIChatAPI
     private var token: String
-    private let onUnauthorized: (String) async -> String?
+    private let onUnauthorized: (String) async throws -> String
     private var conversationID = UUID().uuidString.lowercased()
     // Re-sending after a transient failure reuses the id so the server answers a duplicate exactly once.
     private var pending: (clientID: String, text: String)?
 
-    init(origin: URL, token: String, onUnauthorized: @escaping (String) async -> String?) {
+    init(origin: URL, token: String, onUnauthorized: @escaping (String) async throws -> String) {
         api = AIChatAPI(origin: origin)
         self.token = token
         self.onUnauthorized = onUnauthorized
@@ -234,7 +236,7 @@ final class AIChatModel: ObservableObject {
         do {
             return try await operation(used)
         } catch ChatFailure.unauthorized {
-            guard let renewed = await onUnauthorized(used) else { throw ChatFailure.unauthorized }
+            let renewed = try await onUnauthorized(used)
             token = renewed
             return try await operation(renewed)
         }
@@ -335,7 +337,7 @@ final class AIChatModel: ObservableObject {
 struct AIChatView: View {
     @StateObject private var model: AIChatModel
 
-    init(origin: URL, token: String, onUnauthorized: @escaping (String) async -> String?) {
+    init(origin: URL, token: String, onUnauthorized: @escaping (String) async throws -> String) {
         _model = StateObject(wrappedValue: AIChatModel(origin: origin, token: token, onUnauthorized: onUnauthorized))
     }
 
