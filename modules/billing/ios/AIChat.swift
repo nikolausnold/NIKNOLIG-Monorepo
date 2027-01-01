@@ -12,10 +12,33 @@ struct ChatMessage: Decodable, Identifiable, Equatable {
     let content: String
 }
 
+struct ChatSafetyWarning: Decodable, Equatable, Identifiable {
+    let code: String
+    let severity: String
+
+    var id: String { "\(code):\(severity)" }
+
+    var message: String {
+        switch code {
+        case "SECRET_REDACTED":
+            return "Elektro-Engel: Sensible Daten (z. B. Kartennummer, Passwort oder Schlüssel) wurden vor der Verarbeitung entfernt und nicht gespeichert."
+        case "PHISHING_INDICATOR":
+            return "Elektro-Engel: Die Nachricht enthält Merkmale eines Phishing-Versuchs. Öffne keine Links und gib keine Daten ein."
+        case "CREDENTIAL_REQUEST":
+            return "Elektro-Engel: Es wird nach Zugangsdaten gefragt. Gib Passwörter oder Codes nie weiter."
+        case "PROMPT_INJECTION":
+            return "Elektro-Engel: Die Eingabe versucht, die KI-Anweisungen zu überschreiben. Sie wurde als unzuverlässig behandelt."
+        default:
+            return "Elektro-Engel hat einen Hinweis zur Eingabe erkannt."
+        }
+    }
+}
+
 struct ChatReply: Decodable {
     let conversationId: String
     let userMessage: ChatMessage
     let assistantMessage: ChatMessage
+    let warnings: [ChatSafetyWarning]?
     let usage: AIUsage?
 }
 
@@ -178,6 +201,8 @@ final class AIChatModel: ObservableObject {
     @Published private(set) var conversations: [ChatConversationSummary] = []
     @Published private(set) var usage: AIUsage?
     @Published private(set) var sending = false
+    @Published private(set) var changingConversation = false
+    @Published private(set) var safetyWarningsByMessage: [String: [ChatSafetyWarning]] = [:]
     @Published var input = ""
     @Published var notice: String?
 
@@ -196,8 +221,11 @@ final class AIChatModel: ObservableObject {
 
     var remainingCharacters: Int { AIChatAPI.maxMessageCharacters - input.count }
     var canSend: Bool {
-        !sending && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && remainingCharacters >= 0
+        !sending && !changingConversation
+            && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && remainingCharacters >= 0
     }
+
+    private var canChangeConversation: Bool { !sending && !changingConversation }
 
     func load() async {
         do {
@@ -211,20 +239,28 @@ final class AIChatModel: ObservableObject {
     }
 
     func startNewConversation() {
-        guard !sending else { return }
+        guard canChangeConversation else { return }
+        resetConversation()
+    }
+
+    private func resetConversation() {
         conversationID = UUID().uuidString.lowercased()
         messages = []
         pending = nil
+        safetyWarningsByMessage = [:]
         notice = nil
     }
 
     func open(_ summary: ChatConversationSummary) async {
-        guard !sending else { return }
+        guard canChangeConversation else { return }
+        changingConversation = true
+        defer { changingConversation = false }
         do {
             let loaded = try await api.messages(token: token, conversation: summary.id)
             conversationID = summary.id
             messages = loaded
             pending = nil
+            safetyWarningsByMessage = [:]
             notice = nil
         } catch {
             fail(error)
@@ -232,10 +268,12 @@ final class AIChatModel: ObservableObject {
     }
 
     func delete(_ summary: ChatConversationSummary) async {
-        guard !sending else { return }
+        guard canChangeConversation else { return }
+        changingConversation = true
+        defer { changingConversation = false }
         do {
             try await api.delete(token: token, conversation: summary.id)
-            if summary.id == conversationID { startNewConversation() }
+            if summary.id == conversationID { resetConversation() }
             conversations = try await api.conversations(token: token)
         } catch {
             fail(error)
@@ -243,7 +281,8 @@ final class AIChatModel: ObservableObject {
     }
 
     func send() async {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draft = input
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
         let clientID: String
         if let pending, pending.text == text {
@@ -258,8 +297,11 @@ final class AIChatModel: ObservableObject {
         do {
             let reply = try await api.post(token: token, conversation: conversationID, clientMessage: clientID, text: text)
             pending = nil
-            input = ""
+            if input == draft { input = "" }
             conversationID = reply.conversationId
+            if let warnings = reply.warnings, !warnings.isEmpty {
+                safetyWarningsByMessage[reply.assistantMessage.id] = warnings
+            }
             for message in [reply.userMessage, reply.assistantMessage] where !messages.contains(message) {
                 messages.append(message)
             }
@@ -305,6 +347,13 @@ struct AIChatView: View {
                             Text(message.role == "user" ? "Sie" : "KI")
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(message.content)
+                            if let warnings = model.safetyWarningsByMessage[message.id] {
+                                ForEach(warnings) { warning in
+                                    Text(warning.message)
+                                        .font(.footnote)
+                                        .foregroundStyle(.orange)
+                                }
+                            }
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -315,8 +364,10 @@ struct AIChatView: View {
                             Button(summary.title.isEmpty ? "Gespräch" : summary.title) {
                                 Task { await model.open(summary) }
                             }
+                            .disabled(model.sending || model.changingConversation)
                             .swipeActions {
                                 Button("Löschen", role: .destructive) { Task { await model.delete(summary) } }
+                                    .disabled(model.sending || model.changingConversation)
                             }
                         }
                     }
@@ -336,7 +387,7 @@ struct AIChatView: View {
                         .foregroundStyle(model.remainingCharacters < 0 ? .red : .secondary)
                     Spacer()
                     Button("Neues Gespräch") { model.startNewConversation() }
-                        .disabled(model.sending)
+                        .disabled(model.sending || model.changingConversation)
                     Button(model.sending ? "Senden …" : "Senden") { Task { await model.send() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(!model.canSend)

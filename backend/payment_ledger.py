@@ -54,8 +54,11 @@ def record(connection, *, kind: str, purchase_token: str, event_key: bytes, paid
                 "(event_key_hash, store, kind, source_token_hash, paid_at, verified_at) "
                 "VALUES (%s, %s, %s, %s, LEAST(%s, now()), now()) "
                 "ON CONFLICT (event_key_hash) DO UPDATE SET verified_at = now(), "
+                "paid_at = CASE WHEN EXCLUDED.store = 'google_play' AND EXCLUDED.kind = 'subscription' "
+                "THEN EXCLUDED.paid_at ELSE payment_revenue_events.paid_at END, "
                 "voided_at = CASE WHEN %s THEN NULL ELSE payment_revenue_events.voided_at END "
-                "WHERE payment_revenue_events.source_token_hash = EXCLUDED.source_token_hash",
+                "WHERE payment_revenue_events.source_token_hash = EXCLUDED.source_token_hash "
+                "AND payment_revenue_events.store = EXCLUDED.store AND payment_revenue_events.kind = EXCLUDED.kind",
                 (event_key, store_of(purchase_token), kind, token_digest(purchase_token), paid_at, reopen))
     except psycopg.errors.UndefinedTable:
         return

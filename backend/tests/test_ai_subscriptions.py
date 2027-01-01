@@ -1,3 +1,5 @@
+import io
+import json
 import os
 import secrets
 import sys
@@ -110,12 +112,12 @@ class ViewTests(unittest.TestCase):
 
 
 class VerifierTests(unittest.TestCase):
-    def fetch(self, payload, account="acct", app="niknolig"):
+    def fetch(self, payload, account="acct", app="niknolig", order=None):
         calls = []
 
         def call(request, oauth=False):
             calls.append((request.method, request.full_url))
-            return payload if request.method == "GET" else {}
+            return order if "/orders/" in request.full_url else payload
 
         play = verifier()
         with patch.object(play, "_access_token", return_value="t"), patch.object(play, "_call", side_effect=call):
@@ -144,16 +146,75 @@ class VerifierTests(unittest.TestCase):
             return [{"productId": PRODUCT, "expiryTime": "2026-12-31T00:00:00Z",
                      "autoRenewingPlan": {"autoRenewEnabled": True}, **extra}]
 
-        paid = self.fetch(play_payload("acct", startTime="2026-01-01T00:00:00Z",
-                                       lineItems=item(latestSuccessfulOrderId="GPA.1..2")))[0]["payment"]
+        payload = play_payload("acct", startTime="2026-01-01T00:00:00Z",
+                               lineItems=item(latestSuccessfulOrderId="GPA.1..2"))
+        order = {"orderId": "GPA.1..2", "purchaseToken": TOKEN, "state": "PROCESSED",
+                 "orderHistory": {"processedEvent": {"eventTime": "2026-11-30T23:59:59-05:00"}}}
+        info, calls = self.fetch(payload, order=order)
+        paid = info["payment"]
         self.assertEqual("GPA.1..2", paid["order_id"])
-        self.assertEqual(datetime(2026, 12, 1, tzinfo=timezone.utc), paid["paid_at"])
+        self.assertEqual(datetime(2026, 12, 1, 4, 59, 59, tzinfo=timezone.utc), paid["paid_at"])
+        self.assertIn("/com.niknolig.app/orders/GPA.1..2", calls[1][1])
+        for invalid in (None, {}, dict(order, orderId="other"), dict(order, purchaseToken="other"),
+                        dict(order, state="PENDING"), dict(order, orderHistory={}),
+                        dict(order, orderHistory={"processedEvent": {"eventTime": "9999-12-01T00:00:00Z"}}),
+                        dict(order, orderHistory={"processedEvent": {"eventTime": "2026-12-01T00:00:00"}}),
+                        dict(order, orderHistory={"processedEvent": {"eventTime": "not-a-time"}})):
+            self.assertIsNone(self.fetch(payload, order=invalid)[0]["payment"])
         for payload in (play_payload("acct", startTime="2026-01-01T00:00:00Z", lineItems=item()),
                         play_payload("acct", startTime="2026-01-01T00:00:00Z", testPurchase={},
                                      lineItems=item(latestSuccessfulOrderId="GPA.1")),
                         play_payload("acct", startTime="2026-01-01T00:00:00Z",
                                      lineItems=item(latestSuccessfulOrderId="GPA.1", offerPhase={"freeTrial": {}}))):
             self.assertIsNone(self.fetch(payload)[0]["payment"])
+
+    def test_order_lookup_failure_does_not_reject_subscription(self):
+        play = verifier()
+        payload = play_payload("acct", lineItems=[{
+            "productId": PRODUCT, "expiryTime": "2026-12-31T00:00:00Z",
+            "latestSuccessfulOrderId": "GPA.1"}])
+        with patch.object(play, "_access_token", return_value="t"), patch.object(
+                play, "_call", side_effect=[payload, ent.PurchaseUnavailable]):
+            info = play.fetch("niknolig", TOKEN, "acct")
+        self.assertEqual("active", info["state"])
+        self.assertIsNone(info["payment"])
+
+    def test_voided_reads_large_complete_pages_and_paginates(self):
+        play = verifier()
+        requests = []
+        items = [{"purchaseToken": "x" * 150, "orderId": str(i)} for i in range(500)]
+        responses = [
+            {"voidedPurchases": items, "tokenPagination": {"nextPageToken": "next/+"}},
+            {"voidedPurchases": [{"purchaseToken": "last", "orderId": "renewal"}]},
+            {"voidedPurchases": [{"purchaseToken": "sub", "orderId": "order"}]},
+        ]
+        def open_page(request, timeout):
+            requests.append(request.full_url)
+            return io.BytesIO(json.dumps(responses.pop(0)).encode())
+
+        with patch.object(play, "_access_token", return_value="t"), patch.object(
+                subs.urlrequest, "urlopen", side_effect=open_page):
+            result = play.voided("niknolig", NOW)
+        self.assertGreater(len(json.dumps(items)), 65536)
+        self.assertEqual(502, len(result))
+        self.assertEqual(("purchase", "last", "renewal"), result[-2])
+        self.assertEqual(("subscription", "sub", "order"), result[-1])
+        self.assertIn("token=next%2F%2B", requests[1])
+        self.assertIn("type=1", requests[2])
+
+    def test_voided_rejects_oversized_truncated_and_unbounded_pages(self):
+        play = verifier()
+        for raw in (b'{"voidedPurchases":[', b'{"voidedPurchases":[]}' + b" " * 100):
+            with self.subTest(raw=raw), patch.object(play, "_access_token", return_value="t"), patch.object(
+                    subs, "VOIDED_MAX_RESPONSE_BYTES", 64), patch.object(
+                    subs.urlrequest, "urlopen", return_value=io.BytesIO(raw)):
+                with self.assertRaises(ent.PurchaseUnavailable):
+                    play.voided("niknolig", NOW)
+        with patch.object(play, "_access_token", return_value="t"), patch.object(
+                subs, "VOIDED_MAX_PAGES", 2), patch.object(
+                play, "_call_voided", return_value={"tokenPagination": {"nextPageToken": "next"}}):
+            with self.assertRaises(ent.PurchaseUnavailable):
+                play.voided("niknolig", NOW)
 
     def test_foreign_wrong_product_pending_and_unknown_are_rejected(self):
         for payload in (play_payload("someone-else"),
@@ -344,7 +405,7 @@ class PostgreSQLTests(unittest.TestCase):
                             approve_device_push=True, approve_ai_subscriptions=True)
             versions = [r[0] for r in connection.execute(
                 "SELECT version FROM backend_schema_migrations ORDER BY version")]
-            self.assertEqual("012_payment_revenue_ledger", versions[-1])
+            self.assertEqual("013_defense_revenue_reverification", versions[-1])
             migrate.check_ready(connection)
         self.store.ping()
         with self.connect() as connection:
@@ -457,6 +518,24 @@ class PostgreSQLTests(unittest.TestCase):
         self.expire(verified_at="now() - interval '2 hours'")
         self.service.status("niknolig", self.user)
         self.assertEqual(before, self.ceiling(policy))
+
+    def test_reverification_corrects_legacy_payment_time_without_reopening_refund(self):
+        import payment_ledger
+
+        order = "GPA." + uuid.uuid4().hex
+        key = payment_ledger.subscription_key(self.token, order)
+        old_time = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        actual_time = datetime(2026, 11, 30, 23, 58, tzinfo=timezone.utc)
+        with self.connect() as connection:
+            payment_ledger.record(connection, kind="subscription", purchase_token=self.token,
+                                  event_key=key, paid_at=old_time)
+            payment_ledger.void_event(connection, key)
+            subs.record_payment(connection, self.token, {"payment": {"order_id": order, "paid_at": actual_time}})
+            row = connection.execute(
+                "SELECT paid_at, voided_at FROM payment_revenue_events WHERE event_key_hash = %s", (key,)
+            ).fetchone()
+            self.assertEqual(actual_time, row[0])
+            self.assertIsNotNone(row[1])
 
     def test_stale_store_verification_stops_counting_revenue(self):
         import ai_budget

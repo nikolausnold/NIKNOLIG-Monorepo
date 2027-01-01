@@ -62,8 +62,9 @@ struct AISubscription: Decodable, Equatable {
     let appAccountToken: String?
     let productId: String?
 
-    /// The server reports a product and an Apple account token only while Apple purchase verification is configured.
-    var appleVerificationReady: Bool { productId != nil && appAccountToken != nil }
+    /// The server only returns an account token when Apple purchase verification is configured.
+    /// `productId` may describe the Google Play product and is not an Apple readiness signal.
+    var appleVerificationReady: Bool { appAccountToken != nil }
 
     /// A paid subscription on either store may still renew or recover, so no second one is sold meanwhile.
     var blocksNewPurchase: Bool { active || state == "on_hold" }

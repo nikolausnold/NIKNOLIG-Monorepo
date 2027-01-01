@@ -16,6 +16,7 @@ import os
 import sys
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
+from urllib import error as urlerror
 from urllib import request as urlrequest
 from uuid import uuid4
 
@@ -44,6 +45,7 @@ FUNDING_REVERIFY_BATCH_SIZE = 100
 VOIDED_POLL_SECONDS = 1800
 VOIDED_LOOKBACK_DAYS = 14
 VOIDED_MAX_PAGES = 20
+VOIDED_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 ACCESS_STATES = frozenset({"active", "canceled", "grace"})
 PLAY_STATES = {
     "SUBSCRIPTION_STATE_ACTIVE": "active",
@@ -386,10 +388,9 @@ class PlaySubscriptionVerifier(PlayPurchaseVerifier):
         expires = expires.astimezone(timezone.utc)
         return {"state": state, "expires_at": expires,
                 "auto_renewing": renewing, "linked_token": linked if isinstance(linked, str) else None,
-                "acknowledged": acknowledged, "payment": self._payment(data, items[0], expires)}
+                "acknowledged": acknowledged, "payment": self._payment(app, purchase_token, data, items[0])}
 
-    @staticmethod
-    def _payment(data, item, expires):
+    def _payment(self, app, purchase_token, data, item):
         """Latest charged renewal: test purchases, free trials and zero-price phases are never revenue."""
         order_id = item.get("latestSuccessfulOrderId")
         if (not isinstance(order_id, str) or not 0 < len(order_id) <= 128 or "testPurchase" in data
@@ -399,15 +400,45 @@ class PlaySubscriptionVerifier(PlayPurchaseVerifier):
         price = plan.get("recurringPrice") if isinstance(plan, dict) else None
         if isinstance(price, dict) and not (price.get("units") not in (None, "0") or price.get("nanos")):
             return None
+        package = quote(self.packages[app], safe="")
         try:
-            started = datetime.fromisoformat(str(data["startTime"]).replace("Z", "+00:00"))
-        except (KeyError, ValueError):
+            order = self._call(urlrequest.Request(
+                f"{PLAY_API}/{package}/orders/{quote(order_id, safe='')}",
+                method="GET", headers={"Authorization": "Bearer " + self._access_token()}))
+        except (PurchaseRejected, PurchaseRetired, PurchaseUnavailable):
             return None
-        if started.tzinfo is None:
+        if (not isinstance(order, dict) or order.get("orderId") != order_id
+                or order.get("purchaseToken") != purchase_token or order.get("state") != "PROCESSED"):
             return None
-        # The product is billed monthly: the payment date is the start of the current billing period.
-        month = timedelta(days=30)
-        return {"order_id": order_id, "paid_at": max(started.astimezone(timezone.utc), expires - month)}
+        history = order.get("orderHistory")
+        event = history.get("processedEvent") if isinstance(history, dict) else None
+        timestamp = event.get("eventTime") if isinstance(event, dict) else None
+        if not isinstance(timestamp, str):
+            return None
+        try:
+            paid_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            if paid_at.tzinfo is None:
+                return None
+            paid_at = paid_at.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            return None
+        if paid_at > datetime.now(timezone.utc):
+            return None
+        return {"order_id": order_id, "paid_at": paid_at}
+
+    @staticmethod
+    def _call_voided(req):
+        try:
+            with urlrequest.urlopen(req, timeout=4) as response:  # noqa: S310 fixed https URL
+                raw = response.read(VOIDED_MAX_RESPONSE_BYTES + 1)
+            if len(raw) > VOIDED_MAX_RESPONSE_BYTES:
+                raise PurchaseUnavailable
+            data = json.loads(raw)
+        except (urlerror.URLError, OSError, TimeoutError, ValueError, UnicodeDecodeError):
+            raise PurchaseUnavailable from None
+        if not isinstance(data, dict):
+            raise PurchaseUnavailable
+        return data
 
     def voided(self, app, since):
         """(kind, purchase token, order id) Google voided (refunds, chargebacks) since `since`."""
@@ -419,15 +450,22 @@ class PlaySubscriptionVerifier(PlayPurchaseVerifier):
                 query = f"startTime={int(since.timestamp() * 1000)}&type={kind}&maxResults=1000"
                 if page:
                     query += f"&token={quote(page, safe='')}"
-                data = self._call(urlrequest.Request(
+                data = self._call_voided(urlrequest.Request(
                     f"{PLAY_API}/{package}/purchases/voidedpurchases?{query}",
                     headers={"Authorization": f"Bearer {self._access_token()}"}))
-                for item in data.get("voidedPurchases") or []:
+                purchases = data.get("voidedPurchases", [])
+                if not isinstance(purchases, list):
+                    raise PurchaseUnavailable
+                for item in purchases:
                     if isinstance(item, dict) and isinstance(item.get("purchaseToken"), str):
                         found.append(("purchase" if kind == 0 else "subscription",
                                       item["purchaseToken"], item.get("orderId")))
                 pagination = data.get("tokenPagination")
+                if pagination is not None and not isinstance(pagination, dict):
+                    raise PurchaseUnavailable
                 page = pagination.get("nextPageToken") if isinstance(pagination, dict) else None
+                if page is not None and not isinstance(page, str):
+                    raise PurchaseUnavailable
                 if not page:
                     break
             else:

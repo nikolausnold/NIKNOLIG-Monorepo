@@ -53,18 +53,18 @@ class MemoryStore:
 
     stale = False
 
-    def mark_verified(self, account, token, purchased_at):
-        self.verified = (account, token, purchased_at)
-        self.rows[account]["purchased_at"] = purchased_at
+    def mark_verified(self, account, token, purchase):
+        self.verified = (account, token, purchase)
+        self.rows[account]["purchased_at"] = purchase.purchased_at
 
     def revoke(self, account, token):
         self.rows[account]["revoked_at"] = NOW
 
-    def record_purchase(self, account, token, purchased_at):
+    def record_purchase(self, account, token, purchase):
         if self.tokens.setdefault(token, account) != account:
             raise ent.Conflict
         row = self.rows.setdefault(account, {"trial_started_at": None, "trial_ends_at": None, "purchased_at": None})
-        row["purchased_at"] = purchased_at
+        row["purchased_at"] = purchase.purchased_at
         row["revoked_at"] = None
         return self.status(account)
 
@@ -78,7 +78,7 @@ class FakeVerifier:
         self.calls.append((token, account))
         if self.outcome:
             raise self.outcome
-        return NOW
+        return ent.VerifiedPurchase(NOW, True)
 
 
 def authenticate(token):
@@ -173,6 +173,17 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(store.rows["user-1"]["purchased_at"], NOW)
         replay = c.post("/v1/entitlements/defense/purchase", headers=auth("defense2"), json=PURCHASE)
         self.assertEqual(replay.status_code, 409)
+
+    def test_ineligible_purchase_remains_entitled_through_reverification(self):
+        verifier = FakeVerifier()
+        verifier.verify = lambda *args, **kwargs: ent.VerifiedPurchase(NOW, False)
+        store = MemoryStore()
+        c = client(verifier, store)
+        response = c.post("/v1/entitlements/defense/purchase", headers=auth(), json=PURCHASE)
+        self.assertEqual((response.status_code, response.json()["state"]), (200, "purchased"))
+        store.stale = True
+        self.assertEqual(c.get("/v1/entitlements/defense", headers=auth()).json()["state"], "purchased")
+        self.assertFalse(store.verified[2].revenue_eligible)
 
     def test_app_account_token_is_only_returned_when_apple_billing_is_configured(self):
         play = FakeVerifier()
@@ -338,10 +349,21 @@ class VerifierTests(unittest.TestCase):
     def test_valid_purchase_is_acknowledged_once(self):
         good = {"purchaseState": 0, "acknowledgementState": 0,
                 "obfuscatedExternalAccountId": ent.account_hash("user-1"), "purchaseTimeMillis": "1796083200000"}
-        calls, purchased_at = self.run_verify(good)
+        calls, purchase = self.run_verify(good)
         self.assertTrue(calls[-1].endswith(":acknowledge"))
-        self.assertEqual(datetime.fromtimestamp(1796083200, tz=timezone.utc), purchased_at)
+        self.assertEqual(datetime.fromtimestamp(1796083200, tz=timezone.utc), purchase.purchased_at)
+        self.assertTrue(purchase.revenue_eligible)
         self.assertEqual(len(self.run_verify({**good, "acknowledgementState": 1})[0]), 1)
+
+    def test_test_and_unrecognized_purchase_types_are_not_revenue(self):
+        good = {"purchaseState": 0, "obfuscatedExternalAccountId": ent.account_hash("user-1"),
+                "purchaseTimeMillis": "1796083200000"}
+        for value in (0, 1, 2, None, False, "0"):
+            with self.subTest(purchase_type=value):
+                calls, purchase = self.run_verify({**good, "purchaseType": value})
+                self.assertFalse(purchase.revenue_eligible)
+                self.assertEqual(purchase.purchased_at, NOW)
+                self.assertTrue(calls[-1].endswith(":acknowledge"))
 
     def test_wrong_account_or_state_is_rejected(self):
         for data in ({"purchaseState": 1, "obfuscatedExternalAccountId": ent.account_hash("user-1")},
@@ -399,6 +421,73 @@ class PostgreSQLStoreTests(unittest.TestCase):
             self.assertEqual(versions[-1], "005_defense_hardship_access")
             migrate.check_ready(connection)
 
+    def test_legacy_revenue_is_quarantined_until_eligible_reverification(self):
+        name = "revenue_upgrade_" + uuid.uuid4().hex[:10]
+        with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+            admin.execute(f'CREATE DATABASE "{name}"')
+        try:
+            params = dict(self.params, dbname=name)
+            store = ent.EntitlementStore(lambda: psycopg.connect(**params))
+            with psycopg.connect(**params) as connection:
+                migrate.migrate(connection, approve_contract=True, approve_device_api=True,
+                                approve_entitlements=True, approve_memory=True,
+                                approve_ai_chat=True, approve_device_push=True)
+                for version in (migrate.AI_SUBSCRIPTIONS, migrate.AI_SUBSCRIPTION_PRIVACY,
+                                migrate.AI_SUBSCRIPTION_ACCOUNT_GUARDS):
+                    migrate._apply_script(connection, version)
+                connection.commit()
+            for account, token in (("paid", "paid-token"), ("test", "test-token")):
+                self.assertEqual(store.record_purchase(
+                    account, token, ent.VerifiedPurchase(NOW, True))["state"], "purchased")
+            with psycopg.connect(**params) as connection:
+                migrate._apply_script(connection, migrate.PAYMENT_REVENUE_LEDGER)
+                connection.execute(
+                    "INSERT INTO ai_subscriptions (app, account_id, purchase_token_hash, purchase_token, "
+                    "state, expires_at, auto_renewing, verified_at, verification_retry_at) "
+                    "VALUES ('niknolig', 'subscriber', %s, 'subscription-token', 'active', "
+                    "now() + interval '1 day', true, now(), now() + interval '1 day')",
+                    (ent.token_hash("subscription-token"),))
+                for token, revoked in (("subscription-token", False), ("old-refund", True)):
+                    connection.execute(
+                        "INSERT INTO payment_revenue_events "
+                        "(event_key_hash, store, kind, source_token_hash, paid_at, verified_at, voided_at) "
+                        "VALUES (%s, 'apple', 'subscription', %s, now(), now(), "
+                        "CASE WHEN %s THEN now() END)",
+                        (ent.token_hash(token), ent.token_hash(token), revoked))
+                connection.commit()
+                migrate.migrate(connection, approve_ai_subscriptions=True)
+                migrate.check_ready(connection)
+                rows = connection.execute(
+                    "SELECT kind, voided_at IS NOT NULL, verified_at < now() - interval '1 day' "
+                    "FROM payment_revenue_events ORDER BY kind, event_key_hash").fetchall()
+                self.assertEqual(sum(kind == "purchase" and voided for kind, voided, _ in rows), 2)
+                self.assertEqual(sum(kind == "subscription" and stale for kind, _, stale in rows), 2)
+                self.assertEqual(sum(kind == "subscription" and voided for kind, voided, _ in rows), 1)
+                self.assertEqual(connection.execute(
+                    "SELECT verified_at < now() - interval '1 day', verification_retry_at IS NULL "
+                    "FROM ai_subscriptions WHERE account_id = 'subscriber'").fetchone(), (True, True))
+            self.assertEqual(store.reverification_token("paid"), "paid-token")
+            self.assertEqual(store.reverification_token("test"), "test-token")
+            store.mark_verified("paid", "paid-token", ent.VerifiedPurchase(NOW, True))
+            store.mark_verified("test", "test-token", ent.VerifiedPurchase(NOW, False))
+            store.record_purchase("test", "test-token", ent.VerifiedPurchase(NOW, False))
+            store.record_purchase("new-test", "new-test-token", ent.VerifiedPurchase(NOW, False))
+            store.mark_verified("new-test", "new-test-token", ent.VerifiedPurchase(NOW, False))
+            store.record_purchase("new-paid", "new-paid-token", ent.VerifiedPurchase(NOW, True))
+            with psycopg.connect(**params) as connection:
+                rows = dict(connection.execute(
+                    "SELECT source_token_hash, voided_at IS NULL FROM payment_revenue_events "
+                    "WHERE kind = 'purchase'").fetchall())
+                self.assertTrue(rows[ent.token_hash("paid-token")])
+                self.assertFalse(rows[ent.token_hash("test-token")])
+                self.assertNotIn(ent.token_hash("new-test-token"), rows)
+                self.assertTrue(rows[ent.token_hash("new-paid-token")])
+            self.assertEqual(store.status("paid")["state"], "purchased")
+            self.assertEqual(store.status("test")["state"], "purchased")
+        finally:
+            with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+                admin.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
+
     def test_trial_is_single_use_and_purchase_is_bound_to_one_account(self):
         account = "acct-" + uuid.uuid4().hex
         self.assertEqual(self.store.status(account)["state"], "trial_available")
@@ -406,21 +495,21 @@ class PostgreSQLStoreTests(unittest.TestCase):
         self.assertEqual(first["state"], "trial")
         self.assertEqual(self.store.start_trial(account)["trialEndsAt"], first["trialEndsAt"])
         token = "purchase-" + uuid.uuid4().hex
-        self.assertEqual(self.store.record_purchase(account, token, NOW)["state"], "purchased")
+        self.assertEqual(self.store.record_purchase(account, token, ent.VerifiedPurchase(NOW, True))["state"], "purchased")
         with self.assertRaises(ent.Conflict):
-            self.store.record_purchase(account, "other-" + uuid.uuid4().hex, NOW)
+            self.store.record_purchase(account, "other-" + uuid.uuid4().hex, ent.VerifiedPurchase(NOW, True))
         with psycopg.connect(**self.params) as connection:
             self.assertEqual(connection.execute(
                 "SELECT purchase_token FROM defense_entitlements WHERE account_id = %s",
                 (account,)).fetchone()[0], token)
         with self.assertRaises(ent.Conflict):
-            self.store.record_purchase("acct-" + uuid.uuid4().hex, token, NOW)
+            self.store.record_purchase("acct-" + uuid.uuid4().hex, token, ent.VerifiedPurchase(NOW, True))
 
     def test_revocation_removes_access_and_allows_new_purchase(self):
         account = "acct-" + uuid.uuid4().hex
         token = "purchase-" + uuid.uuid4().hex
         paid_at = NOW - timedelta(days=40)
-        self.store.record_purchase(account, token, paid_at)
+        self.store.record_purchase(account, token, ent.VerifiedPurchase(paid_at, True))
         with psycopg.connect(**self.params) as connection:
             self.assertEqual(connection.execute(
                 "SELECT purchased_at FROM defense_entitlements WHERE account_id = %s", (account,)
@@ -433,7 +522,8 @@ class PostgreSQLStoreTests(unittest.TestCase):
         self.store.revoke(account, token)
         status = self.store.status(account)
         self.assertEqual((status["state"], status["purchaseRevoked"]), ("trial_available", True))
-        self.assertEqual(self.store.record_purchase(account, "new-" + uuid.uuid4().hex, NOW)["state"], "purchased")
+        self.assertEqual(self.store.record_purchase(
+            account, "new-" + uuid.uuid4().hex, ent.VerifiedPurchase(NOW, True))["state"], "purchased")
 
     def test_ping_and_schema_drift_detection(self):
         self.store.ping()
@@ -522,7 +612,8 @@ class PostgreSQLStoreTests(unittest.TestCase):
             self.assertEqual(old.status("old")["state"], "purchased")
             self.assertIsNone(old.reverification_token("old"))
             # A restore backfills the raw token so refunds become detectable.
-            self.assertEqual(old.record_purchase("old", "old-token-0123456789", NOW)["state"], "purchased")
+            self.assertEqual(old.record_purchase(
+                "old", "old-token-0123456789", ent.VerifiedPurchase(NOW, True))["state"], "purchased")
             with psycopg.connect(**params) as connection:
                 self.assertEqual(connection.execute(
                     "SELECT purchase_token FROM defense_entitlements WHERE account_id = 'old'"

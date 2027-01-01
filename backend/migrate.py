@@ -24,6 +24,7 @@ AI_SUBSCRIPTIONS = "009_ai_subscriptions"
 AI_SUBSCRIPTION_PRIVACY = "010_ai_subscription_privacy_and_retries"
 AI_SUBSCRIPTION_ACCOUNT_GUARDS = "011_ai_subscription_account_guards"
 PAYMENT_REVENUE_LEDGER = "012_payment_revenue_ledger"
+DEFENSE_REVENUE_REVERIFICATION = "013_defense_revenue_reverification"
 # Checksum of 003 as first released in #230 (it already contained the 004 columns); #232 slimmed
 # 003 and moved those columns into 004. Databases that applied the first release keep working.
 LEGACY_ENTITLEMENTS_CHECKSUM = "4304c1b8411980a1416815bf6e6e691ddecee20b90bada22368235bf64ae133f"
@@ -592,8 +593,9 @@ def _check_records(records):
     subscription_privacy = (AI_SUBSCRIPTION_PRIVACY, checksum(AI_SUBSCRIPTION_PRIVACY))
     subscription_account_guards = (AI_SUBSCRIPTION_ACCOUNT_GUARDS, checksum(AI_SUBSCRIPTION_ACCOUNT_GUARDS))
     ledger = (PAYMENT_REVENUE_LEDGER, checksum(PAYMENT_REVENUE_LEDGER))
+    defense_revenue = (DEFENSE_REVENUE_REVERIFICATION, checksum(DEFENSE_REVENUE_REVERIFICATION))
     tail = [revocation, hardship, memory, chat, push, subscriptions, subscription_privacy,
-            subscription_account_guards, ledger]
+            subscription_account_guards, ledger, defense_revenue]
     accepted = [baseline, contract, device]
     for head in (entitlements, legacy):
         accepted.extend(head + tail[:count] for count in range(len(tail) + 1))
@@ -605,7 +607,7 @@ def _entitlement_version(records):
     """3: final 003; 4: 003+004; 5: 003-005; 'legacy': first-release 003 that already holds the 004 columns."""
     if len(records) == 4 and records[3][1] == LEGACY_ENTITLEMENTS_CHECKSUM:
         return "legacy"
-    return {4: 3, 5: 4, 6: 5, 7: 5, 8: 5, 9: 5, 10: 5, 11: 5, 12: 5, 13: 5}.get(len(records), 0)
+    return {4: 3, 5: 4, 6: 5, 7: 5, 8: 5, 9: 5, 10: 5, 11: 5, 12: 5, 13: 5, 14: 5}.get(len(records), 0)
 
 
 def _constraint_checks(expected, message):
@@ -1433,6 +1435,9 @@ def migrate(connection, *, approve_contract=False, health_secret_path=None,
                 records = _records(connection)
             if len(records) == 12:
                 _apply_script(connection, PAYMENT_REVENUE_LEDGER)
+                records = _records(connection)
+            if len(records) == 13:
+                _apply_script(connection, DEFENSE_REVENUE_REVERIFICATION)
                 records = _records(connection)
         check_ready(connection)
         _configure_health_role(connection, health_secret_path)

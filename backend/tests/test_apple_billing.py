@@ -81,12 +81,12 @@ class FakeApple:
         raise urlerror.HTTPError(req.full_url, 404, "nf", {}, None)
 
 
-def client(pki, responses):
+def client(pki, responses, environment="Production"):
     key = ec.generate_private_key(ec.SECP256R1()).private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
     fake = FakeApple(pki, responses)
     return ab.AppleClient(
-        issuer_id="issuer", key_id="KEY1", private_key=key, environment="Production",
+        issuer_id="issuer", key_id="KEY1", private_key=key, environment=environment,
         bundles={"niknolig": "com.niknolig.app", "niknolig-defense": BUNDLE},
         verifier=ab.SignedPayloadVerifier(pki.root_pem), opener=fake), fake
 
@@ -124,21 +124,29 @@ class SignedPayloadTests(unittest.TestCase):
 
 
 class PurchaseTests(unittest.TestCase):
-    def verifier(self, pki, info):
-        apple, fake = client(pki, {"/transactions/": {"signedTransactionInfo": pki.sign(info)}})
+    def verifier(self, pki, info, environment="Production"):
+        apple, fake = client(pki, {"/transactions/": {"signedTransactionInfo": pki.sign(info)}}, environment)
         return ab.ApplePurchaseVerifier(apple, "defense_full"), fake
 
     def test_valid_purchase_is_accepted_and_requests_are_signed(self):
         pki = Pki()
         verifier, fake = self.verifier(pki, transaction())
-        purchased_at = verifier.verify("apple:2000000123456789", ACCOUNT)
-        self.assertEqual(purchased_at, datetime.fromtimestamp(1796083200, tz=timezone.utc))
+        purchase = verifier.verify("apple:2000000123456789", ACCOUNT)
+        self.assertEqual(purchase.purchased_at, datetime.fromtimestamp(1796083200, tz=timezone.utc))
+        self.assertTrue(purchase.revenue_eligible)
         auth = fake.requests[0].get_header("Authorization").split(" ")[1]
         header = jwt.get_unverified_header(auth)
         self.assertEqual(("ES256", "KEY1"), (header["alg"], header["kid"]))
         claims = jwt.decode(auth, options={"verify_signature": False})
         self.assertEqual(("issuer", "appstoreconnect-v1", BUNDLE), (claims["iss"], claims["aud"], claims["bid"]))
         self.assertLessEqual(claims["exp"] - time.time(), 1200)
+
+    def test_sandbox_purchase_grants_access_without_revenue(self):
+        pki = Pki()
+        verifier, _ = self.verifier(pki, transaction(environment="Sandbox"), environment="Sandbox")
+        purchase = verifier.verify("apple:2000000123456789", ACCOUNT)
+        self.assertEqual(purchase.purchased_at, datetime.fromtimestamp(1796083200, tz=timezone.utc))
+        self.assertFalse(purchase.revenue_eligible)
 
     def test_refunded_foreign_or_wrong_product_is_rejected(self):
         for override in ({"revocationDate": 1}, {"appAccountToken": ab.app_account_token("other")},
@@ -167,11 +175,12 @@ class PurchaseTests(unittest.TestCase):
 
 
 class SubscriptionTests(unittest.TestCase):
-    def fetch(self, status, renew=1, renewal_overrides=None, unrelated_first=False, **overrides):
+    def fetch(self, status, renew=1, renewal_overrides=None, unrelated_first=False,
+              environment="Production", **overrides):
         pki = Pki()
         expires = int((time.time() + 86400) * 1000)
         info = transaction(productId="ai_monthly", type="Auto-Renewable Subscription", expiresDate=expires,
-                           originalTransactionId="2000000123456789")
+                           originalTransactionId="2000000123456789", environment=environment)
         info.update(overrides)
         renewal = {"autoRenewStatus": renew,
                    "gracePeriodExpiresDate": int((time.time() + 172800) * 1000)}
@@ -185,7 +194,7 @@ class SubscriptionTests(unittest.TestCase):
                 "status": 2, "signedTransactionInfo": pki.sign(unrelated),
                 "signedRenewalInfo": pki.sign(renewal)})
         body = {"data": [{"lastTransactions": transactions}]}
-        apple, _ = client(pki, {"/subscriptions/": body})
+        apple, _ = client(pki, {"/subscriptions/": body}, environment)
         return ab.AppleSubscriptionVerifier(apple, "ai_monthly").fetch(
             "niknolig-defense", "apple:2000000123456789", ACCOUNT)
 
@@ -215,8 +224,13 @@ class SubscriptionTests(unittest.TestCase):
         paid = self.fetch(1, transactionId="2000000555", price=4990)["payment"]
         self.assertEqual(("2000000555", datetime.fromtimestamp(1796083200, tz=timezone.utc)),
                          (paid["order_id"], paid["paid_at"]))
-        for override in ({"offerDiscountType": "FREE_TRIAL"}, {"price": 0}, {}):
-            self.assertIsNone(self.fetch(1, **override)["payment"])
+        for override in ({"offerDiscountType": "FREE_TRIAL", "price": 4990}, {}, {"price": 0},
+                         {"price": -1}, {"price": "4990"}, {"price": True}, {"price": 4.99},
+                         {"environment": "Sandbox", "price": 4990}):
+            with self.subTest(override=override):
+                result = self.fetch(1, transactionId="2000000555", **override)
+                self.assertEqual(result["state"], "active")
+                self.assertIsNone(result["payment"])
 
     def test_refunded_renewals_are_reported(self):
         pki = Pki()

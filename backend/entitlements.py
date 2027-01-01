@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from urllib import error as urlerror
 from urllib import request as urlrequest
@@ -59,6 +60,12 @@ class PurchaseRetired(PurchaseRejected):
 
 class Conflict(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class VerifiedPurchase:
+    purchased_at: datetime
+    revenue_eligible: bool
 
 
 def account_hash(account_id: str) -> str:
@@ -180,21 +187,24 @@ class EntitlementStore:
         with self._connect() as connection:
             return [row[0] for row in connection.execute(query, params).fetchall()]
 
-    def mark_verified(self, account_id, purchase_token, purchased_at):
+    def mark_verified(self, account_id, purchase_token, purchase):
         with self._connect() as connection:
             with connection.transaction():
                 cursor = connection.execute(
                     "UPDATE defense_entitlements SET purchased_at = %s, purchase_verified_at = now() "
                     "WHERE account_id = %s AND purchase_token_hash = %s AND revoked_at IS NULL",
-                    (purchased_at, account_id, token_hash(purchase_token)))
+                    (purchase.purchased_at, account_id, token_hash(purchase_token)))
                 if cursor.rowcount == 1:
-                    self._book_payment(connection, purchase_token, purchased_at)
+                    self._update_payment(connection, purchase_token, purchase, reopen=True)
 
     @staticmethod
-    def _book_payment(connection, purchase_token, purchased_at, reopen=False):
-        payment_ledger.record(
-            connection, kind="purchase", purchase_token=purchase_token, paid_at=purchased_at,
-            event_key=payment_ledger.purchase_key(purchase_token), reopen=reopen)
+    def _update_payment(connection, purchase_token, purchase, reopen=False):
+        if purchase.revenue_eligible is True:
+            payment_ledger.record(
+                connection, kind="purchase", purchase_token=purchase_token, paid_at=purchase.purchased_at,
+                event_key=payment_ledger.purchase_key(purchase_token), reopen=reopen)
+        else:
+            payment_ledger.void_token(connection, purchase_token)
 
     def revoke(self, account_id, purchase_token):
         with self._connect() as connection:
@@ -250,7 +260,7 @@ class EntitlementStore:
         except psycopg.errors.UndefinedTable:
             raise PurchaseUnavailable from None
 
-    def record_purchase(self, account_id, purchase_token, purchased_at):
+    def record_purchase(self, account_id, purchase_token, purchase):
         import psycopg
         digest = token_hash(purchase_token)
         try:
@@ -268,10 +278,10 @@ class EntitlementStore:
                         "WHERE defense_entitlements.purchased_at IS NULL "
                         "OR defense_entitlements.revoked_at IS NOT NULL "
                         "OR defense_entitlements.purchase_token_hash = EXCLUDED.purchase_token_hash",
-                        (account_id, digest, purchase_token, purchased_at))
+                        (account_id, digest, purchase_token, purchase.purchased_at))
                     if result.rowcount == 0:
                         raise Conflict
-                    self._book_payment(connection, purchase_token, purchased_at, reopen=True)
+                    self._update_payment(connection, purchase_token, purchase, reopen=True)
                     row, now = self._read(connection, account_id)
                 return entitlement_status(row, now)
         except psycopg.errors.UniqueViolation:
@@ -346,8 +356,8 @@ class PlayPurchaseVerifier:
             headers={"Authorization": f"Bearer {self._access_token()}",
                      "Content-Type": "application/json"})
 
-    def verify(self, purchase_token: str, account_id: str, acknowledge: bool = True) -> datetime:
-        """Returns the verified store payment time; rejects revoked, pending or foreign purchases."""
+    def verify(self, purchase_token: str, account_id: str, acknowledge: bool = True) -> VerifiedPurchase:
+        """Return verified purchase details; reject revoked, pending or foreign purchases."""
         url_token = quote(purchase_token, safe="")
         data = self._call(self._request(url_token))
         if (data.get("purchaseState") != 0 or data.get("refundableQuantity") == 0
@@ -364,7 +374,7 @@ class PlayPurchaseVerifier:
             raise PurchaseUnavailable from None
         if acknowledge and data.get("acknowledgementState") != 1:
             self._call(self._request(f"{url_token}:acknowledge", "POST", b"{}"))
-        return purchased_at
+        return VerifiedPurchase(purchased_at, revenue_eligible="purchaseType" not in data)
 
 
 class Strict(BaseModel):
@@ -413,8 +423,8 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
         token = store.reverification_token(account_id)
         if token is not None:
             try:
-                purchased_at = verifier.verify(token, account_id, acknowledge=False)
-                store.mark_verified(account_id, token, purchased_at)
+                purchase = verifier.verify(token, account_id, acknowledge=False)
+                store.mark_verified(account_id, token, purchase)
             except PurchaseRejected:
                 store.revoke(account_id, token)
             except PurchaseUnavailable:
@@ -466,8 +476,8 @@ def install(application: FastAPI, *, store, authenticate_principal, verifier=Non
             return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
 
         def work(principal):
-            purchased_at = verifier.verify(body.purchaseToken, principal)
-            return store.record_purchase(principal, body.purchaseToken, purchased_at)
+            verified = verifier.verify(body.purchaseToken, principal)
+            return store.record_purchase(principal, body.purchaseToken, verified)
 
         return await guarded(request, write_limit, work)
 

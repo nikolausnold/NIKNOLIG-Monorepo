@@ -22,6 +22,9 @@ kein echter OpenAI-Aufruf, kein Serverzugriff. Produktionsfreigabe bleibt an Sec
   Kauf-Token-Hash, daher nie doppelt gezählt, auch nicht bei Wiederherstellung, Gerätewechsel oder Kontolöschung) und
   zählt nur im UTC-Monat seines verifizierten Zahlungszeitpunkts, solange es nicht erstattet ist und die
   Store-Prüfung frisch ist (Abos ≤ 1 h, Käufe ≤ 6 h). Testkäufe, Probezeiträume und 0-Preis-Angebote zählen nicht.
+  Migration 013 setzt bisherige Umsätze vorsorglich außer Ansatz, bis eine erneute Store-Prüfung die
+  Umsatzberechtigung bestätigt; ohne gespeichertes Token bleiben sie ausgeschlossen. Die Berechtigungen
+  selbst bleiben erhalten. Die Migration wird mit der Freigabe für das Abo-Schema angewendet.
   Erstattungen entwertet der Server automatisch: Google über `voidedpurchases` (alle 30 Minuten, 14 Tage Rückblick),
   Apple über die Transaktionshistorie (`revoked=true`) beim Abgleich. Betrag je Ereignis ist der konfigurierte Nettobetrag (`AI_NET_SUBSCRIPTION_MICRO_USD`, `AI_NET_PURCHASE_MICRO_USD`); Betriebskosten über
   `AI_OPERATING_COST_MICRO_USD`, Anteil `AI_BUDGET_REVENUE_SHARE_PERCENT` (0–100), Basisbudget für die kostenlose

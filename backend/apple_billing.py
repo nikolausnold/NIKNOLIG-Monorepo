@@ -28,7 +28,7 @@ from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric import dsa, ec, padding, rsa
 
-from entitlements import PurchaseRejected, PurchaseRetired, PurchaseUnavailable
+from entitlements import PurchaseRejected, PurchaseRetired, PurchaseUnavailable, VerifiedPurchase
 
 PREFIX = "apple:"
 BASE_URLS = {"Production": "https://api.storekit.itunes.apple.com",
@@ -256,7 +256,8 @@ class ApplePurchaseVerifier:
                 or info.get("revocationDate") is not None
                 or str(info.get("appAccountToken", "")).lower() != app_account_token(account_id)):
             raise PurchaseRejected
-        return _millis(info.get("purchaseDate"))
+        return VerifiedPurchase(_millis(info.get("purchaseDate")),
+                                revenue_eligible=info.get("environment") == "Production")
 
 
 class AppleSubscriptionVerifier:
@@ -299,8 +300,9 @@ class AppleSubscriptionVerifier:
         """Latest charged transaction; free trials, zero-price offers and unpaid promotions are not revenue."""
         txid = str(info.get("transactionId", ""))
         price = info.get("price")
-        if (not _ID.fullmatch(txid) or info.get("offerDiscountType") == "FREE_TRIAL"
-                or (price is not None and not (type(price) is int and price > 0))):
+        if (not _ID.fullmatch(txid) or info.get("environment") != "Production"
+                or info.get("offerDiscountType") == "FREE_TRIAL"
+                or type(price) is not int or price <= 0):
             return None
         try:
             paid_at = _millis(info.get("purchaseDate"))
