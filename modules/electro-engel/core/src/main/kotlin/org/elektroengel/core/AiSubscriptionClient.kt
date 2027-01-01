@@ -34,9 +34,12 @@ object AiSubscriptionPrice {
     fun isExpected(priceAmountMicros: Long, currencyCode: String, billingPeriod: String): Boolean =
         priceAmountMicros == EXPECTED_MICROS && currencyCode == EXPECTED_CURRENCY && billingPeriod == EXPECTED_PERIOD
 
-    /** Only the Play subscription management page is ever opened; anything else from the server is ignored. */
+    /** Only the exact supported store management pages are ever opened. */
     fun safeManageUrl(url: String?): String? =
-        url?.takeIf { it.startsWith("https://play.google.com/store/account/subscriptions") }
+        url?.takeIf {
+            it.startsWith("https://play.google.com/store/account/subscriptions") ||
+                it == "https://apps.apple.com/account/subscriptions"
+        }
 }
 
 /**

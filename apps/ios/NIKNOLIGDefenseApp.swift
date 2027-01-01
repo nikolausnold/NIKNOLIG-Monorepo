@@ -13,6 +13,7 @@ struct NIKNOLIGDefenseApp: App {
 private enum DefenseRoute: Hashable {
     case profile
     case support
+    case billing
 }
 
 private enum NIKNOLIGDefenseOfficialWebsite {
@@ -52,12 +53,10 @@ private struct DefenseHomeView: View {
                     NavigationLink("Lernprofil", value: DefenseRoute.profile)
                     NavigationLink("Support", value: DefenseRoute.support)
                 }
-                Section("Defense-Zugang · noch nicht verfügbar") {
-                    Text("Geplant: einmalig fünf aufeinanderfolgende 24-Stunden-Zeiträume kostenlos je berechtigtem NIKNOLIG-Konto, ab der ersten bewusst bestätigten, serverseitig erfolgreichen Defense-Aktivierung. Keine Zahlungsmethode erforderlich. Neuinstallation, Geräte- oder Plattformwechsel starten keinen neuen Test.")
-                    Text("Zusätzlich ist ein getrennter, kostenloser Defense-Zugang für 48 Stunden für Personen vorgesehen, die sich nachweislich nicht selbst aus einer Notlage befreien können. Er darf nicht allein wegen eines abgelaufenen Tests oder fehlender Zahlung blockiert werden. Die konkrete sichere und datensparsame Prüfung ist noch nicht festgelegt.")
-                    Text("Hier wird weder ein Test noch Notfallzugang gestartet. Aktivierungszeit, Restzeit und Ablauf sind ohne sichere Kontosynchronisierung nicht verfügbar. Aktivierung, Notfallprüfung, Kauf und Wiederherstellung sind noch nicht angeschlossen.")
-                    Text("Nach Ablauf des regulären Tests ist optional ein dauerhaftes Upgrade für einmalig 4,99 € auf unterstützten Plattformen für dasselbe Konto vorgesehen. Kein Abo, keine automatische Verlängerung, keine wiederkehrenden Kosten und keine automatische Zahlung. Ein Kauf erfordert deine ausdrückliche Bestätigung im Store; vorher muss der endgültige Gesamtpreis einschließlich Steuern bestätigt sein. NIKNOLIG bleibt ohne Upgrade nutzbar.")
-                    Text("Sicherheits-, Notfall- und Infrastruktur-Erkennungsfunktionen sind in dieser Vorschau nicht verfügbar. Ein Upgrade garantiert keine Notfallhilfe. Bei akuter Gefahr die örtliche Notrufnummer verwenden.")
+                Section("Defense-Zugang") {
+                    Text("5 Tage kostenlos testen, danach einmalig 4,99 € (kein Abo). Zusätzlich gibt es einmalig einen kostenlosen Härtefallzugang für 48 Stunden nach Ablauf des Tests. Optional: erweiterte KI für 4,99 € pro Monat, jederzeit kündbar. Test, Kauf und Wiederherstellung sind an Ihr NIKNOLIG-Konto gebunden und werden serverseitig geprüft.")
+                    NavigationLink("Zugang, Kauf und KI-Abo", value: DefenseRoute.billing)
+                    Text("Sicherheits-, Notfall- und Infrastruktur-Erkennungsfunktionen sind in dieser Vorschau nicht verfügbar. Ein Kauf garantiert keine Notfallhilfe. Bei akuter Gefahr die örtliche Notrufnummer verwenden.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -66,6 +65,7 @@ private struct DefenseHomeView: View {
                 switch route {
                 case .profile: DefenseProfileView()
                 case .support: DefenseSupportView()
+                case .billing: BillingView(app: .defense)
                 }
             }
         }

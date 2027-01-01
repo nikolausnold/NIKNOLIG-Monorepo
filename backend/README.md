@@ -1328,7 +1328,7 @@ otherwise they are absent. Only `niknolig-defense` tokens are accepted.
   tokens; the column `cost_micro_eur` now holds micro-USD): `CHAT_USER_DAILY_CALLS` (40),
   `CHAT_USER_DAILY_COST_MICRO_USD` (50000), `CHAT_APP_DAILY_COST_MICRO_USD` (1000000),
   `CHAT_GLOBAL_DAILY_COST_MICRO_USD` (1500000), `CHAT_CALLS_PER_MINUTE` (6); prices via `CHAT_PRICE_*_MICRO_USD_PER_MTOKEN`.
-  **Global monthly ceiling: 10 USD per UTC month** (`CHAT_GLOBAL_MONTHLY_COST_MICRO_USD`, can only be lowered);
+  **Global monthly ceiling: 10 USD per UTC month by default** (`CHAT_GLOBAL_MONTHLY_COST_MICRO_USD`; a higher value needs the identical explicit `AI_BUDGET_APPROVED_MICRO_USD`, otherwise the chat stays disabled; optional revenue-funded `AI_DYNAMIC_BUDGET=1`, see `ai_budget.py` and docs/openai-ai-deployment.md);
   account erasure keeps the spend in an anonymous aggregate row so it cannot reset the budget.
   Defense requires an active entitlement (purchased, trial or hardship) unless `CHAT_REQUIRE_ENTITLEMENT=0`.
 - Reconnecting: the client reuses `conversationId`/`clientMessageId`; a retry returns the stored answer
@@ -1344,3 +1344,15 @@ otherwise they are absent. Only `niknolig-defense` tokens are accepted.
 ## Optionales KI-Abo „Erweiterte KI“
 
 Die Android-Apps nutzen `GET /v1/subscriptions/ai` und `POST /v1/subscriptions/ai/purchase` (4,99 € pro Monat). Freischaltung nur nach serverseitiger Play-Prüfung; die KI-Basisversion bleibt kostenlos nutzbar. Externe Konfiguration: [docs/play-console-setup.md](../docs/play-console-setup.md).
+
+## Apple StoreKit 2 (server validation)
+
+`apple_billing.py` verifies Apple purchases with the App Store Server API; enable with `APPLE_BILLING_ENABLED=1`
+(see `docs/apple-storekit-setup.md`). Purchase tokens are sent as `apple:<transactionId>` (Defense one-time purchase)
+or `apple:<originalTransactionId>` (AI subscription) to the existing `/v1/entitlements/defense/purchase` and
+`/v1/subscriptions/ai/purchase` routes. Signed payloads are checked against the pinned Apple root certificate
+(`APPLE_ROOT_CA_FILE`); bundle id, environment, product and the per-account `appAccountToken` must match. Refunds
+(`revocationDate`), revoked/expired subscriptions and cancellations are picked up by the existing re-verification on
+status reads. The shared unique-token and one-subscription-per-account rules also prevent double billing across
+Google Play and Apple. Status responses expose the recorded purchase `store`, a store-matched `manageUrl`,
+and `appAccountToken` when Apple billing is enabled.

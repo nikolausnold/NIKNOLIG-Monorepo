@@ -19,6 +19,8 @@
 !push.py
 !entitlements.py
 !ai_subscriptions.py
+!ai_budget.py
+!apple_billing.py
 !memory_engine.py
 !memory_postgres.py
 !memory_api.py
