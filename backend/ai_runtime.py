@@ -92,13 +92,15 @@ def service_from_environment(env):
         from device_api import principal_authenticator_from_env
 
         if provider_name(env) == "openai":
+            import ai_budget
             import chat_api
             import chat_store
             import openai_responses
 
             client, pricing = openai_responses.from_environment(env)
             provider = openai_responses.OpenAISupportProvider(
-                client, chat_store.UsageLedger(chat_api.connect_from_environment(env)),
+                client, chat_store.UsageLedger(chat_api.connect_from_environment(env),
+                                               ai_budget.policy_from_environment(env)),
                 openai_responses.support_limits(chat_api.limits_from_environment(env)), pricing)
         else:
             from workers_ai import WorkersAIHTTPTransport

@@ -10,10 +10,17 @@ kein echter OpenAI-Aufruf, kein Serverzugriff. Produktionsfreigabe bleibt an Sec
   serverseitig auf. Die Apps enthalten keinen Schlüssel.
 - Der API-Schlüssel wird nur aus der Docker-Secret-Datei gelesen, auf die `OPENAI_API_KEY_FILE` zeigt
   (`/run/secrets/openai_api_key`). Er steht in keiner Umgebungsvariable, keinem Log und keiner Antwort.
-- **Globales Kostenlimit: 10 USD je UTC-Kalendermonat**, serverseitig in der Datenbank erzwungen (`ai_usage`,
+- **Globales Monatsbudget (Standard 10 USD je UTC-Kalendermonat, konfigurierbar und ausdrücklich freizugeben)**, serverseitig in der Datenbank erzwungen (`ai_usage`,
   eine Sperre, daher exakt bei gleichzeitigen Anfragen und mehreren Prozessen). Vor jedem Aufruf wird der
-  Höchstpreis reserviert, danach mit den gemessenen Tokens abgerechnet. Der Wert kann per
-  `CHAT_GLOBAL_MONTHLY_COST_MICRO_USD` nur **gesenkt**, nie über 10 000 000 (= 10 USD) erhöht werden.
+  Höchstpreis reserviert, danach mit den gemessenen Tokens abgerechnet. `CHAT_GLOBAL_MONTHLY_COST_MICRO_USD`
+  darf über 10 000 000 (= 10 USD) nur steigen, wenn `AI_BUDGET_APPROVED_MICRO_USD` auf **exakt denselben** Wert gesetzt
+  ist (ausdrückliche Freigabe); sonst bleibt die KI deaktiviert (fail closed).
+  Optional (`AI_DYNAMIC_BUDGET=1`): Das Monatsbudget folgt den verifizierten Einnahmen,
+  `min(Freigabe-Cap, Basisbudget + max(0, Einnahmen − laufende Betriebskosten) × Anteil)`. Einnahmen sind nur
+  serverseitig verifizierte, nicht abgelaufene KI-Abos und nicht erstattete Defense-Käufe des Monats zum
+  konfigurierten Nettobetrag (`AI_NET_SUBSCRIPTION_MICRO_USD`, `AI_NET_PURCHASE_MICRO_USD`); Betriebskosten über
+  `AI_OPERATING_COST_MICRO_USD`, Anteil `AI_BUDGET_REVENUE_SHARE_PERCENT` (0–100), Basisbudget für die kostenlose
+  Basis-KI `AI_BUDGET_BASE_ALLOWANCE_MICRO_USD`. Erstattungen, Kündigungen und Ablauf senken das Budget sofort.
   Bei Erreichen antwortet die API `429 BUDGET_EXHAUSTED`; kein OpenAI-Aufruf findet mehr statt.
 - Unverändert erhalten: Elektro-Engel-Guard (Schwärzung/Warnungen), App-Bereich nur aus dem Token, AES-256-GCM-
   Verschlüsselung, Defense-Berechtigungsprüfung, Tageslimits je Konto/App/global, Minutenlimit, Idempotenz,
@@ -97,7 +104,7 @@ Voraussetzung: sauberer Checkout in `/opt/nold/backend`, bestehende Secrets/Vari
 | `AI_PROVIDER` | `openai` | `openai` oder `cloudflare` (alt) |
 | `OPENAI_API_KEY_FILE` | `/run/secrets/openai_api_key` | Docker-Secret-Pfad (Compose setzt ihn) |
 | `OPENAI_MODEL` | `gpt-4.1-mini` | andere Modelle nur mit `CHAT_PRICE_*_MICRO_USD_PER_MTOKEN` |
-| `CHAT_GLOBAL_MONTHLY_COST_MICRO_USD` | `10000000` | globales Monatslimit, maximal 10 USD |
+| `CHAT_GLOBAL_MONTHLY_COST_MICRO_USD` | `10000000` | globales Monatslimit; über 10 USD nur mit passender `AI_BUDGET_APPROVED_MICRO_USD` |
 | `CHAT_GLOBAL_DAILY_COST_MICRO_USD` / `CHAT_APP_DAILY_COST_MICRO_USD` / `CHAT_USER_DAILY_COST_MICRO_USD` | 1,5 / 1 / 0,05 USD | Tageslimits |
 | `AI_KILL_SWITCH` | `0` | `1` stoppt alle Provideraufrufe |
 

@@ -46,7 +46,8 @@ class LimitReached(ChatStoreError):
         self.code = code
 
 
-# Hard ceiling for all AI spend per UTC calendar month: 10 USD in micro-USD. Operators may only lower it.
+# Default monthly ceiling (10 USD in micro-USD). Higher values need the explicit approval checked in
+# ai_budget.approved_monthly_cap; an optional BudgetPolicy lowers the ceiling to verified revenue.
 MAX_GLOBAL_MONTHLY_COST = 10_000_000
 ERASED_SUBJECT = "~erased"
 
@@ -64,8 +65,7 @@ class ChatLimits:
     global_monthly_cost: int = MAX_GLOBAL_MONTHLY_COST
 
     def __post_init__(self):
-        if (any(type(v) is not int or v < 1 for v in vars(self).values())
-                or self.global_monthly_cost > MAX_GLOBAL_MONTHLY_COST):
+        if any(type(v) is not int or v < 1 for v in vars(self).values()):
             raise ValueError("invalid chat limits")
 
 
@@ -85,8 +85,9 @@ def _aad(kind, app, subject, row_id):
 class UsageLedger:
     """Durable, atomic usage ledger shared by the chat and the support route (one advisory lock)."""
 
-    def __init__(self, connect):
+    def __init__(self, connect, budget=None):
         self._connect = connect
+        self._budget = budget
 
     def reserve(self, app, subject, day: date, *, cost, limits: ChatLimits):
         """Atomically count one call and reserve its maximum cost, or raise LimitReached."""
@@ -103,12 +104,16 @@ class UsageLedger:
             (month_spent,) = connection.execute(
                 "SELECT COALESCE(SUM(cost_micro_eur), 0) FROM ai_usage WHERE day >= %s AND day <= %s",
                 (day.replace(day=1), day)).fetchone()
+            monthly_ceiling = limits.global_monthly_cost
+            if self._budget is not None:
+                monthly_ceiling = min(monthly_ceiling, self._budget.monthly_ceiling(
+                    connection, day.replace(day=1)))
             if calls >= limits.user_daily_calls:
                 raise LimitReached("DAILY_LIMIT_REACHED")
             if spent + cost > limits.user_daily_cost:
                 raise LimitReached("COST_LIMIT_REACHED")
             if (app_spent + cost > limits.app_daily_cost or total_spent + cost > limits.global_daily_cost
-                    or month_spent + cost > limits.global_monthly_cost):
+                    or month_spent + cost > monthly_ceiling):
                 raise LimitReached("BUDGET_EXHAUSTED")
             connection.execute(
                 "INSERT INTO ai_usage (app, subject, day, calls, cost_micro_eur) VALUES (%s, %s, %s, 1, %s) "
@@ -140,10 +145,10 @@ class UsageLedger:
 
 
 class PostgresChatStore(UsageLedger):
-    def __init__(self, connect, key: bytes):
+    def __init__(self, connect, key: bytes, budget=None):
         if type(key) is not bytes or len(key) != 32:
             raise ValueError("chat encryption key must be 32 bytes")
-        super().__init__(connect)
+        super().__init__(connect, budget)
         self._aead = AESGCM(key)
 
     def _seal(self, text, kind, app, subject, row_id):

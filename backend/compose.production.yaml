@@ -104,6 +104,19 @@ services:
       AI_SUBSCRIPTIONS_ENABLED: ${AI_SUBSCRIPTIONS_ENABLED:-0}
       PLAY_AI_SUBSCRIPTION_PRODUCT_ID: ${PLAY_AI_SUBSCRIPTION_PRODUCT_ID:-}
       PLAY_PACKAGE_NAME_NIKNOLIG: ${PLAY_PACKAGE_NAME_NIKNOLIG:-com.niknolig.app}
+      # Apple StoreKit 2 server validation (App Store Server API); needs the two secret files below.
+      APPLE_BILLING_ENABLED: ${APPLE_BILLING_ENABLED:-0}
+      APPLE_ENVIRONMENT: ${APPLE_ENVIRONMENT:-Production}
+      APPLE_ISSUER_ID: ${APPLE_ISSUER_ID:-}
+      APPLE_KEY_ID: ${APPLE_KEY_ID:-}
+      APPLE_IAP_PRIVATE_KEY_FILE: /run/secrets/apple_iap_private_key
+      APPLE_ROOT_CA_FILE: /run/secrets/apple_root_ca
+      APPLE_BUNDLE_ID_NIKNOLIG: ${APPLE_BUNDLE_ID_NIKNOLIG:-com.niknolig.app}
+      APPLE_BUNDLE_ID_DEFENSE: ${APPLE_BUNDLE_ID_DEFENSE:-com.niknolig.defense}
+      APPLE_DEFENSE_PRODUCT_ID: ${APPLE_DEFENSE_PRODUCT_ID:-}
+      APPLE_AI_SUBSCRIPTION_PRODUCT_ID: ${APPLE_AI_SUBSCRIPTION_PRODUCT_ID:-}
+      APPLE_AI_SUBSCRIPTION_PRODUCT_ID_NIKNOLIG: ${APPLE_AI_SUBSCRIPTION_PRODUCT_ID_NIKNOLIG:-}
+      APPLE_AI_SUBSCRIPTION_PRODUCT_ID_DEFENSE: ${APPLE_AI_SUBSCRIPTION_PRODUCT_ID_DEFENSE:-}
       CHAT_BASIC_USER_DAILY_CALLS: ${CHAT_BASIC_USER_DAILY_CALLS:-}
       CHAT_BASIC_USER_DAILY_COST_MICRO_USD: ${CHAT_BASIC_USER_DAILY_COST_MICRO_USD:-}
       # Push (Firebase Cloud Messaging) is opt-in per app: each app has its own Firebase project and service account
@@ -135,14 +148,22 @@ services:
       AI_PROVIDER: ${AI_PROVIDER:-openai}
       OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
-      # Global monthly spend ceiling in micro-USD (10 USD, the server-side maximum; lower values only).
+      # Global monthly spend ceiling in micro-USD. Values above 10 USD need the matching explicit approval below.
       CHAT_GLOBAL_MONTHLY_COST_MICRO_USD: ${CHAT_GLOBAL_MONTHLY_COST_MICRO_USD:-10000000}
+      AI_BUDGET_APPROVED_MICRO_USD: ${AI_BUDGET_APPROVED_MICRO_USD:-}
+      # Optional revenue-funded ceiling: min(cap, base allowance + (revenue - operating cost) * share).
+      AI_DYNAMIC_BUDGET: ${AI_DYNAMIC_BUDGET:-0}
+      AI_BUDGET_BASE_ALLOWANCE_MICRO_USD: ${AI_BUDGET_BASE_ALLOWANCE_MICRO_USD:-}
+      AI_BUDGET_REVENUE_SHARE_PERCENT: ${AI_BUDGET_REVENUE_SHARE_PERCENT:-}
+      AI_OPERATING_COST_MICRO_USD: ${AI_OPERATING_COST_MICRO_USD:-}
+      AI_NET_SUBSCRIPTION_MICRO_USD: ${AI_NET_SUBSCRIPTION_MICRO_USD:-}
+      AI_NET_PURCHASE_MICRO_USD: ${AI_NET_PURCHASE_MICRO_USD:-}
       # Prices are required (micro-USD per million tokens) when OPENAI_MODEL is not gpt-4.1-mini.
       CHAT_PRICE_INPUT_MICRO_USD_PER_MTOKEN: ${CHAT_PRICE_INPUT_MICRO_USD_PER_MTOKEN:-}
       CHAT_PRICE_OUTPUT_MICRO_USD_PER_MTOKEN: ${CHAT_PRICE_OUTPUT_MICRO_USD_PER_MTOKEN:-}
       CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
       CLOUDFLARE_AI_TOKEN_FILE: /run/secrets/cloudflare_ai_token
-    secrets: [health_password, device_api_password, device_token_secret, play_service_account, openai_api_key, cloudflare_ai_token, memory_encryption_key, chat_encryption_key, account_admin_key, niknolig_account_admin_key, defense_account_admin_key, niknolig_fcm_service_account, defense_fcm_service_account]
+    secrets: [health_password, device_api_password, device_token_secret, play_service_account, apple_iap_private_key, apple_root_ca, openai_api_key, cloudflare_ai_token, memory_encryption_key, chat_encryption_key, account_admin_key, niknolig_account_admin_key, defense_account_admin_key, niknolig_fcm_service_account, defense_fcm_service_account]
     networks: [database, edge]
     depends_on:
       migrate:
@@ -191,6 +212,10 @@ secrets:
     file: ${DEVICE_TOKEN_SECRET_HOST_FILE:-/dev/null}
   play_service_account:
     file: ${PLAY_SERVICE_ACCOUNT_HOST_FILE:-/dev/null}
+  apple_iap_private_key:
+    file: ${APPLE_IAP_PRIVATE_KEY_HOST_FILE:-/dev/null}
+  apple_root_ca:
+    file: ${APPLE_ROOT_CA_HOST_FILE:-/dev/null}
   openai_api_key:
     file: ${OPENAI_API_KEY_HOST_FILE:-/dev/null}
   cloudflare_ai_token:

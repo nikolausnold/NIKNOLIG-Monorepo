@@ -28,7 +28,7 @@ import device_api
 from authentication import AppAreaMismatch, AuthenticationUnavailable, InvalidAccessToken
 from entitlements import (
     Conflict, PLAY_API, PlayPurchaseVerifier, PurchaseRejected, PurchaseRetired, PurchaseUnavailable,
-    account_hash, token_hash,
+    account_hash, apple_account_token, token_hash,
 )
 
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -38,6 +38,8 @@ PRICE_EURO = "4.99"
 MAX_BODY = 4096
 REVERIFY_SECONDS = 3600
 PLAY_RETRY_SECONDS = 30
+FUNDING_REVERIFY_INTERVAL_SECONDS = 1800
+FUNDING_REVERIFY_BATCH_SIZE = 100
 ACCESS_STATES = frozenset({"active", "canceled", "grace"})
 PLAY_STATES = {
     "SUBSCRIPTION_STATE_ACTIVE": "active",
@@ -48,18 +50,28 @@ PLAY_STATES = {
     "SUBSCRIPTION_STATE_EXPIRED": "expired",
 }
 MANAGE_URL = "https://play.google.com/store/account/subscriptions"
+APPLE_MANAGE_URL = "https://apps.apple.com/account/subscriptions"
 
 
 def subscription_view(row, now, *, product_id=None, package_name=None):
     """Pure status mapping; `now` and the row times come from the database clock."""
     view = {"priceEuro": PRICE_EURO, "periodMonths": 1, "active": False, "state": "none",
             "autoRenewing": False}
-    if product_id and package_name:
+    if product_id and (row is None or row.get("state") != "on_hold"):
         view["productId"] = product_id
-        view["manageUrl"] = (f"{MANAGE_URL}?sku={quote(product_id, safe='')}"
-                             f"&package={quote(package_name, safe='')}")
     if row is None:
         return view
+    store = row.get("store")
+    if store is not None:
+        view["store"] = store
+    if store == "apple":
+        view["manageUrl"] = APPLE_MANAGE_URL
+    elif store == "google_play":
+        if product_id and package_name:
+            view["manageUrl"] = (f"{MANAGE_URL}?sku={quote(product_id, safe='')}"
+                                 f"&package={quote(package_name, safe='')}")
+        else:
+            view["manageUrl"] = MANAGE_URL
     live = row["state"] in ACCESS_STATES and row["expires_at"] > now
     state = row["state"] if row["state"] not in ACCESS_STATES or live else "expired"
     view.update(state=state, active=live, autoRenewing=bool(row["auto_renewing"]) and live,
@@ -93,11 +105,13 @@ class SubscriptionStore:
     @staticmethod
     def _read(connection, app, account_id):
         row = connection.execute(
-            "SELECT state, expires_at, auto_renewing, now() FROM ai_subscriptions "
+            "SELECT state, expires_at, auto_renewing, "
+            "CASE WHEN left(purchase_token, 6) = 'apple:' THEN 'apple' ELSE 'google_play' END, now() "
+            "FROM ai_subscriptions "
             "WHERE app = %s AND account_id = %s", (app, account_id)).fetchone()
         if row is None:
             return None, connection.execute("SELECT now()").fetchone()[0]
-        return {"state": row[0], "expires_at": row[1], "auto_renewing": row[2]}, row[3]
+        return {"state": row[0], "expires_at": row[1], "auto_renewing": row[2], "store": row[3]}, row[4]
 
     def row(self, app, account_id):
         with self._connect() as connection:
@@ -127,6 +141,23 @@ class SubscriptionStore:
                     "verification_revision + 1 WHERE app = %s AND account_hash = %s "
                     "RETURNING verification_revision", (app, self._account_hash(account_id))).fetchone()[0]
         return row[0], revision
+
+    def stale_funding_accounts(self, after=None, limit=FUNDING_REVERIFY_BATCH_SIZE):
+        query = (
+            "SELECT app, account_id FROM ai_subscriptions "
+            "WHERE state IN ('active', 'canceled', 'grace', 'on_hold') "
+            "AND (verified_at < now() - make_interval(secs => %s) "
+            "OR (expires_at <= now() AND verified_at < expires_at)) "
+            "AND (verification_retry_at IS NULL OR verification_retry_at <= now()) "
+        )
+        params = [REVERIFY_SECONDS]
+        if after is not None:
+            query += "AND (app, account_id) > (%s, %s) "
+            params.extend(after)
+        query += "ORDER BY app, account_id LIMIT %s"
+        params.append(limit)
+        with self._connect() as connection:
+            return connection.execute(query, params).fetchall()
 
     @staticmethod
     def _account_hash(account_id):
@@ -340,9 +371,19 @@ class PlaySubscriptionVerifier(PlayPurchaseVerifier):
 class SubscriptionService:
     def __init__(self, store, verifier, product_id):
         self.store, self.verifier, self.product_id = store, verifier, product_id
+        self.product_ids = tuple(getattr(verifier, "product_ids", (product_id,)))
 
     def _package(self, app):
         return self.verifier.packages[app]
+
+    def _view(self, app, account_id, row, now):
+        play = getattr(self.verifier, "play", self.verifier)
+        view = subscription_view(
+            row, now, product_id=self.product_id if play is not None else None,
+            package_name=self._package(app) if play is not None else None)
+        if getattr(self.verifier, "apple", None) is not None:
+            view["appAccountToken"] = apple_account_token(account_id)
+        return view
 
     def _refresh(self, app, account_id):
         claim = self.store.claim_stale_token(app, account_id)
@@ -356,6 +397,9 @@ class SubscriptionService:
             self.store.revoke(app, account_id, token, revision)
         except PurchaseUnavailable:
             pass  # keep the recorded state during Play outages; the recorded expiry still bounds access
+
+    def reverify_funding(self, app, account_id):
+        self._refresh(app, account_id)
 
     def _acknowledge(self, app, account_id):
         token = self.store.claim_acknowledgement(app, account_id)
@@ -394,7 +438,7 @@ class SubscriptionService:
         self._refresh(app, account_id)
         self._acknowledge(app, account_id)
         row, now = self.store.row(app, account_id)
-        return subscription_view(row, now, product_id=self.product_id, package_name=self._package(app))
+        return self._view(app, account_id, row, now)
 
     def redeem(self, app, account_id, purchase_token):
         revision = self.store.begin_verification(app, account_id)
@@ -404,7 +448,7 @@ class SubscriptionService:
         self.store.record(app, account_id, purchase_token, info, self.verifier.fetch, revision)
         self._acknowledge(app, account_id)
         row, now = self.store.row(app, account_id)
-        return subscription_view(row, now, product_id=self.product_id, package_name=self._package(app))
+        return self._view(app, account_id, row, now)
 
     def is_extended(self, app, account_id):
         """True only for a verified, unexpired subscription; any error falls back to the free basic tier."""
@@ -475,7 +519,7 @@ def install(application: FastAPI, *, service: SubscriptionService, authenticate_
             body = PurchaseBody.model_validate_json(await request.body())
         except ValidationError:
             return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
-        if body.productId != service.product_id:
+        if body.productId not in service.product_ids:
             return _fail(400, "VALIDATION_FAILED", "Request validation failed.")
         return await guarded(
             request, write_limit,
@@ -511,15 +555,47 @@ def install(application: FastAPI, *, service: SubscriptionService, authenticate_
                     pass
             await asyncio.sleep(PLAY_RETRY_SECONDS)
 
+    async def reverify_funding():
+        cursor = None
+        while True:
+            try:
+                accounts = await asyncio.to_thread(
+                    service.store.stale_funding_accounts, cursor, FUNDING_REVERIFY_BATCH_SIZE)
+                if not accounts:
+                    cursor = None
+                    await asyncio.sleep(FUNDING_REVERIFY_INTERVAL_SECONDS)
+                    continue
+                for app, account_id in accounts:
+                    cursor = (app, account_id)
+                    try:
+                        await asyncio.to_thread(service.reverify_funding, app, account_id)
+                    except Exception:
+                        pass
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                cursor = None
+                try:
+                    sys.stderr.write('{"event":"ai_subscription_funding_reverification_failed"}\n')
+                except (OSError, ValueError):
+                    pass
+                await asyncio.sleep(FUNDING_REVERIFY_INTERVAL_SECONDS)
+
     @application.on_event("startup")
     async def start_acknowledgement_retries():
         application.state.subscription_retry_task = asyncio.create_task(retry_acknowledgements())
+        if callable(getattr(service.store, "stale_funding_accounts", None)):
+            application.state.subscription_funding_task = asyncio.create_task(reverify_funding())
 
     @application.on_event("shutdown")
     async def stop_acknowledgement_retries():
         task = application.state.subscription_retry_task
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        funding_task = getattr(application.state, "subscription_funding_task", None)
+        if funding_task is not None:
+            funding_task.cancel()
+            await asyncio.gather(funding_task, return_exceptions=True)
 
 
 def service_from_environment(env=None, connect=None):
@@ -528,16 +604,30 @@ def service_from_environment(env=None, connect=None):
     if env.get("AI_SUBSCRIPTIONS_ENABLED") != "1":
         return None
     try:
-        product_id = env["PLAY_AI_SUBSCRIPTION_PRODUCT_ID"].strip()
-        with open(env["PLAY_SERVICE_ACCOUNT_FILE"], encoding="utf-8") as handle:
-            account_json = json.load(handle)
+        import apple_billing
+        play = apple = None
+        product_id = env.get("PLAY_AI_SUBSCRIPTION_PRODUCT_ID", "").strip()
         packages = {
             "niknolig": env.get("PLAY_PACKAGE_NAME_NIKNOLIG", DEFAULT_PACKAGES["niknolig"]).strip(),
             "niknolig-defense": env.get("PLAY_PACKAGE_NAME", DEFAULT_PACKAGES["niknolig-defense"]).strip(),
         }
-        if not product_id:
-            raise ValueError("product id")
-        verifier = PlaySubscriptionVerifier(account_json, packages, product_id)
+        if product_id:
+            with open(env["PLAY_SERVICE_ACCOUNT_FILE"], encoding="utf-8") as handle:
+                account_json = json.load(handle)
+            play = PlaySubscriptionVerifier(account_json, packages, product_id)
+        client = apple_billing.client_from_environment(env)
+        if client is not None:
+            generic = env.get("APPLE_AI_SUBSCRIPTION_PRODUCT_ID", "").strip()
+            apple = apple_billing.AppleSubscriptionVerifier(client, {
+                "niknolig": (env.get("APPLE_AI_SUBSCRIPTION_PRODUCT_ID_NIKNOLIG") or generic).strip(),
+                "niknolig-defense": (env.get("APPLE_AI_SUBSCRIPTION_PRODUCT_ID_DEFENSE") or generic).strip()})
+            if play is None:
+                product_id = apple.product_id
+        if play is None and apple is None:
+            raise ValueError("no store configured")
+        verifier = apple_billing.MultiStoreVerifier(play, apple)
+        if play is None:
+            verifier.packages = dict(client.bundles)
         if connect is None:
             import chat_api
             connect = chat_api.connect_from_environment(env)
