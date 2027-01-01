@@ -596,6 +596,73 @@ class BackendContractTests(unittest.TestCase):
                     self.assertFalse(validator.is_valid(invalid))
 
 
+class IosAccountFlowTests(unittest.TestCase):
+    def test_both_ios_targets_compile_account_flows_and_register_own_link_scheme(self):
+        root = BACKEND.parent
+        project = (root / "apps/ios/NIKNOLIG.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+        self.assertEqual(1, project.count("AccountAuth.swift */ = {isa = PBXFileReference"))
+        self.assertEqual(4, len(re.findall(r"AccountAuth\.swift in (?:NIKNOLIG|Defense) Sources", project)))
+        self.assertEqual(4, project.count('INFOPLIST_FILE = "AccountLinks-Info.plist"'))
+        plist = (root / "apps/ios/AccountLinks-Info.plist").read_text(encoding="utf-8")
+        self.assertIn("<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>", plist)
+        for key in ("AccountAuthKey", "AccountAuthURL", "BackendBaseURL",
+                    "AISubscriptionProductID", "DefensePurchaseProductID"):
+            self.assertIn(f"<key>{key}</key>\n\t<string>$(INFOPLIST_KEY_{key})</string>", plist)
+        auth = (root / "modules/billing/ios/AccountAuth.swift").read_text(encoding="utf-8")
+        for endpoint in ("/auth/v1/signup", "/auth/v1/resend", "/auth/v1/recover", "/auth/v1/user", "/auth/v1/logout"):
+            self.assertIn(endpoint, auth)
+        self.assertIn('"code_challenge_method": "s256"', auth)
+        billing = (root / "modules/billing/ios/StoreBilling.swift").read_text(encoding="utf-8")
+        for call in ("func signUp(", "func resendConfirmation(", "func requestPasswordReset(",
+                     "func completePasswordReset(", "func restoreSession("):
+            self.assertIn(call, billing)
+        for filename in ("NIKNOLIGApp.swift", "NIKNOLIGDefenseApp.swift"):
+            self.assertIn(".onOpenURL", (root / "apps/ios" / filename).read_text(encoding="utf-8"))
+
+    def test_reset_verifier_and_form_order(self):
+        root = BACKEND.parent
+        auth = (root / "modules/billing/ios/AccountAuth.swift").read_text(encoding="utf-8")
+        billing = (root / "modules/billing/ios/StoreBilling.swift").read_text(encoding="utf-8")
+        self.assertIn("func saveVerifier(_ verifier: String, now: Date = Date()) -> Bool", auth)
+        request = billing.split("func requestPasswordReset(", 1)[1].split("private func report(", 1)[0]
+        self.assertLess(request.index("credentials.stageVerifier"), request.index("await auth.recover"))
+        self.assertGreater(request.index("credentials.saveVerifier"), request.index("await auth.recover"))
+        self.assertIn(".requestRejected", request)
+        handler = billing.split("func handle(link url: URL)", 1)[1].split("func completePasswordReset", 1)[0]
+        self.assertEqual(1, handler.count("credentials.clearVerifier()"))
+        self.assertIn("if credentials.loadVerifier() == verifier { credentials.clearVerifier() }", handler)
+        self.assertIn("credentials.loadVerifier(staged: true)", handler)
+        self.assertIn("if result != .verifierMismatch { break }", handler)
+        self.assertIn('case code == "bad_code_verifier": return .verifierMismatch', auth)
+        section = billing.split("private var accountSection:", 1)[1].split("private func switchMode", 1)[0]
+        self.assertLess(section.index("if billing.recoveryPending"), section.index("else if billing.signedIn"))
+
+    def test_account_credentials_and_session_retry_wiring(self):
+        root = BACKEND.parent
+        auth = (root / "modules/billing/ios/AccountAuth.swift").read_text(encoding="utf-8")
+        billing = (root / "modules/billing/ios/StoreBilling.swift").read_text(encoding="utf-8")
+        chat = (root / "modules/billing/ios/AIChat.swift").read_text(encoding="utf-8")
+        save = auth.split("func save(_ account:", 1)[1].split("func delete(", 1)[0]
+        self.assertLess(save.index("SecItemUpdate"), save.index("SecItemAdd"))
+        self.assertIn("errSecItemNotFound", save)
+        self.assertNotIn("delete(account)", save)
+        renewal = billing.split("private func renewSession(", 1)[1].split("func chatRenewal()", 1)[0]
+        self.assertIn("task = renewal.task", renewal)
+        self.assertIn("credentials.refreshToken == stored", renewal)
+        self.assertIn("case .invalidCredentials:", renewal)
+        self.assertIn("credentialStorageFailed", renewal)
+        self.assertIn("renewing: false", billing.split("private func checkPurchaseEligibility", 1)[1])
+        self.assertIn("return try await operation(renewed)", chat)
+        self.assertIn("case .rateLimited, .providerUnavailable, .unavailable, .renewalUnavailable: return true", chat)
+        self.assertIn("throw ChatFailure.renewalUnavailable(message)", billing)
+        redemption = billing.split("private func redeem(", 1)[1].split("private func handle(", 1)[0]
+        self.assertIn("return await redeem(transaction, renewing: false)", redemption)
+        self.assertIn("accountToken(for: transaction.productID) == account", redemption)
+        self.assertLess(redemption.index('"/v1/subscriptions/ai/purchase"'), redemption.index("await transaction.finish()"))
+        self.assertLess(redemption.index('"/v1/entitlements/defense/purchase"'), redemption.rindex("await transaction.finish()"))
+        self.assertNotIn("if failure == .unauthorized { onUnauthorized() }", chat)
+
+
 class ContainerImageTests(unittest.TestCase):
     def test_image_contains_every_local_module_the_asgi_app_imports(self):
         import ast

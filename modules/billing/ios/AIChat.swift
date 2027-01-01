@@ -79,11 +79,12 @@ enum ChatFailure: Error, Equatable {
     case validation
     case unavailable
     case invalid
+    case renewalUnavailable(String)
 
     /// Failures after which the same message may be sent again with the same client message id.
     var isRetryable: Bool {
         switch self {
-        case .rateLimited, .providerUnavailable, .unavailable: return true
+        case .rateLimited, .providerUnavailable, .unavailable, .renewalUnavailable: return true
         default: return false
         }
     }
@@ -103,6 +104,7 @@ enum ChatFailure: Error, Equatable {
         case .validation: return "Die Nachricht wurde abgelehnt. Bitte kürzen oder ändern Sie sie."
         case .unavailable: return "Der Dienst ist vorübergehend nicht erreichbar. Bitte später erneut versuchen."
         case .invalid: return "Ungültige Antwort des Servers."
+        case .renewalUnavailable(let message): return message
         }
     }
 
@@ -208,13 +210,13 @@ final class AIChatModel: ObservableObject {
     @Published var notice: String?
 
     private let api: AIChatAPI
-    private let token: String
-    private let onUnauthorized: () -> Void
+    private var token: String
+    private let onUnauthorized: (String) async throws -> String
     private var conversationID = UUID().uuidString.lowercased()
     // Re-sending after a transient failure reuses the id so the server answers a duplicate exactly once.
     private var pending: (clientID: String, text: String)?
 
-    init(origin: URL, token: String, onUnauthorized: @escaping () -> Void) {
+    init(origin: URL, token: String, onUnauthorized: @escaping (String) async throws -> String) {
         api = AIChatAPI(origin: origin)
         self.token = token
         self.onUnauthorized = onUnauthorized
@@ -229,12 +231,21 @@ final class AIChatModel: ObservableObject {
 
     private var canChangeConversation: Bool { !sending && !changingConversation }
 
+    private func request<T>(_ operation: (String) async throws -> T) async throws -> T {
+        let used = token
+        do {
+            return try await operation(used)
+        } catch ChatFailure.unauthorized {
+            let renewed = try await onUnauthorized(used)
+            token = renewed
+            return try await operation(renewed)
+        }
+    }
+
     func load() async {
         do {
-            async let loadedUsage = api.usage(token: token)
-            async let loadedConversations = api.conversations(token: token)
-            usage = try await loadedUsage
-            conversations = try await loadedConversations
+            usage = try await request { try await api.usage(token: $0) }
+            conversations = try await request { try await api.conversations(token: $0) }
         } catch {
             fail(error)
         }
@@ -258,7 +269,7 @@ final class AIChatModel: ObservableObject {
         changingConversation = true
         defer { changingConversation = false }
         do {
-            let loaded = try await api.messages(token: token, conversation: summary.id)
+            let loaded = try await request { try await api.messages(token: $0, conversation: summary.id) }
             conversationID = summary.id
             messages = loaded
             pending = nil
@@ -274,9 +285,9 @@ final class AIChatModel: ObservableObject {
         changingConversation = true
         defer { changingConversation = false }
         do {
-            try await api.delete(token: token, conversation: summary.id)
+            try await request { try await api.delete(token: $0, conversation: summary.id) }
             if summary.id == conversationID { resetConversation() }
-            conversations = try await api.conversations(token: token)
+            conversations = try await request { try await api.conversations(token: $0) }
         } catch {
             fail(error)
         }
@@ -297,7 +308,9 @@ final class AIChatModel: ObservableObject {
         notice = nil
         defer { sending = false }
         do {
-            let reply = try await api.post(token: token, conversation: conversationID, clientMessage: clientID, text: text)
+            let reply = try await request {
+                try await api.post(token: $0, conversation: conversationID, clientMessage: clientID, text: text)
+            }
             pending = nil
             if input == draft { input = "" }
             conversationID = reply.conversationId
@@ -308,7 +321,7 @@ final class AIChatModel: ObservableObject {
                 messages.append(message)
             }
             if let updated = reply.usage { usage = updated }
-            conversations = (try? await api.conversations(token: token)) ?? conversations
+            conversations = (try? await request { try await api.conversations(token: $0) }) ?? conversations
         } catch {
             if let failure = error as? ChatFailure, !failure.isRetryable { pending = nil }
             fail(error)
@@ -317,7 +330,6 @@ final class AIChatModel: ObservableObject {
 
     private func fail(_ error: Error) {
         let failure = (error as? ChatFailure) ?? .unavailable
-        if failure == .unauthorized { onUnauthorized() }
         notice = failure.message
     }
 }
@@ -325,7 +337,7 @@ final class AIChatModel: ObservableObject {
 struct AIChatView: View {
     @StateObject private var model: AIChatModel
 
-    init(origin: URL, token: String, onUnauthorized: @escaping () -> Void) {
+    init(origin: URL, token: String, onUnauthorized: @escaping (String) async throws -> String) {
         _model = StateObject(wrappedValue: AIChatModel(origin: origin, token: token, onUnauthorized: onUnauthorized))
     }
 

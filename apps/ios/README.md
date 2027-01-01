@@ -18,6 +18,13 @@ microphone, location, Bluetooth, or background permissions. Defense explicitly
 states that emergency and infrastructure-detection features are unavailable;
 it does not claim to dispatch assistance or transmit location.
 
+Account: the billing screen of each app provides registration with e-mail confirmation, sign-in, resending the
+confirmation e-mail and PKCE-protected password reset against the app's own account project
+(`modules/billing/ios/AccountAuth.swift`). Confirmation and reset links return to the app through the custom URL
+scheme equal to its bundle identifier (`AccountLinks-Info.plist`), the same redirect URLs the Android apps use. Only the
+refresh token is kept, in a this-device-only Keychain item private to each app. These flows need real Supabase
+redirect allow-list entries and e-mail delivery and have not been exercised on a device.
+
 The iOS 16.0 deployment target is a provisional technical baseline for
 `NavigationStack`, not an approved support matrix or store decision. App Store
 identifiers, account ownership, privacy declarations, signing team, release
