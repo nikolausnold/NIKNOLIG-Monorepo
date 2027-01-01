@@ -130,7 +130,7 @@ class PurchaseTests(unittest.TestCase):
 
     def test_valid_purchase_is_accepted_and_requests_are_signed(self):
         pki = Pki()
-        verifier, fake = self.verifier(pki, transaction())
+        verifier, fake = self.verifier(pki, transaction(price=4990))
         purchase = verifier.verify("apple:2000000123456789", ACCOUNT)
         self.assertEqual(purchase.purchased_at, datetime.fromtimestamp(1796083200, tz=timezone.utc))
         self.assertTrue(purchase.revenue_eligible)
@@ -140,6 +140,14 @@ class PurchaseTests(unittest.TestCase):
         claims = jwt.decode(auth, options={"verify_signature": False})
         self.assertEqual(("issuer", "appstoreconnect-v1", BUNDLE), (claims["iss"], claims["aud"], claims["bid"]))
         self.assertLessEqual(claims["exp"] - time.time(), 1200)
+
+    def test_purchase_without_positive_price_grants_access_without_revenue(self):
+        pki = Pki()
+        for price in (None, 0, -1, True, "4990"):
+            with self.subTest(price=price):
+                verifier, _ = self.verifier(pki, transaction(price=price))
+                purchase = verifier.verify("apple:2000000123456789", ACCOUNT)
+                self.assertFalse(purchase.revenue_eligible)
 
     def test_sandbox_purchase_grants_access_without_revenue(self):
         pki = Pki()

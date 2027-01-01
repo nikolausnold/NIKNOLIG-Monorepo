@@ -196,7 +196,8 @@ final class StoreBilling: ObservableObject {
     private static func isAgreedSubscriptionPrice(_ product: Product) -> Bool {
         guard product.type == .autoRenewable, product.price == Decimal(string: "4.99"),
               product.priceFormatStyle.currencyCode == "EUR",
-              let period = product.subscription?.subscriptionPeriod else { return false }
+              let subscription = product.subscription, subscription.introductoryOffer == nil else { return false }
+        let period = subscription.subscriptionPeriod
         return period.unit == .month && period.value == 1
     }
 

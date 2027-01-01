@@ -257,7 +257,8 @@ class ApplePurchaseVerifier:
                 or str(info.get("appAccountToken", "")).lower() != app_account_token(account_id)):
             raise PurchaseRejected
         return VerifiedPurchase(_millis(info.get("purchaseDate")),
-                                revenue_eligible=info.get("environment") == "Production")
+                                revenue_eligible=(info.get("environment") == "Production"
+                                                  and type(info.get("price")) is int and info["price"] > 0))
 
 
 class AppleSubscriptionVerifier:

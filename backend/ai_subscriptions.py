@@ -410,6 +410,14 @@ class PlaySubscriptionVerifier(PlayPurchaseVerifier):
         if (not isinstance(order, dict) or order.get("orderId") != order_id
                 or order.get("purchaseToken") != purchase_token or order.get("state") != "PROCESSED"):
             return None
+        total = order.get("total")
+        if not isinstance(total, dict) or not ({"units", "nanos"} & total.keys()):
+            return None
+        units, nanos = total.get("units", "0"), total.get("nanos", 0)
+        if (not isinstance(units, str) or not units.isascii() or not units.isdigit() or len(units) > 18
+                or type(nanos) is not int or not 0 <= nanos < 1_000_000_000
+                or (int(units) == 0 and nanos == 0)):
+            return None
         history = order.get("orderHistory")
         event = history.get("processedEvent") if isinstance(history, dict) else None
         timestamp = event.get("eventTime") if isinstance(event, dict) else None

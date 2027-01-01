@@ -149,6 +149,7 @@ class VerifierTests(unittest.TestCase):
         payload = play_payload("acct", startTime="2026-01-01T00:00:00Z",
                                lineItems=item(latestSuccessfulOrderId="GPA.1..2"))
         order = {"orderId": "GPA.1..2", "purchaseToken": TOKEN, "state": "PROCESSED",
+                 "total": {"units": "4", "nanos": 990000000},
                  "orderHistory": {"processedEvent": {"eventTime": "2026-11-30T23:59:59-05:00"}}}
         info, calls = self.fetch(payload, order=order)
         paid = info["payment"]
@@ -157,10 +158,14 @@ class VerifierTests(unittest.TestCase):
         self.assertIn("/com.niknolig.app/orders/GPA.1..2", calls[1][1])
         for invalid in (None, {}, dict(order, orderId="other"), dict(order, purchaseToken="other"),
                         dict(order, state="PENDING"), dict(order, orderHistory={}),
+                        dict(order, total={}), dict(order, total=None), dict(order, total={"units": "0"}),
+                        dict(order, total={"units": "-1"}), dict(order, total={"nanos": -1}),
+                        dict(order, total={"units": "0", "nanos": True}),
                         dict(order, orderHistory={"processedEvent": {"eventTime": "9999-12-01T00:00:00Z"}}),
                         dict(order, orderHistory={"processedEvent": {"eventTime": "2026-12-01T00:00:00"}}),
                         dict(order, orderHistory={"processedEvent": {"eventTime": "not-a-time"}})):
             self.assertIsNone(self.fetch(payload, order=invalid)[0]["payment"])
+        self.assertIsNotNone(self.fetch(payload, order=dict(order, total={"nanos": 1}))[0]["payment"])
         for payload in (play_payload("acct", startTime="2026-01-01T00:00:00Z", lineItems=item()),
                         play_payload("acct", startTime="2026-01-01T00:00:00Z", testPurchase={},
                                      lineItems=item(latestSuccessfulOrderId="GPA.1")),

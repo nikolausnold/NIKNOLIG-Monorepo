@@ -126,6 +126,7 @@ enum ChatFailure: Error, Equatable {
 
 struct AIChatAPI {
     static let maxMessageCharacters = 2000
+    static let maxMessageBytes = 6000
 
     let origin: URL
     private let session: URLSession
@@ -219,10 +220,11 @@ final class AIChatModel: ObservableObject {
         self.onUnauthorized = onUnauthorized
     }
 
-    var remainingCharacters: Int { AIChatAPI.maxMessageCharacters - input.count }
+    var remainingCharacters: Int { AIChatAPI.maxMessageCharacters - input.unicodeScalars.count }
     var canSend: Bool {
         !sending && !changingConversation
             && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && remainingCharacters >= 0
+            && input.utf8.count <= AIChatAPI.maxMessageBytes
     }
 
     private var canChangeConversation: Bool { !sending && !changingConversation }
