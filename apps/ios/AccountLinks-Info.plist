@@ -2,6 +2,16 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>AccountAuthKey</key>
+	<string>$(INFOPLIST_KEY_AccountAuthKey)</string>
+	<key>AccountAuthURL</key>
+	<string>$(INFOPLIST_KEY_AccountAuthURL)</string>
+	<key>BackendBaseURL</key>
+	<string>$(INFOPLIST_KEY_BackendBaseURL)</string>
+	<key>AISubscriptionProductID</key>
+	<string>$(INFOPLIST_KEY_AISubscriptionProductID)</string>
+	<key>DefensePurchaseProductID</key>
+	<string>$(INFOPLIST_KEY_DefensePurchaseProductID)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

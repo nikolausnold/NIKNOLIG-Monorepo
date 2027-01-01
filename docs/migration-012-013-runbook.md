@@ -8,7 +8,7 @@ nur mit `--approve-ai-subscriptions-schema` (`APPROVE_AI_SUBSCRIPTIONS_SCHEMA=1`
 
 | Migration | Änderung | Rückseitenwirkung |
 | --- | --- | --- |
-| 012 | Legt `payment_revenue_events` an und übernimmt vorhandene Defense-Käufe (`ON CONFLICT DO NOTHING`). | Additiv; ältere Images kennen die Tabelle nicht und ignorieren sie. |
+| 012 | Legt `payment_revenue_events` an und übernimmt vorhandene Defense-Käufe (`ON CONFLICT DO NOTHING`). | Additiv; ältere Images können die neue Migrationshistorie dennoch bei der Readiness-Prüfung ablehnen. |
 | 013 | Entwertet Defense-Käufe im Zahlungsbuch (`voided_at`), setzt `verified_at`/`purchase_verified_at` von Käufen und Abos auf 1970-01-01. | **Datenändernd.** Käufe zählen erst nach erneuter serverseitiger Store-Prüfung (Wiederherstellung, Einlösung, stündlicher Abgleich). |
 
 Es werden keine Daten gelöscht. Zugang und Kaufstatus bleiben erhalten; nur der Einnahmennachweis für das KI-Budget
@@ -32,6 +32,8 @@ wird neu bestätigt. Preise (Defense 4,99 € einmalig, KI-Abo 4,99 € monatlic
 
 1. Deployment wie üblich über den freigegebenen Workflow „Backend production deployment“ bzw. `production-deploy.sh deploy`
    (Preflight → Backup → Build → `migrate` → API → Proxy → Verifikation). Kein zweiter manueller Migrationslauf.
+   Fehlt `APPROVE_AI_SUBSCRIPTIONS_SCHEMA` in `production.env`, setzt das Skript es standardmäßig auf `1`.
+   Zum Zurückhalten von 012/013 muss der Wert ausdrücklich `0` sein. Das Flag ersetzt keine Produktionsfreigabe.
 2. Migration nie parallel oder wiederholt von Hand starten; `migrate.py` bricht bei Historienabweichung ab.
 
 ## Verifikation nach dem Deployment (nur lesend)
@@ -53,8 +55,9 @@ zu erwarten, dass Defense-Käufe zunächst `counted = false` sind und nach erneu
 
 Entscheidungsreihenfolge – jeweils die kleinste ausreichende Maßnahme:
 
-1. **Fehler in der Anwendung (Schema unauffällig):** Image auf die letzte freigegebene Version zurücksetzen. 012 ist
-   additiv, das ältere Image läuft unverändert weiter. Die Migrationen werden **nicht** zurückgenommen.
+1. **Fehler in der Anwendung (Schema unauffällig):** Reiner Image-Rollback nur auf ein freigegebenes Image, dessen
+   Readiness mit der tatsächlich angewendeten Migrationshistorie geprüft wurde. Die Migrationen werden dabei **nicht**
+   zurückgenommen. Andernfalls Vorwärtskorrektur oder den unten beschriebenen freigegebenen Restore-Pfad wählen.
 2. **Fehler in den Ergebnissen von 013 (Einnahmen zählen nicht):** Vorwärtskorrektur durch erneute Store-Prüfung
    (Käufer stellen in der App wieder her, der stündliche Abgleich verarbeitet Abos). Kein Schema-Eingriff nötig.
 3. **Datenbank muss auf den Stand vor 012/013 zurück:** Nur durch Wiederherstellen des verschlüsselten Pre-Deploy-Backups.

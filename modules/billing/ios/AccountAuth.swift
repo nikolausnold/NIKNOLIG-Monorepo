@@ -166,7 +166,7 @@ struct AccountCredentialsStore {
     func saveRefreshToken(_ token: String) { keychain.save(Self.refreshAccount, token) }
     func clearRefreshToken() { keychain.delete(Self.refreshAccount) }
 
-    func saveVerifier(_ verifier: String, now: Date = Date()) {
+    func saveVerifier(_ verifier: String, now: Date = Date()) -> Bool {
         keychain.save(Self.verifierAccount, "\(Int(now.timeIntervalSince1970))|\(verifier)")
     }
 

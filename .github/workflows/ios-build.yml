@@ -58,7 +58,30 @@ jobs:
           CODE_SIGNING_ALLOWED=NO
           NIKNOLIG_BACKEND_URL=https://niknolig.example.com
           NIKNOLIG_DEFENSE_BACKEND_URL=https://defense.example.com
+          NIKNOLIG_ACCOUNT_AUTH_URL=https://account.example.com
+          NIKNOLIG_ACCOUNT_AUTH_KEY=example-public-key
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_URL=https://defense-account.example.com
+          NIKNOLIG_DEFENSE_ACCOUNT_AUTH_KEY=example-defense-public-key
           build
+      - name: Verify built account and billing configuration
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import plistlib
+          from pathlib import Path
+
+          target = os.environ["TARGET"]
+          with (Path("apps/ios/build/Release-iphonesimulator") / f"{target}.app/Info.plist").open("rb") as f:
+              plist = plistlib.load(f)
+          defense = target == "NIKNOLIG Defense"
+          assert plist["BackendBaseURL"] == ("https://defense.example.com" if defense else "https://niknolig.example.com")
+          assert plist["AccountAuthURL"] == ("https://defense-account.example.com" if defense else "https://account.example.com")
+          assert plist["AccountAuthKey"] == ("example-defense-public-key" if defense else "example-public-key")
+          assert plist["AISubscriptionProductID"] == ("com.niknolig.defense.ai.monthly" if defense else "com.niknolig.app.ai.monthly")
+          assert plist["DefensePurchaseProductID"] == ("com.niknolig.defense.full" if defense else "")
+          PY
       - name: Record scope of validation
         run: |
           echo '### iOS simulator compilation only' >> "$GITHUB_STEP_SUMMARY"

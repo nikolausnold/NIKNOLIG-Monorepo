@@ -605,6 +605,9 @@ class IosAccountFlowTests(unittest.TestCase):
         self.assertEqual(4, project.count('INFOPLIST_FILE = "AccountLinks-Info.plist"'))
         plist = (root / "apps/ios/AccountLinks-Info.plist").read_text(encoding="utf-8")
         self.assertIn("<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>", plist)
+        for key in ("AccountAuthKey", "AccountAuthURL", "BackendBaseURL",
+                    "AISubscriptionProductID", "DefensePurchaseProductID"):
+            self.assertIn(f"<key>{key}</key>\n\t<string>$(INFOPLIST_KEY_{key})</string>", plist)
         auth = (root / "modules/billing/ios/AccountAuth.swift").read_text(encoding="utf-8")
         for endpoint in ("/auth/v1/signup", "/auth/v1/resend", "/auth/v1/recover", "/auth/v1/user", "/auth/v1/logout"):
             self.assertIn(endpoint, auth)
@@ -615,6 +618,19 @@ class IosAccountFlowTests(unittest.TestCase):
             self.assertIn(call, billing)
         for filename in ("NIKNOLIGApp.swift", "NIKNOLIGDefenseApp.swift"):
             self.assertIn(".onOpenURL", (root / "apps/ios" / filename).read_text(encoding="utf-8"))
+
+    def test_reset_verifier_and_form_order(self):
+        root = BACKEND.parent
+        auth = (root / "modules/billing/ios/AccountAuth.swift").read_text(encoding="utf-8")
+        billing = (root / "modules/billing/ios/StoreBilling.swift").read_text(encoding="utf-8")
+        self.assertIn("func saveVerifier(_ verifier: String, now: Date = Date()) -> Bool", auth)
+        request = billing.split("func requestPasswordReset(", 1)[1].split("private func report(", 1)[0]
+        self.assertLess(request.index("guard credentials.saveVerifier"), request.index("await auth.recover"))
+        handler = billing.split("func handle(link url: URL)", 1)[1].split("func completePasswordReset", 1)[0]
+        self.assertEqual(1, handler.count("credentials.clearVerifier()"))
+        self.assertIn("if credentials.loadVerifier() == verifier { credentials.clearVerifier() }", handler)
+        section = billing.split("private var accountSection:", 1)[1].split("private func switchMode", 1)[0]
+        self.assertLess(section.index("if billing.recoveryPending"), section.index("else if billing.signedIn"))
 
 
 class ContainerImageTests(unittest.TestCase):

@@ -283,11 +283,11 @@ final class StoreBilling: ObservableObject {
         info = nil
         guard !email.trimmingCharacters(in: .whitespaces).isEmpty else { notice = AccountAuthResult.invalidEmail.message; return }
         guard let pair = PKCEPair.create() else { notice = AccountAuthResult.failed.message; return }
+        guard credentials.saveVerifier(pair.verifier) else { notice = AccountAuthResult.failed.message; return }
         busy = true
         defer { busy = false }
         let result = await auth.recover(
             email: email.trimmingCharacters(in: .whitespaces), redirectTo: recoveryRedirect, challenge: pair.challenge)
-        if result == .recoverySent { credentials.saveVerifier(pair.verifier) }
         report(result)
     }
 
@@ -311,7 +311,6 @@ final class StoreBilling: ObservableObject {
         case .confirmed:
             info = "Ihre E-Mail-Adresse ist bestätigt. Sie können sich jetzt anmelden."
         case .expired:
-            credentials.clearVerifier()
             notice = "Der Link ist abgelaufen oder wurde bereits verwendet. Bitte fordern Sie einen neuen an."
         case .invalid:
             notice = "Der Link ist ungültig. Bitte fordern Sie einen neuen an."
@@ -324,13 +323,11 @@ final class StoreBilling: ObservableObject {
             defer { busy = false }
             let result = await auth.exchange(code: code, verifier: verifier)
             if case .success(let access, _) = result {
-                credentials.clearVerifier()
+                if credentials.loadVerifier() == verifier { credentials.clearVerifier() }
                 recoveryToken = access
                 recoveryPending = true
                 info = "Bitte wählen Sie ein neues Passwort."
             } else {
-                // The code is single-use; only a transport problem leaves the verifier for another attempt.
-                if !result.isRetryable { credentials.clearVerifier() }
                 notice = result.isRetryable || result == .notConfigured || result == .configRejected
                     ? result.message : "Der Link ist abgelaufen oder ungültig. Bitte fordern Sie einen neuen an."
             }
@@ -719,9 +716,7 @@ struct BillingView: View {
 
     private var accountSection: some View {
         Section("Konto") {
-            if billing.signedIn {
-                Button("Abmelden") { billing.signOut() }
-            } else if billing.recoveryPending {
+            if billing.recoveryPending {
                 Text("Neues Passwort festlegen (mindestens \(AccountAuthClient.minimumPasswordLength) Zeichen).")
                 SecureField("Neues Passwort", text: $password).textContentType(.newPassword)
                 SecureField("Neues Passwort wiederholen", text: $confirmation).textContentType(.newPassword)
@@ -737,6 +732,8 @@ struct BillingView: View {
                     confirmation = ""
                     billing.cancelPasswordReset()
                 }
+            } else if billing.signedIn {
+                Button("Abmelden") { billing.signOut() }
             } else if billing.isConfigured {
                 Text("Käufe werden an Ihr NIKNOLIG-Konto gebunden. Bitte melden Sie sich an oder registrieren Sie sich; NIKNOLIG ist kostenlos.")
                 TextField("E-Mail", text: $email)
