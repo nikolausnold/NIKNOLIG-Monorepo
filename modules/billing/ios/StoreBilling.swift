@@ -171,7 +171,6 @@ final class StoreBilling: ObservableObject {
     var isConfigured: Bool { api != nil && authOrigin != nil && !authKey.isEmpty }
     var signedIn: Bool { accessToken != nil }
     var defenseProduct: Product? { products[defenseProductID] }
-    var subscriptionProduct: Product? { products[subscriptionProductID] }
 
     private var productIDs: [String] {
         [app == .defense ? defenseProductID : "", subscriptionProductID].filter { !$0.isEmpty }
@@ -328,6 +327,10 @@ final class StoreBilling: ObservableObject {
 
     func buy(_ product: Product) async {
         guard !busy else { return }
+        guard product.id != subscriptionProductID else {
+            notice = "Neue Abonnements für erweiterte KI sind in dieser iOS-Version nicht verfügbar."
+            return
+        }
         guard let sessionToken = accessToken else { notice = BillingFailure.notSignedIn.message; return }
         let generation = sessionGeneration
         busy = true
@@ -573,7 +576,7 @@ struct BillingView: View {
 
     private var aiSection: some View {
         Section("Erweiterte KI") {
-            Text("Die Basis-KI ist kostenlos. Die erweiterte KI kostet 4,99 € pro Monat und verlängert sich automatisch, bis Sie im jeweiligen Store kündigen.")
+            Text("Die erweiterte KI ist in dieser iOS-Version nicht verfügbar. Neue Abonnements können hier nicht abgeschlossen werden.")
             if let subscription = billing.subscription {
                 Text(subscriptionStatus(subscription))
                 if let expires = subscription.expiresAt, subscription.active { Text("Gültig bis: \(expires)") }
@@ -581,10 +584,6 @@ struct BillingView: View {
             if let usage = billing.usage {
                 let tier = usage.plan == "extended" ? "erweiterte" : "Basis"
                 Text("KI-Nutzung heute: \(usage.callsUsed) von \(usage.callsLimit) Anfragen, Tageskontingent zu \(usage.costUsedPercent) % genutzt (\(tier)-KI).")
-            }
-            if billing.subscriptionStatusKnown, billing.subscription?.active == false,
-               let product = billing.subscriptionProduct {
-                Button("Erweiterte KI abonnieren – \(product.displayPrice) / Monat") { Task { await billing.buy(product) } }
             }
             if let manage = billing.subscription?.manageUrl, let url = URL(string: manage) {
                 Link("Abo verwalten oder kündigen", destination: url)

@@ -301,6 +301,26 @@ class AppDesignTests(unittest.TestCase):
                     self.assertIn(f"case .{state}", text)
                 self.assertIn("Das bestätigt weder KI- noch Produktfunktionen.", text)
 
+    def test_ios_ai_checkout_is_disabled_without_blocking_existing_purchases(self):
+        source = (ROOT / "modules/billing/ios/StoreBilling.swift").read_text()
+        buy = source.split("    func buy(_ product: Product) async {", 1)[1].split(
+            "    private func checkPurchaseEligibility", 1
+        )[0]
+        self.assertIn("guard product.id != subscriptionProductID else {", buy)
+        self.assertLess(buy.index("guard product.id != subscriptionProductID"), buy.index("product.purchase("))
+        ai_section = source.split("    private var aiSection: some View {", 1)[1].split(
+            "    private func subscriptionStatus", 1
+        )[0]
+        self.assertNotIn("billing.buy(", ai_section)
+        self.assertIn("billing.restore()", ai_section)
+        self.assertIn("billing.subscription?.manageUrl", ai_section)
+        self.assertIn("billing.buy(product)", source.split("    private var defenseSection:", 1)[1].split(
+            "    private func defenseStatus", 1
+        )[0])
+        project = (ROOT / "apps/ios/NIKNOLIG.xcodeproj/project.pbxproj").read_text()
+        for target in ("NIKNOLIG", "Defense"):
+            self.assertIn(f"StoreBilling.swift in {target} Sources", project)
+
     def test_defense_android_access_copy_matches_entitlement_rules(self):
         german = values("niknolig-defense", "strings.xml")["defense_access_notice"]
         for phrase in ("4,99 €", "Kein Abo", "fünf", "NIKNOLIG bleibt kostenlos", "Notrufnummer"):

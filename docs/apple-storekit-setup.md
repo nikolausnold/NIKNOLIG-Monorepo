@@ -1,7 +1,9 @@
 # Apple StoreKit 2 – extern erforderliche Konfiguration
 
-Der Code (iOS `modules/billing/ios/StoreBilling.swift`, Backend `backend/apple_billing.py`) ist fertig. Folgende
+Der Code liegt in iOS `modules/billing/ios/StoreBilling.swift` und Backend `backend/apple_billing.py`. Folgende
 Schritte sind außerhalb des Repositorys nötig und **nicht** automatisiert; ohne sie ist Apple-Billing nicht aktiv.
+Neue KI-Abos sind in beiden iOS-Apps deaktiviert, bis eine authentifizierte erweiterte KI verfügbar ist;
+bestehende Abos können weiterhin angezeigt, verwaltet und wiederhergestellt werden.
 
 ## App Store Connect
 

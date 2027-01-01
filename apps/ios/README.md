@@ -81,3 +81,5 @@ This repository does not create or retrieve those credentials.
 StoreKit 2 purchase/restore, and server validation via the backend. It needs `NIKNOLIG_ACCOUNT_AUTH_URL`/`_KEY`
 (Defense: `NIKNOLIG_DEFENSE_...`); when empty the screen reports "not configured". See
 `docs/apple-storekit-setup.md` for the required App Store Connect setup.
+New AI subscriptions are disabled in both iOS apps until an authenticated extended-AI feature is available.
+Existing subscription status, management and restoration remain available.
