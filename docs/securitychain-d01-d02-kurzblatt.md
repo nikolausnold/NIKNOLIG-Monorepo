@@ -35,7 +35,7 @@ kein echter Schlüssel, keine Nutzerdaten.
 | --- | --- | --- |
 | 1 | Identitätsanbieter und Projekt-Ref (zwei getrennte Supabase-Projekte) | Je App eigenes Projekt; Ref benennen |
 | 2 | Issuer/Audience je App | Eigener Issuer; Audience-Wert bestätigen |
-| 3 | Registrierung: E-Mail-Bestätigung Pflicht; Identitätsprüfung für Rollen | Bestätigung Pflicht (bereits umgesetzt); Rollen separat |
+| 3 | Registrierung: E-Mail-Bestätigung Pflicht; Identitätsprüfung für Rollen | „Confirm email“ je Supabase-Projekt vor Freigabe konfigurieren und nachweisen (im Quellcode nicht belegbar); Rollen separat |
 | 4 | Rollen und MFA für Administratoren | Phishing-resistente MFA; derzeit nicht technisch durchgesetzt |
 | 5 | Recovery darf MFA/Identität nicht herabstufen | Vor Rollenfreigabe festlegen |
 | 6 | Datenregion, Betreiber, Verantwortliche | Benennen |
