@@ -309,9 +309,9 @@ internal class AccountSignIn(
             ) { AccountSignInResult.SignedUp }
         }
 
-    /** Confirmation mails may carry session tokens, so only the verified HTTPS page (or the service default) is allowed. */
+    /** Confirmation mails may carry session tokens, so only the verified HTTPS page is allowed. */
     private fun isConfirmationRedirect(redirectTo: String?): Boolean =
-        redirectTo == null || AccountRedirects.isVerifiedHttps(redirectTo)
+        redirectTo != null && AccountRedirects.isVerifiedHttps(redirectTo)
 
     /** Asks Supabase to send the verification e-mail again; the answer never reveals whether the address exists. */
     fun resendConfirmation(email: String, redirectTo: String? = null): AccountSignInResult =

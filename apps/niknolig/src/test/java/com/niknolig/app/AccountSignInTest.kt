@@ -161,11 +161,14 @@ class AccountSignInTest {
         val client = { status: Int, body: String ->
             AccountSignIn("https://project.example.test/", "public-key") {
                 FakeConnection(it, status, body).also { c -> fake = c }
-            }.signUp("new@example.test", "long-enough-secret")
+            }.signUp("new@example.test", "long-enough-secret", "https://api.example.test/account/confirmed")
         }
 
         assertEquals(AccountSignInResult.SignedUp, client(200, """{"id":"u"}"""))
-        assertEquals("https://project.example.test/auth/v1/signup", fake!!.url.toString())
+        assertEquals(
+            "https://project.example.test/auth/v1/signup?redirect_to=https%3A%2F%2Fapi.example.test%2Faccount%2Fconfirmed",
+            fake!!.url.toString(),
+        )
         assertEquals("POST", fake!!.requestMethod)
         assertEquals("public-key", fake!!.getRequestProperty("apikey"))
         assertTrue(fake!!.sent.toString(Charsets.UTF_8).contains("new@example.test"))
@@ -228,6 +231,8 @@ class AccountSignInTest {
             assertEquals(AccountSignInResult.NotConfigured, client.signUp("a@example.test", "long-enough-secret", target))
             assertEquals(AccountSignInResult.NotConfigured, client.resendConfirmation("a@example.test", target))
         }
+        assertEquals(AccountSignInResult.NotConfigured, client.signUp("a@example.test", "long-enough-secret"))
+        assertEquals(AccountSignInResult.NotConfigured, client.resendConfirmation("a@example.test"))
         assertEquals(0, requests)
         assertEquals(
             "https://api.example.test:8443/account/confirmed",
