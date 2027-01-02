@@ -23,7 +23,7 @@ struct AccountExportDocument: FileDocument {
 struct AccountSettingsView: View {
     @ObservedObject var billing: StoreBilling
     /// Removes the app-specific local data (learning profile, support queue and its key) after a deletion.
-    let eraseLocalData: () -> Void
+    let eraseLocalData: () throws -> Void
 
     @State private var exportDocument = AccountExportDocument(data: Data())
     @State private var exportFileName = "account-export.json"
@@ -40,7 +40,23 @@ struct AccountSettingsView: View {
     var body: some View {
         Form {
             Section("Konto") {
-                if billing.signedIn {
+                if billing.localCleanupPending {
+                    Text("Das Konto wurde auf dem Server gelöscht. Lokale Daten konnten nicht vollständig entfernt werden.")
+                    if billing.localCleanupRequiresSignOut {
+                        Text("Melden Sie sich zuerst ab. Die lokale Löschung entfernt anschließend die Daten dieser App auf diesem Gerät.")
+                        Button("Abmelden") { billing.signOut() }
+                    } else {
+                        Button("Lokale Löschung erneut versuchen", role: .destructive) {
+                            failure = nil
+                            if billing.retryLocalCleanup(eraseLocalData) {
+                                deleted = true
+                                resetDeletion()
+                            } else {
+                                failure = "Lokale Daten konnten nicht vollständig entfernt werden. Bitte erneut versuchen."
+                            }
+                        }
+                    }
+                } else if billing.signedIn {
                     Text(billing.accountEmail.map { "Angemeldet als \($0)" } ?? "Kontodaten werden geladen …")
                     Button("Abmelden") { billing.signOut() }
                 } else if deleted {
@@ -50,7 +66,7 @@ struct AccountSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            if billing.signedIn {
+            if billing.signedIn && !billing.localCleanupPending {
                 exportSection
                 deletionSection
             }
@@ -63,7 +79,10 @@ struct AccountSettingsView: View {
         }
         .navigationTitle("Einstellungen")
         .disabled(working)
-        .task { await billing.loadAccountProfile() }
+        .task {
+            await billing.restoreSession(preserveRejectedCredentials: true)
+            await billing.loadAccountProfile()
+        }
         .fileExporter(isPresented: $showingExporter, document: exportDocument, contentType: .json,
                       defaultFilename: exportFileName) { result in
             exportDocument = AccountExportDocument(data: Data())
@@ -146,6 +165,9 @@ struct AccountSettingsView: View {
             case .deleted:
                 deleted = true
                 resetDeletion()
+            case .localCleanupPending:
+                resetDeletion()
+                failure = "Das Konto wurde auf dem Server gelöscht. Bitte versuchen Sie die lokale Löschung erneut."
             case .signedOut:
                 failure = "Die Anmeldung ist abgelaufen. Bitte erneut anmelden."
             case .failed(let message):

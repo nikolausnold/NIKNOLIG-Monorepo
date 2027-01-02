@@ -9,7 +9,7 @@ enum AccountBackendResult: Equatable {
     case success(Data)
     case notConfigured
     case unauthorized
-    /// The backend reports that account deletion is not enabled; nothing was deleted.
+    /// The backend reports that account deletion may not have completed.
     case unavailable
     case rateLimited
     case serverError
@@ -23,7 +23,7 @@ enum AccountBackendResult: Equatable {
         case .success: return "Die Anfrage war erfolgreich."
         case .notConfigured: return "Die Kontoverwaltung ist in dieser Version nicht konfiguriert."
         case .unauthorized: return "Die Anmeldung ist abgelaufen oder ungültig. Bitte erneut anmelden."
-        case .unavailable: return "Die Kontolöschung ist derzeit nicht verfügbar. Es wurde nichts gelöscht."
+        case .unavailable: return "Die Kontolöschung wurde möglicherweise nicht abgeschlossen. Bitte versuchen Sie es erneut."
         case .rateLimited: return "Zu viele Anfragen. Bitte später erneut versuchen."
         case .serverError: return "Der Dienst ist vorübergehend nicht verfügbar. Bitte später erneut versuchen."
         case .tlsError: return "Die sichere Verbindung zum Dienst konnte nicht aufgebaut werden."
@@ -34,10 +34,104 @@ enum AccountBackendResult: Equatable {
     }
 }
 
-private final class AccountBackendNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+private final class AccountBackendNoRedirectDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private final class Transfer {
+        let continuation: CheckedContinuation<(Data, URLResponse), Error>
+        let maximumBytes: Int
+        var data = Data()
+        var response: URLResponse?
+        var exceededLimit = false
+
+        init(continuation: CheckedContinuation<(Data, URLResponse), Error>, maximumBytes: Int) {
+            self.continuation = continuation
+            self.maximumBytes = maximumBytes
+        }
+    }
+
+    private struct ResponseTooLarge: Error {}
+    private let lock = NSLock()
+    private var transfers: [Int: Transfer] = [:]
+
+    private final class RequestCancellation {
+        private let lock = NSLock()
+        private var task: URLSessionDataTask?
+        private var isCancelled = false
+
+        func register(_ task: URLSessionDataTask) {
+            lock.lock()
+            self.task = task
+            let shouldCancel = isCancelled
+            lock.unlock()
+            if shouldCancel { task.cancel() }
+        }
+
+        func cancel() {
+            lock.lock()
+            isCancelled = true
+            let task = task
+            lock.unlock()
+            task?.cancel()
+        }
+    }
+
+    func data(for request: URLRequest, in session: URLSession, maximumBytes: Int) async throws -> (Data, URLResponse) {
+        let cancellation = RequestCancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: request)
+                let transfer = Transfer(continuation: continuation, maximumBytes: maximumBytes)
+                lock.lock()
+                transfers[task.taskIdentifier] = transfer
+                lock.unlock()
+                task.resume()
+                cancellation.register(task)
+            }
+        } onCancel: {
+            cancellation.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        transfer(for: dataTask)?.response = response
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard let transfer = transfer(for: dataTask), !transfer.exceededLimit else { return }
+        guard data.count <= transfer.maximumBytes - transfer.data.count else {
+            transfer.exceededLimit = true
+            dataTask.cancel()
+            return
+        }
+        transfer.data.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let transfer = transfers.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+        guard let transfer else { return }
+        if transfer.exceededLimit {
+            transfer.continuation.resume(throwing: ResponseTooLarge())
+        } else if let error {
+            transfer.continuation.resume(throwing: error)
+        } else if let response = transfer.response {
+            transfer.continuation.resume(returning: (transfer.data, response))
+        } else {
+            transfer.continuation.resume(throwing: URLError(.badServerResponse))
+        }
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+
+    private func transfer(for task: URLSessionTask) -> Transfer? {
+        lock.lock()
+        defer { lock.unlock() }
+        return transfers[task.taskIdentifier]
     }
 }
 
@@ -47,6 +141,7 @@ struct AccountBackendClient {
 
     let origin: URL?
     private let session: URLSession
+    private let responseDelegate: AccountBackendNoRedirectDelegate
 
     /// `protocolClasses` lets tests answer requests without a network; production uses the system stack only.
     init(origin: URL?, protocolClasses: [AnyClass]? = nil) {
@@ -58,8 +153,9 @@ struct AccountBackendClient {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         if let protocolClasses { configuration.protocolClasses = protocolClasses }
-        session = URLSession(configuration: configuration, delegate: AccountBackendNoRedirectDelegate(),
-                             delegateQueue: nil)
+        let responseDelegate = AccountBackendNoRedirectDelegate()
+        self.responseDelegate = responseDelegate
+        session = URLSession(configuration: configuration, delegate: responseDelegate, delegateQueue: nil)
     }
 
     var isConfigured: Bool { origin?.scheme?.lowercased() == "https" && origin?.host?.isEmpty == false }
@@ -98,11 +194,11 @@ struct AccountBackendClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await responseDelegate.data(
+                for: request, in: session, maximumBytes: Self.maxResponseBytes)
             guard let http = response as? HTTPURLResponse else { return .failed }
             switch http.statusCode {
-            case 200:
-                return data.count <= Self.maxResponseBytes ? .success(data) : .failed
+            case 200: return .success(data)
             case 401, 403: return .unauthorized
             case 429: return .rateLimited
             case 503: return Self.errorCode(data) == "ACCOUNT_DELETION_UNAVAILABLE" ? .unavailable : .serverError
@@ -161,7 +257,37 @@ enum AccountExportOutcome: Equatable {
 enum AccountDeletionOutcome: Equatable {
     /// The backend confirmed the deletion and all local account data of this app was removed.
     case deleted
+    /// The backend deleted the account, but local cleanup must be retried.
+    case localCleanupPending
     case signedOut
-    /// Nothing was deleted; the session and local data are unchanged.
+    /// The deletion request failed; its completion could not be confirmed.
     case failed(String)
+}
+
+struct AccountLocalCleanup {
+    static let pendingKey = "account_deletion_local_cleanup_pending_v1"
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var isPending: Bool { defaults.bool(forKey: Self.pendingKey) }
+
+    func markPending() { defaults.set(true, forKey: Self.pendingKey) }
+
+    func retry(_ erase: () throws -> Void) throws {
+        guard isPending else { return }
+        try erase()
+        defaults.removeObject(forKey: Self.pendingKey)
+    }
+
+    enum Failure: Error { case supportData, missingBundleIdentifier }
+
+    static func eraseSupportData(eraseQueue: () throws -> Void, deleteKey: () -> Bool) throws {
+        var failed = false
+        do { try eraseQueue() } catch { failed = true }
+        if !deleteKey() { failed = true }
+        if failed { throw Failure.supportData }
+    }
 }

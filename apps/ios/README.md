@@ -112,8 +112,10 @@ the account record are combined into one file that is saved only where the user 
 Deletion: the user must enter the password again and confirm twice; the password is checked with a fresh sign-in whose
 session is used only for the request (and revoked if the request fails). Only after the backend answers
 `{"status":"deleted"}` are the Keychain items (refresh token, recovery verifiers), the in-memory session, the learning
-profile preferences, the support queue and its encryption key removed. Any failure leaves session and data untouched so the
-request can be repeated. The NIKNOLIG and NIKNOLIG Defense targets each own their session object, Keychain service
+profile preferences, the support queue and its encryption key removed. Before server confirmation, failures leave local
+data untouched. If local cleanup fails after confirmation, Settings reports that the server account is already deleted
+and offers a retry that survives app restarts, without repeating the server request. An active or stored session must be
+signed out before retrying; the retry removes this app's local data. The NIKNOLIG and NIKNOLIG Defense targets each own their session object, Keychain service
 (`<bundle id>.account`), account project and backend origin; neither can reach the other's account.
 
 Not exercised: a real account project, a real backend with `DEVICE_API_ENABLED` and the per-app admin key, or a device.

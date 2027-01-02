@@ -2,11 +2,76 @@ import Foundation
 import XCTest
 @testable import AccountAuth
 
+private final class DelayedAccountResponseProtocol: URLProtocol {
+    nonisolated(unsafe) private static let lock = NSLock()
+    nonisolated(unsafe) private static var stopped = false
+    nonisolated(unsafe) private static var sendOversizedBody = false
+    nonisolated(unsafe) private static var startHandler: (() -> Void)?
+
+    static func reset() {
+        lock.lock()
+        stopped = false
+        sendOversizedBody = false
+        startHandler = nil
+        lock.unlock()
+    }
+
+    static func configureOversizedBody() {
+        lock.lock()
+        sendOversizedBody = true
+        lock.unlock()
+    }
+
+    static func observeStart(_ handler: @escaping () -> Void) {
+        lock.lock()
+        startHandler = handler
+        lock.unlock()
+    }
+
+    static var didStop: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock()
+        let sendOversizedBody = Self.sendOversizedBody
+        let startHandler = Self.startHandler
+        Self.startHandler = nil
+        Self.lock.unlock()
+        startHandler?()
+
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if sendOversizedBody {
+            client?.urlProtocol(
+                self, didLoad: Data(repeating: 0, count: AccountBackendClient.maxResponseBytes + 1))
+            return
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, !Self.didStop else { return }
+            self.client?.urlProtocol(self, didLoad: Data("{}".utf8))
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {
+        Self.lock.lock()
+        Self.stopped = true
+        Self.lock.unlock()
+    }
+}
+
 /// Export and deletion against a stubbed URL protocol (no network, no real backend or account project).
 final class AccountManagementTests: XCTestCase {
     override func setUp() {
         StubProtocol.seen = []
         StubProtocol.answer = { _ in (200, "{}") }
+        DelayedAccountResponseProtocol.reset()
     }
 
     private func backend(_ origin: String? = "https://api.example.test") -> AccountBackendClient {
@@ -40,6 +105,60 @@ final class AccountManagementTests: XCTestCase {
         answer(200, "[1]")
         let result = await backend().export(accessToken: "token-1")
         XCTAssertEqual(.failed, result)
+    }
+
+    func testResponseBodyLimitAcceptsBoundaryAndRejectsOverflowForEveryStatus() async {
+        let prefix = #"{"payload":""#
+        let suffix = #""}"#
+        let boundaryBody = prefix + String(
+            repeating: "x",
+            count: AccountBackendClient.maxResponseBytes - prefix.utf8.count - suffix.utf8.count
+        ) + suffix
+        answer(200, boundaryBody)
+        guard case .success(let boundaryData) = await backend().export(accessToken: "token-1") else {
+            return XCTFail("Response at the limit should be accepted")
+        }
+        XCTAssertEqual(AccountBackendClient.maxResponseBytes, boundaryData.count)
+
+        let oversizedBody = String(repeating: "x", count: AccountBackendClient.maxResponseBytes + 1)
+        for status in [200, 401, 403, 429, 503, 599, 400] {
+            answer(status, oversizedBody)
+            let result = await backend().delete(accessToken: "token-1")
+            XCTAssertEqual(.failed, result, "Oversized response with status \(status)")
+        }
+    }
+
+    func testUnavailableMessageWarnsDeletionMayNotHaveCompletedAndInvitesRetry() {
+        XCTAssertTrue(AccountBackendResult.unavailable.message.contains("möglicherweise nicht abgeschlossen"))
+        XCTAssertTrue(AccountBackendResult.unavailable.message.contains("erneut"))
+        XCTAssertFalse(AccountBackendResult.unavailable.message.contains("nichts gelöscht"))
+    }
+
+    func testCancellingRequestCancelsTheUnderlyingURLSessionTask() async {
+        let client = AccountBackendClient(
+            origin: URL(string: "https://api.example.test"),
+            protocolClasses: [DelayedAccountResponseProtocol.self]
+        )
+        let requestStarted = expectation(description: "URL protocol started")
+        DelayedAccountResponseProtocol.observeStart { requestStarted.fulfill() }
+        let request = Task { await client.export(accessToken: "token-1") }
+        await fulfillment(of: [requestStarted], timeout: 2)
+        request.cancel()
+
+        _ = await request.value
+        XCTAssertTrue(DelayedAccountResponseProtocol.didStop)
+    }
+
+    func testOverflowCancelsTheUnderlyingURLSessionTask() async {
+        DelayedAccountResponseProtocol.configureOversizedBody()
+        let client = AccountBackendClient(
+            origin: URL(string: "https://api.example.test"),
+            protocolClasses: [DelayedAccountResponseProtocol.self]
+        )
+
+        let result = await client.export(accessToken: "token-1")
+        XCTAssertEqual(.failed, result)
+        XCTAssertTrue(DelayedAccountResponseProtocol.didStop)
     }
 
     func testExportDocumentCarriesAppAccountAndBackendData() throws {

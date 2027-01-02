@@ -20,10 +20,12 @@ private enum NIKNOLIGRoute: Hashable {
 
 /// Removes everything this app stored locally for the account: preferences (learning profile), the support queue and
 /// its encryption key. Called only after the backend confirmed the account deletion.
-private func eraseNIKNOLIGLocalData() {
-    if let bundle = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: bundle) }
-    try? UserDefaultsSupportTicketStore(key: "support_queue_v1").eraseAll()
-    SecureSupportPayloadCipher().deleteKey()
+private func eraseNIKNOLIGLocalData() throws {
+    guard let bundle = Bundle.main.bundleIdentifier else { throw AccountLocalCleanup.Failure.missingBundleIdentifier }
+    try AccountLocalCleanup.eraseSupportData(
+        eraseQueue: { try UserDefaultsSupportTicketStore(key: "support_queue_v1").eraseAll() },
+        deleteKey: { SecureSupportPayloadCipher().deleteKey() })
+    UserDefaults.standard.removePersistentDomain(forName: bundle)
 }
 
 private enum NIKNOLIGOfficialWebsite {

@@ -150,6 +150,7 @@ final class StoreBilling: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var recoveryPending = false
     @Published private(set) var accountEmail: String?
+    @Published private(set) var localCleanupPending = AccountLocalCleanup().isPending
     @Published var notice: String?
     @Published var info: String?
 
@@ -404,7 +405,7 @@ final class StoreBilling: ObservableObject {
     }
 
     /// Restores the stored session after a restart; a rejected refresh token ends it, transport failures keep it.
-    func restoreSession() async {
+    func restoreSession(preserveRejectedCredentials: Bool = false) async {
         guard accessToken == nil, !recoveryPending, let stored = credentials.refreshToken else { return }
         sessionGeneration += 1
         let generation = sessionGeneration
@@ -412,7 +413,7 @@ final class StoreBilling: ObservableObject {
         case .success(let access, let refresh):
             await establish(access, refresh: refresh ?? stored, generation: generation)
         case .invalidCredentials:
-            if sessionGeneration == generation { credentials.clearRefreshToken() }
+            if !preserveRejectedCredentials, sessionGeneration == generation { credentials.clearRefreshToken() }
         default:
             break
         }
@@ -487,16 +488,21 @@ final class StoreBilling: ObservableObject {
         guard let token = accessToken else { return nil }
         let generation = sessionGeneration
         let first = await call(token)
-        guard rejected(first), isCurrentSession(token, generation: generation) else { return first }
+        guard sessionGeneration == generation, signedIn else { return nil }
+        guard rejected(first) else { return first }
         switch await renewSession(expired: token, generation: generation) {
         case .renewed:
             guard sessionGeneration == generation, let renewed = accessToken else { return nil }
-            return await call(renewed)
+            let second = await call(renewed)
+            guard sessionGeneration == generation, signedIn else { return nil }
+            return second
         case .rejected:
-            signOut()
-            return nil
-        case .failed, .superseded:
             return first
+        case .failed:
+            guard sessionGeneration == generation, signedIn else { return nil }
+            return first
+        case .superseded:
+            return nil
         }
     }
 
@@ -511,7 +517,10 @@ final class StoreBilling: ObservableObject {
     /// Loads the e-mail address of the signed-in account for display and for confirming a deletion.
     func loadAccountProfile() async {
         guard signedIn, accountEmail == nil else { return }
-        if case .record(let record)? = await readAccountRecord(), let email = record["email"] as? String, !email.isEmpty {
+        let generation = sessionGeneration
+        let result = await readAccountRecord()
+        guard sessionGeneration == generation, signedIn else { return }
+        if case .record(let record)? = result, let email = record["email"] as? String, !email.isEmpty {
             accountEmail = email
         }
     }
@@ -522,11 +531,14 @@ final class StoreBilling: ObservableObject {
         guard !busy else { return .failed("Eine andere Aktion läuft noch. Bitte einen Moment warten.") }
         busy = true
         defer { busy = false }
+        let generation = sessionGeneration
         let backend = accountBackend
         let exported = await authorized({ await backend.export(accessToken: $0) }, rejected: { $0 == .unauthorized })
+        guard sessionGeneration == generation, signedIn else { return .signedOut }
         guard let exported else { return .signedOut }
         guard case .success(let body) = exported else { return .failed(exported.message) }
         guard let record = await readAccountRecord() else { return .signedOut }
+        guard sessionGeneration == generation, signedIn else { return .signedOut }
         guard case .record(let account) = record else {
             if case .failure(let failure) = record { return .failed(failure.message) }
             return .failed(AccountAuthResult.failed.message)
@@ -536,28 +548,42 @@ final class StoreBilling: ObservableObject {
         return .ready(AccountExportFile(data: data, fileName: AccountExport.fileName(app: app.areaName)))
     }
 
-    /// Deletes the account of this app after the password was confirmed again. Local data is removed only once the
-    /// backend confirmed the deletion; every failure keeps the session and all data untouched and retryable.
-    func deleteAccount(password: String, eraseLocalData: () -> Void) async -> AccountDeletionOutcome {
+    /// Local cleanup starts only after the backend confirms deletion and can be retried independently.
+    func deleteAccount(password: String, eraseLocalData: () throws -> Void) async -> AccountDeletionOutcome {
         guard signedIn else { return .signedOut }
         guard !busy else { return .failed("Eine andere Aktion läuft noch. Bitte einen Moment warten.") }
         guard !password.isEmpty else { return .failed("Bitte geben Sie zur Bestätigung Ihr Passwort ein.") }
         busy = true
         defer { busy = false }
-        await loadAccountProfile()
-        guard let email = accountEmail else { return .failed("Die Kontodaten konnten nicht geladen werden. Bitte erneut versuchen.") }
         let generation = sessionGeneration
+        await loadAccountProfile()
+        guard sessionGeneration == generation, signedIn else { return .signedOut }
+        guard let email = accountEmail else { return .failed("Die Kontodaten konnten nicht geladen werden. Bitte erneut versuchen.") }
         // A fresh sign-in proves that the person holding the device knows the password; the session it creates is
         // used only for this request and is revoked again if the deletion does not happen.
         let confirmed = await auth.signIn(email: email, password: password)
-        guard sessionGeneration == generation, signedIn else { return .signedOut }
+        guard sessionGeneration == generation, signedIn else {
+            if case .success(let token, _) = confirmed { await auth.signOut(accessToken: token) }
+            return .signedOut
+        }
         guard case .success(let token, _) = confirmed else { return .failed(confirmed.message) }
         let result = await accountBackend.delete(accessToken: token)
-        guard sessionGeneration == generation else { return .signedOut }
+        guard sessionGeneration == generation else {
+            if case .success = result {
+                AccountLocalCleanup().markPending()
+                localCleanupPending = true
+                await auth.signOut(accessToken: token)
+                return .localCleanupPending
+            }
+            await auth.signOut(accessToken: token)
+            return .signedOut
+        }
         guard case .success = result else {
             await auth.signOut(accessToken: token)
             return .failed(result.message)
         }
+        AccountLocalCleanup().markPending()
+        localCleanupPending = true
         sessionGeneration += 1
         accessToken = nil
         renewal = nil
@@ -565,11 +591,37 @@ final class StoreBilling: ObservableObject {
         recoveryPending = false
         credentials.clearAll()
         clearSessionState()
-        eraseLocalData()
         info = nil
         notice = nil
-        return .deleted
+        return runLocalCleanup(eraseLocalData) ? .deleted : .localCleanupPending
     }
+
+    @discardableResult
+    func retryLocalCleanup(_ eraseLocalData: () throws -> Void) -> Bool {
+        guard localCleanupPending else { return true }
+        guard !signedIn, credentials.refreshToken == nil, !busy else { return false }
+        sessionGeneration += 1
+        accessToken = nil
+        renewal = nil
+        recoveryToken = nil
+        recoveryPending = false
+        credentials.clearAll()
+        clearSessionState()
+        return runLocalCleanup(eraseLocalData)
+    }
+
+    private func runLocalCleanup(_ eraseLocalData: () throws -> Void) -> Bool {
+        do {
+            try AccountLocalCleanup().retry(eraseLocalData)
+            localCleanupPending = false
+            return true
+        } catch {
+            localCleanupPending = true
+            return false
+        }
+    }
+
+    var localCleanupRequiresSignOut: Bool { signedIn || credentials.refreshToken != nil }
 
     private func clearSessionState() {
         accountEmail = nil
