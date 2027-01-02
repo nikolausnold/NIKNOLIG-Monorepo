@@ -155,6 +155,8 @@ class AutobuildTests(unittest.TestCase):
             ("plugin", 1, 0, 2),
             ("plugin", 4, 0, 5),
             ("plugin", 5, 23, 5),
+            ("artifact", 4, 0, 5),
+            ("artifact", 5, 23, 5),
             ("other", 1, 23, 1),
         ):
             with self.subTest(failure=failure, failures=failures):
@@ -169,6 +171,9 @@ class AutobuildTests(unittest.TestCase):
                         '  if [[ "$FAILURE" == plugin ]]; then\n'
                         '    echo "Plugin [id: \'org.jetbrains.kotlin.android\', version: '
                         '\'2.4.21\', apply: false] was not found in any of the following sources:"\n'
+                        '  elif [[ "$FAILURE" == artifact ]]; then\n'
+                        '    echo "could not resolve plugin artifact '
+                        '\'org.jetbrains.kotlin.android:org.jetbrains.kotlin.android.gradle.plugin:2.4.21\'"\n'
                         '  else\n'
                         '    echo "Invalid production backend URL"\n'
                         '  fi\n'
