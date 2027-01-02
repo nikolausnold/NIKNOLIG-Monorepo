@@ -12,6 +12,10 @@ ergänzt. Sie implementieren keine Authentifizierung, Geräteverbindung,
 Notfallauslösung oder Sensorzugriffe. Dieser Nachtrag ändert keine D-01–D-12-
 Freigabe; die iOS-Ziele wurden mangels Xcode nicht nativ gebaut oder abgenommen.
 
+**Nachtrag 02.01.2027:** Konkrete Entscheidungsblätter je App für D-01 und D-02
+stehen in [`securitychain-d01-d02-freigabepaket.md`](securitychain-d01-d02-freigabepaket.md).
+Alle Status bleiben OFFEN.
+
 ## Ergebnis der Prüfung
 
 Alle in der Matrix genannten Punkte D-02 bis D-12 hängen von Entscheidungen
