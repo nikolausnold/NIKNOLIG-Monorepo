@@ -12,6 +12,10 @@ getrennt entschieden; eine Freigabe gilt nie für die andere App.
 Alle „Vorschläge" sind Entwürfe zur Bestätigung oder Ablehnung. Nicht
 bestätigte Einträge gelten nicht als Allowlist.
 
+Diese Entscheidungsvorlage kann nach menschlicher Prüfung gemergt werden;
+Automerge ist ausgeschlossen. Ein Dokumentations-Merge ist weder eine
+Implementierungs- noch eine Produktivfreigabe und schließt D-12 nicht ab.
+
 ## 1. Belegter technischer Ist-Stand (aus dem Repository)
 
 | Aspekt | NIKNOLIG | NIKNOLIG Defense |
@@ -50,30 +54,69 @@ Bereits bestätigt (Prüfprotokoll): Produktzuordnung; keine Infrastruktur-Erken
 in NIKNOLIG; Elektro-Engel-Erkennung/Reparaturhinweise nur in Defense. Offen sind
 die folgenden Zeilen. Je App ein eigenes Blatt ausfüllen.
 
-| Punkt | Vorschlag NIKNOLIG | Vorschlag NIKNOLIG Defense | Entscheidung |
+Für jede Zeile sind Akteur, konkrete Daten/Ressource, Aktion und Zweck sowie
+Quelle, Ziel/Empfänger und Aufbewahrung getrennt zu bestätigen. Eine Entscheidung
+für eine App oder Aktion gilt nicht für andere Zeilen.
+
+| App / Akteur | Daten, Aktion und Zweck | Richtung, Ziel/Empfänger und Auslöser | Entscheidung |
 | --- | --- | --- | --- |
-| Akteure | Endnutzer; Support (nur vom Nutzer bestätigter E-Mail-Entwurf) | Endnutzer; Support wie NIKNOLIG; Gründerrollen nur nach `founder-roles-and-account-requirements.md`, ohne Inhalts-/Sensorzugriff | OFFEN |
-| Ressourcen/Daten | Konto, lokales Profil, Aufgaben, Nachrichten, Support-Entwurf | wie NIKNOLIG plus lokale Sicherheits-/Diagnosedaten | OFFEN |
-| Erlaubte Aktionen | lesen/schreiben eigener Daten, Health-Abfrage | wie NIKNOLIG plus lokale Sicherheitsanzeige; keine automatische Reparatur | OFFEN |
-| OS-Rechte | nur `INTERNET`, `POST_NOTIFICATIONS` | wie NIKNOLIG; keine Sensor-/BLE-/Mikrofonrechte | OFFEN |
-| Richtung/Ziel: Backend | App ↔ eigenes Backend | App ↔ eigenes Backend; kein Cross-App-Datenfluss | NIKNOLIG: OFFEN; Defense: OFFEN |
-| Richtung/Ziel: Identitätsanbieter (Android) | App ↔ eigenes Supabase-Projekt über `ACCOUNT_AUTH_URL`, einschließlich Anmeldedaten | App ↔ eigenes Supabase-Projekt über `ACCOUNT_AUTH_URL`, einschließlich Anmeldedaten | NIKNOLIG: OFFEN; Defense: OFFEN |
-| Richtung/Ziel: Support (Android) | App → externer E-Mail-Client: nach Nutzerbestätigung Übergabe eines Support-Entwurfs | App → externer E-Mail-Client: nach Nutzerbestätigung Übergabe eines Support-Entwurfs | NIKNOLIG: OFFEN; Defense: OFFEN |
-| Richtung/Ziel: Firebase/FCM-Autoinitialisierung (Android) | Bei vorhandener Firebase-Konfiguration Initialisierung beim Prozessstart; FCM-Autoinitialisierung ist nicht abgeschaltet. Token sowie Identifikations- und Konfigurationsdaten können an Firebase übertragen werden, auch bei deaktiviertem Push oder ohne Geräteverbindung | Entsprechende Initialisierung und möglicher Datenfluss zum eigenen Firebase-Projekt | NIKNOLIG: OFFEN; Defense: OFFEN |
-| Richtung/Ziel: Firebase/FCM (Android) | Bei konfiguriertem und aktiviertem Push sowie verfügbarer Geräteverbindung: FCM-Token vom eigenen Firebase-Projekt beziehen und beim eigenen Backend registrieren; Backend → FCM → App: Daten-Wake-up für Synchronisierung | Entsprechender Token- und Wake-up-Fluss über das eigene Firebase-Projekt und Backend | NIKNOLIG: OFFEN; Defense: OFFEN |
-| Automatische Aktionen/Notfall | keine | keine freigegeben; Auslöser, Bestätigung, Abbruch, Offline je Aktion zu definieren | OFFEN |
-| Datenschutz | Rechtsgrundlage, Region, Aufbewahrung, Löschung | zusätzlich Einwilligung für Sicherheitsdaten | OFFEN |
+| NIKNOLIG / Endnutzer | Eigene Konten-/Profildaten ansehen; Zweck und genaue Felder festlegen | Anzeige in der App; Datenquelle und Aufbewahrung je Feld festlegen | OFFEN |
+| NIKNOLIG / Endnutzer | Eigene Profil-/Aufgabendaten anlegen oder ändern; Zweck und genaue Felder festlegen | App → jeweiliger lokaler oder Backend-Speicher; Felder und Sync-Auslöser festlegen | OFFEN |
+| NIKNOLIG / Endnutzer | Eigene Konto-/Profildaten löschen; Umfang und Zweck festlegen | App → jeweiliger Speicher; Löschung/Backups und Fristen festlegen | OFFEN |
+| NIKNOLIG / Endnutzer | Eigene Geräteverbindungsnachrichten und Aktivitätseinträge ansehen; Kommunikationszweck und Datenumfang festlegen | App zeigt app-eigene Einträge; lokaler Speicher und Backend-Sync je Datentyp festlegen | OFFEN |
+| NIKNOLIG / Endnutzer | Nachricht an ein verbundenes Gerät senden; Empfänger, Zweck und Inhalt festlegen | NIKNOLIG → bestätigte Zielinstallation; derzeitige Geräteverbindung ist nicht als freigegeben vorausgesetzt | OFFEN |
+| NIKNOLIG Defense / Endnutzer | Eigene Konten-/Profildaten ansehen; Zweck und genaue Felder festlegen | Anzeige in der App; Datenquelle und Aufbewahrung je Feld festlegen | OFFEN |
+| NIKNOLIG Defense / Endnutzer | Eigene Profil-/Aufgabendaten anlegen oder ändern; Zweck und genaue Felder festlegen | App → jeweiliger lokaler oder Backend-Speicher; Felder und Sync-Auslöser festlegen | OFFEN |
+| NIKNOLIG Defense / Endnutzer | Eigene Konto-/Profildaten löschen; Umfang und Zweck festlegen | App → jeweiliger Speicher; Löschung/Backups und Fristen festlegen | OFFEN |
+| NIKNOLIG Defense / Endnutzer | Eigene Geräteverbindungsnachrichten und Aktivitätseinträge ansehen; Kommunikationszweck und Datenumfang festlegen | App zeigt app-eigene Einträge; lokaler Speicher und Backend-Sync je Datentyp festlegen | OFFEN |
+| NIKNOLIG Defense / Endnutzer | Nachricht an ein verbundenes Gerät senden; Empfänger, Zweck und Inhalt festlegen | Defense → bestätigte Zielinstallation; derzeitige Geräteverbindung ist nicht als freigegeben vorausgesetzt | OFFEN |
+| NIKNOLIG / Endnutzer | Health-Status abfragen; nur Erreichbarkeit/Bereitschaft anzeigen | App → gemeinsamer Backend-Host `https://api.niknolig.com`; konkrete Umgebung und Protokollierung festlegen | OFFEN |
+| NIKNOLIG / Endnutzer (Android) | OS-Berechtigungen `INTERNET` und `POST_NOTIFICATIONS` verwenden; Netzabrufe bzw. Benachrichtigungen je Zweck festlegen | Android-Berechtigungen; Notwendigkeit und Nutzererwartung bestätigen | OFFEN |
+| NIKNOLIG Defense / Endnutzer (Android) | OS-Berechtigungen `INTERNET` und `POST_NOTIFICATIONS` verwenden; Netzabrufe bzw. Benachrichtigungen je Zweck festlegen | Android-Berechtigungen; Notwendigkeit und Nutzererwartung bestätigen | OFFEN |
+| NIKNOLIG Defense / Endnutzer | Lokale Sicherheitsbefunde ansehen; Diagnosezweck und lokale Aufbewahrung festlegen | On-device-Anzeige; lokale Löschung und Aufbewahrung festlegen | OFFEN |
+| NIKNOLIG Defense / Endnutzer | Lokale Sicherheitsprüfung auslösen/planen; nur freigegebene Prüfungen | On-device; Auslöser, Häufigkeit und lokale Aufbewahrung festlegen | OFFEN |
+| NIKNOLIG Defense / Endnutzer | Neue lokale Sicherheitsbefunde synchronisieren; Ereignistext kann als `security_warning` übertragen werden | Neue Befunde werden lokal eingereiht; bei aktivierter Synchronisierung und aktiviertem Backend-Geräte-API Defense-App → gemeinsames Backend/Event-Log. Backend-Aufbewahrung und Löschung sind nicht bestätigt | OFFEN |
+| NIKNOLIG / Endnutzer | Defense-Diagnosestatus abrufen; Zweck und zurückzugebende Felder bestimmen | Implementierter, nicht freigegebener Android-Abruf über Geräteverbindung und aktiven `status:read`-Grant; NIKNOLIG fragt Defense-Status über den gemeinsamen Backend-Host ab | OFFEN |
+| NIKNOLIG Defense / Endnutzer | Defense-Diagnosestatus für NIKNOLIG bereitstellen; konkrete Felder und Zweck bestimmen | Gemeinsames Backend → NIKNOLIG; nur bei ausdrücklich bestätigter, gerichteter Freigabe | OFFEN |
+| NIKNOLIG / Endnutzer (Android und iOS) | Anmeldung/Registrierung; Zugangsdaten an den konfigurierten Supabase-Identitätsanbieter übermitteln | App → konfigurierte Supabase-Projekt-URL; tatsächliches Zielprojekt und Datenregion bestätigen | OFFEN |
+| NIKNOLIG Defense / Endnutzer (Android und iOS) | Anmeldung/Registrierung; Zugangsdaten an den konfigurierten Supabase-Identitätsanbieter übermitteln | App → konfigurierte Supabase-Projekt-URL; tatsächliches Zielprojekt und Datenregion bestätigen | OFFEN |
+| NIKNOLIG / Endnutzer (Android und iOS) | Support-Entwurf anfordern; nur Vorgangskennung, App-Kennung, Fehlerklasse und Diagnosecode, kein Fragetext/Gesprächsinhalt | Nach Nutzerbestätigung App → externer E-Mail-Client; Nutzer prüft und sendet selbst. Mail-Anbieter, Region und Aufbewahrung offen | OFFEN |
+| NIKNOLIG Defense / Endnutzer (Android und iOS) | Support-Entwurf anfordern; nur Vorgangskennung, App-Kennung, Fehlerklasse und Diagnosecode, kein Fragetext/Gesprächsinhalt | Nach Nutzerbestätigung App → externer E-Mail-Client; Nutzer prüft und sendet selbst. Mail-Anbieter, Region und Aufbewahrung offen | OFFEN |
+| NIKNOLIG / Endnutzer (Android) | KI-Chat anfordern; vorbereitete Chat-Inhalte zur Antwortverarbeitung | App → Backend → bei aktiviertem Dienst externer KI-Anbieter (derzeit OpenAI Responses API, serverseitig); `store=false` ist kein Nachweis einer freigegebenen Region/Aufbewahrung. Zulässige Daten, Region und Aufbewahrung bestätigen | OFFEN |
+| NIKNOLIG Defense / Endnutzer (Android) | KI-Chat anfordern; vorbereitete Chat-Inhalte zur Antwortverarbeitung | App → Backend → bei aktiviertem Dienst externer KI-Anbieter (derzeit OpenAI Responses API, serverseitig); `store=false` ist kein Nachweis einer freigegebenen Region/Aufbewahrung. Zulässige Daten, Region und Aufbewahrung bestätigen | OFFEN |
+| NIKNOLIG Defense / Endnutzer (Android) | Defense-Diagnose anfordern; Prompt aus groben Gerätefakten und Sicherheitsbefunden | Defense-App → Backend → bei aktiviertem Dienst externer KI-Anbieter (derzeit OpenAI Responses API, serverseitig); `store=false` ist kein Nachweis einer freigegebenen Region/Aufbewahrung. Zweck, zulässige Daten, Region und Aufbewahrung bestätigen | OFFEN |
+| NIKNOLIG / Endnutzer (Android) | FCM-Autoinitialisierung: Token sowie Identifikations-/Konfigurationsdaten können an Firebase übertragen werden | Bei vorhandener Firebase-Konfiguration beim Prozessstart, auch bei deaktiviertem Push oder ohne Geräteverbindung; Projekt, Daten und Aufbewahrung bestätigen | OFFEN |
+| NIKNOLIG Defense / Endnutzer (Android) | FCM-Autoinitialisierung: Token sowie Identifikations-/Konfigurationsdaten können an Firebase übertragen werden | Bei vorhandener Firebase-Konfiguration beim Prozessstart, auch bei deaktiviertem Push oder ohne Geräteverbindung; Projekt, Daten und Aufbewahrung bestätigen | OFFEN |
+| NIKNOLIG / Endnutzer (Android) | FCM-Token registrieren und Daten-Wake-up zur Synchronisierung empfangen | Bei konfiguriertem/aktiviertem Push und verfügbarer Geräteverbindung: Firebase ↔ gemeinsames Backend ↔ App; Daten, Auslöser und Aufbewahrung bestätigen | OFFEN |
+| NIKNOLIG Defense / Endnutzer (Android) | FCM-Token registrieren und Daten-Wake-up zur Synchronisierung empfangen | Bei konfiguriertem/aktiviertem Push und verfügbarer Geräteverbindung: Firebase ↔ gemeinsames Backend ↔ App; Daten, Auslöser und Aufbewahrung bestätigen | OFFEN |
+| NIKNOLIG / Endnutzer (je App getrennt) | Rechtsgrundlage, Einwilligung, Datenregion, Aufbewahrung und Löschung für NIKNOLIG-Daten festlegen | Jeweiliges Ziel/Backend/Empfänger; keine pauschale appübergreifende Freigabe | OFFEN |
+| NIKNOLIG Defense / Endnutzer (je App getrennt) | Rechtsgrundlage, Einwilligung, Datenregion, Aufbewahrung und Löschung für Defense-Daten festlegen | Jeweiliges Ziel/Backend/Empfänger; Sicherheitsdaten gesondert bewerten | OFFEN |
+| Support (je App getrennt) | Auf Nutzeranfrage übermittelten E-Mail-Entwurf bearbeiten; konkrete Rolle und zulässige Nutzung festlegen | Externer Empfänger nach Nutzerprüfung/-versand; Zugriff, Aufbewahrung und Löschung offen | OFFEN |
+| Gründer-/Admin-Akteure (je App getrennt) | Privilegierte Rolle und konkrete Aufgaben festlegen; kein pauschaler Inhalts-/Sensorzugriff | Jeweilige App und genehmigte Aktion; Identität, Rollenvergabe, Zweck und unabhängige Freigabe offen | OFFEN |
+| Beide Apps / automatisierte Aktion oder Notfall | Keine automatische Aktion ist hiermit freigegeben; Auslöser, Bestätigung, Abbruch und Offline-Verhalten je Aktion festlegen | Richtung, Zielinstallation und Folgen je Aktion festlegen | OFFEN |
 
 Die Bedingungen für die Backend-Registrierung sind keine Opt-in-Grenze für die
 Firebase-Autoinitialisierung (siehe [Firebase-Dokumentation](https://firebase.google.cn/docs/cloud-messaging/android/get-started?hl=en)).
 
-Belege für die Android-Datenflüsse: `apps/*/src/main/java/com/niknolig/*/DeviceLinkActivity.kt`,
+Belege für Android-Datenflüsse: `apps/*/src/main/java/com/niknolig/*/DeviceLinkActivity.kt`,
 `DeviceLinkSupport.kt`, `SupportActivity.kt`, `PushRegistration.kt`,
 `FirebaseSetup.kt`, `NiknoligApplication.kt` bzw. `DefenseApplication.kt`,
 `BackgroundSync.kt`, `apps/niknolig-defense/src/main/java/com/niknolig/defense/DefenseSecurityMonitor.kt`
-und `backend/push.py`. Die Wake-ups enthalten `type` und `kind`, aber keine
-Nachrichtentexte, Namen oder Sicherheitsbefunde; sie lösen bei aktiven Push- und
-Sync-Einstellungen eine Synchronisierung über die eigene Geräteverbindung aus.
+und `backend/push.py`. Für iOS siehe `apps/ios/NIKNOLIGApp.swift`,
+`NIKNOLIGDefenseApp.swift` und die jeweiligen `AccountAuthURL`-Build-Einstellungen
+in `apps/ios/NIKNOLIG.xcodeproj/project.pbxproj`. Die Firebase-Wake-ups enthalten
+`type` und `kind`, aber keine Nachrichtentexte, Namen oder Sicherheitsbefunde;
+sie lösen bei aktiven Push- und Sync-Einstellungen eine Synchronisierung über
+die Geräteverbindung aus. Defense-`security_warning`-Ereignisse sind davon
+getrennte Backend-Daten und haben hier keine bestätigte Aufbewahrungsfrist.
+
+Beide Apps verwenden standardmäßig denselben Backend-Host. Getrennte App-Bereiche
+ersetzen keine Entscheidung über logische und technische Datenisolation. Das
+Backend-Geräte-API ist opt-in (`DEVICE_API_ENABLED=1`) und bleibt laut
+Release-Nachweis **BLOCKED**. Der genannte NIKNOLIG-Abruf von
+Defense-Diagnosestatus ist clientseitig implementiert, aber nicht freigegeben;
+„kein Cross-App-Datenfluss“ wäre daher keine zutreffende Beschreibung des
+Implementierungsstands.
 
 Erforderliche Bestätigungen: Produktverantwortliche **je App**, Security,
 Datenschutz/Recht. Rolle, Datum und Dokumentversion sind festzuhalten.
@@ -82,17 +125,25 @@ Datenschutz/Recht. Rolle, Datum und Dokumentversion sind festzuhalten.
 
 | Punkt | Vorschlag (Entwurf) | Entscheidung NIKNOLIG | Entscheidung Defense |
 | --- | --- | --- | --- |
-| Identitätsanbieter | Bestehenden Supabase-Client beibehalten, je App eigenes Projekt (bereits so implementiert) | OFFEN | OFFEN |
-| Issuer / Audience | `https://<projekt>.supabase.co/auth/v1` / je App eigene Audience; im Code auf `*.supabase.co` beschränkt | OFFEN | OFFEN |
-| Rollen | getrennte App-Rollen; kein gemeinsamer Account | OFFEN | OFFEN |
-| MFA | für Hochrisiko-Rollen verpflichtend (Spezifikation Abschnitt 4), Normalnutzer zu entscheiden | OFFEN | OFFEN |
-| Recovery | Passwort-Reset per PKCE-Code; Bestätigungs-Mail über HTTPS-Seite | OFFEN | OFFEN |
-| Token-Vertrag | ES256/RS256, Pflichtclaims `exp/iss/aud/sub`, `app_metadata.app_area` | OFFEN | OFFEN |
-| Laufzeit/Erneuerung/Widerruf | gehört zu D-06 | OFFEN | OFFEN |
-| Datenregion, Betreiber | Supabase-Region und verantwortliche Stelle benennen | OFFEN | OFFEN |
+| Prüfpunkt | Ist-Stand / noch festzulegen | Entscheidung NIKNOLIG | Entscheidung Defense |
+| --- | --- | --- | --- |
+| Supabase-Projekt | App-spezifische Build-Werte existieren; sie belegen keine getrennten oder tatsächlich verwendeten Projekte. Sind alle drei app-spezifischen Backend-`*_AUTH_*`-Werte nicht gesetzt, fällt die Prüfung auf gemeinsame `AUTH_*`-Werte zurück; ein unvollständiger app-spezifischer Satz ist ein Konfigurationsfehler. | Zielprojekt/Ref und tatsächlichen Wert bestätigen: OFFEN | Zielprojekt/Ref und tatsächlichen Wert bestätigen: OFFEN |
+| Issuer | `https://<projekt>.supabase.co/auth/v1`; konkrete Projekt-URL für jede App einzeln bestätigen | OFFEN | OFFEN |
+| Audience | `backend/production.env.example` setzt für beide Apps `authenticated`; keine app-eigene Audience ist dadurch nachgewiesen | Gewünschten Wert und Konfiguration bestätigen: OFFEN | Gewünschten Wert und Konfiguration bestätigen: OFFEN |
+| Registrierung und Identitätsprüfung | Verfahren und Nachweis vor Kontoaktivierung festlegen; privilegierte Rollen separat und app-gebunden vergeben. Keine Identitätsprüfung oder produktive Rollenfreigabe ist hiermit belegt | Verfahren/Nachweis: OFFEN; Rollenvergabe: OFFEN | Verfahren/Nachweis: OFFEN; Rollenvergabe: OFFEN |
+| Rollen | App-getrennte Rollen; kein gemeinsames App-Konto oder appübergreifende Sitzung | Rollen/Akteure: OFFEN | Rollen/Akteure: OFFEN |
+| MFA | Administrative Konten und Hochrisiko-Rollen müssen verpflichtend starke MFA verwenden (Spezifikation Abschnitt 4); phishing-resistente Passkeys/Sicherheitsschlüssel sind Ziel, erlaubte Verfahren bleiben zu entscheiden | Stärke, Verfahren und Durchsetzung: OFFEN | Stärke, Verfahren und Durchsetzung: OFFEN |
+| Recovery | Passwort-Reset allein belegt keine Identitätsprüfung oder sichere Wiederherstellung; Recovery darf MFA, Identität oder App-Scope nicht herabstufen | Identitätsnachweis, MFA-Erhalt, unabhängige Freigabe: OFFEN | Identitätsnachweis, MFA-Erhalt, unabhängige Freigabe: OFFEN |
+| Konto-JWT-Vertrag | Bestehender Authentifizierungsvertrag: `exp/iss/aud/sub`, Signaturalgorithmus, `app_metadata.app_area`; belegt nur Kontoauthentifizierung im App-Bereich | Werte/Prüfung: OFFEN | Werte/Prüfung: OFFEN |
+| Installationsbindung | Separater Besitznachweis einer registrierten App-Installation; Konto-JWT allein beweist weder Gerätebesitz noch Installationsbindung | Nachweis, Ablauf und Widerruf: OFFEN | Nachweis, Ablauf und Widerruf: OFFEN |
+| Aktionsbegrenzung | Separater Nachweis und serverseitige Prüfung konkret erlaubter Aktionen, Ressource, Zweck, Zielinstallation und aktueller Zustimmung; Konto-JWT/App-Scope allein ist keine Aktionsfreigabe | Allowlist und Durchsetzung je Aktion: OFFEN | Allowlist und Durchsetzung je Aktion: OFFEN |
+| Laufzeit/Erneuerung/Widerruf | Gehört zu D-06; keine Aussage über Gerätebindung oder Aktionsfreigabe ableiten | OFFEN | OFFEN |
+| Datenregion, Betreiber | Supabase-Zielregion, Identitäts-/Backend-Verantwortliche und Betreiber benennen | OFFEN | OFFEN |
 
-Erforderliche Bestätigungen: Produkt (je App), unabhängige Security-Prüfung,
-Datenschutz. Tests für Erfolgsfälle nur mit schriftlich genehmigten synthetischen
+Erforderliche Bestätigungen je App: Produktverantwortliche, Security/
+unabhängige Security-Prüfung, Datenschutz/Recht, Identitäts- und
+Backend-Verantwortliche sowie Betreiber. Rolle, Datum und Dokumentversion sind
+festzuhalten. Tests für Erfolgsfälle nur mit schriftlich genehmigten synthetischen
 Identitäten.
 
 ## 4. Konkrete nächste Schritte (nach Freigabe, je App getrennt)
@@ -106,4 +157,7 @@ Identitäten.
    iOS: `ios-build.yml` auf macOS/Xcode; Simulator- und Gerätetest.
 5. Unabhängige Abnahme (D-12) an Commit und Artefakt binden.
 
-Bis dahin: kein Merge, keine Produktivfreigabe, kein Umgehen von Stop-Gates.
+Bis zu den jeweiligen Freigaben: keine Implementierungs- oder
+Produktivfreigabe und kein Umgehen von Stop-Gates. Der Merge dieser
+Dokumentationsvorlage erfordert ausschließlich menschliche Prüfung; er ist keine
+Freigabe der darin offenen Entscheidungen.
