@@ -59,11 +59,16 @@ die folgenden Zeilen. Je App ein eigenes Blatt ausfüllen.
 | Richtung/Ziel: Backend | App ↔ eigenes Backend | App ↔ eigenes Backend; kein Cross-App-Datenfluss | NIKNOLIG: OFFEN; Defense: OFFEN |
 | Richtung/Ziel: Identitätsanbieter (Android) | App ↔ eigenes Supabase-Projekt über `ACCOUNT_AUTH_URL`, einschließlich Anmeldedaten | App ↔ eigenes Supabase-Projekt über `ACCOUNT_AUTH_URL`, einschließlich Anmeldedaten | NIKNOLIG: OFFEN; Defense: OFFEN |
 | Richtung/Ziel: Support (Android) | App → externer E-Mail-Client: nach Nutzerbestätigung Übergabe eines Support-Entwurfs | App → externer E-Mail-Client: nach Nutzerbestätigung Übergabe eines Support-Entwurfs | NIKNOLIG: OFFEN; Defense: OFFEN |
+| Richtung/Ziel: Firebase/FCM (Android) | Bei konfiguriertem und aktiviertem Push sowie verfügbarer Geräteverbindung: FCM-Token vom eigenen Firebase-Projekt beziehen und beim eigenen Backend registrieren; Backend → FCM → App: Daten-Wake-up für Synchronisierung | Entsprechender Token- und Wake-up-Fluss über das eigene Firebase-Projekt und Backend | NIKNOLIG: OFFEN; Defense: OFFEN |
 | Automatische Aktionen/Notfall | keine | keine freigegeben; Auslöser, Bestätigung, Abbruch, Offline je Aktion zu definieren | OFFEN |
 | Datenschutz | Rechtsgrundlage, Region, Aufbewahrung, Löschung | zusätzlich Einwilligung für Sicherheitsdaten | OFFEN |
 
 Belege für die Android-Datenflüsse: `apps/*/src/main/java/com/niknolig/*/DeviceLinkActivity.kt`,
-`DeviceLinkSupport.kt` und `SupportActivity.kt`.
+`DeviceLinkSupport.kt`, `SupportActivity.kt`, `PushRegistration.kt`,
+`BackgroundSync.kt`, `apps/niknolig-defense/src/main/java/com/niknolig/defense/DefenseSecurityMonitor.kt`
+und `backend/push.py`. Die Wake-ups enthalten `type` und `kind`, aber keine
+Nachrichtentexte, Namen oder Sicherheitsbefunde; sie lösen bei aktiven Push- und
+Sync-Einstellungen eine Synchronisierung über die eigene Geräteverbindung aus.
 
 Erforderliche Bestätigungen: Produktverantwortliche **je App**, Security,
 Datenschutz/Recht. Rolle, Datum und Dokumentversion sind festzuhalten.
