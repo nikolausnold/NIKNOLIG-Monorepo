@@ -247,13 +247,15 @@ struct AccountAuthClient {
     let publicKey: String
     private let session: URLSession
 
-    init(origin: URL?, publicKey: String) {
+    /// `protocolClasses` lets tests answer requests without a network; production uses the system stack only.
+    init(origin: URL?, publicKey: String, protocolClasses: [AnyClass]? = nil) {
         self.origin = origin
         self.publicKey = publicKey
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
+        if let protocolClasses { configuration.protocolClasses = protocolClasses }
         session = URLSession(configuration: configuration, delegate: AccountNoRedirectDelegate(), delegateQueue: nil)
     }
 
