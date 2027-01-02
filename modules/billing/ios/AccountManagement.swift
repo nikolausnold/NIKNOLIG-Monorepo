@@ -57,6 +57,12 @@ private final class AccountBackendNoRedirectDelegate: NSObject, URLSessionDataDe
         private var task: URLSessionDataTask?
         private var isCancelled = false
 
+        var cancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return isCancelled
+        }
+
         func register(_ task: URLSessionDataTask) {
             lock.lock()
             self.task = task
@@ -83,8 +89,9 @@ private final class AccountBackendNoRedirectDelegate: NSObject, URLSessionDataDe
                 lock.lock()
                 transfers[task.taskIdentifier] = transfer
                 lock.unlock()
-                task.resume()
                 cancellation.register(task)
+                guard !cancellation.cancelled else { task.cancel(); return }
+                task.resume()
             }
         } onCancel: {
             cancellation.cancel()

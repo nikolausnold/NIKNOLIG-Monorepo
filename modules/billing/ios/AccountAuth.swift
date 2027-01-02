@@ -189,8 +189,10 @@ struct AccountKeychain {
         return SecItemAdd(request as CFDictionary, nil) == errSecSuccess
     }
 
-    func delete(_ account: String) {
-        SecItemDelete(query(account) as CFDictionary)
+    @discardableResult
+    func delete(_ account: String) -> Bool {
+        let status = SecItemDelete(query(account) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }
 
@@ -199,6 +201,8 @@ struct AccountCredentialsStore {
     private static let refreshAccount = "refresh_token"
     private static let verifierAccount = "recovery_verifier"
     private static let stagedVerifierAccount = "recovery_verifier_staged"
+    private static let pendingDeletionAuthorizationAccount = "pending_deletion_authorization"
+    private static let pendingSessionRevocationAccount = "pending_session_revocation"
     private static let verifierLifetime: TimeInterval = 3_600
     private let keychain: AccountKeychain
 
@@ -208,7 +212,8 @@ struct AccountCredentialsStore {
 
     var refreshToken: String? { keychain.load(Self.refreshAccount) }
     func saveRefreshToken(_ token: String) -> Bool { keychain.save(Self.refreshAccount, token) }
-    func clearRefreshToken() { keychain.delete(Self.refreshAccount) }
+    @discardableResult
+    func clearRefreshToken() -> Bool { keychain.delete(Self.refreshAccount) }
 
     func saveVerifier(_ verifier: String, now: Date = Date()) -> Bool {
         keychain.save(Self.verifierAccount, "\(Int(now.timeIntervalSince1970))|\(verifier)")
@@ -231,14 +236,39 @@ struct AccountCredentialsStore {
         return String(parts[1])
     }
 
-    func clearVerifier() { keychain.delete(Self.verifierAccount) }
-    func clearStagedVerifier() { keychain.delete(Self.stagedVerifierAccount) }
+    @discardableResult
+    func clearVerifier() -> Bool { keychain.delete(Self.verifierAccount) }
+    @discardableResult
+    func clearStagedVerifier() -> Bool { keychain.delete(Self.stagedVerifierAccount) }
+
+    var pendingDeletionAuthorization: String? { keychain.load(Self.pendingDeletionAuthorizationAccount) }
+    @discardableResult
+    func savePendingDeletionAuthorization(_ token: String) -> Bool {
+        keychain.save(Self.pendingDeletionAuthorizationAccount, token)
+    }
+    @discardableResult
+    func clearPendingDeletionAuthorization() -> Bool {
+        keychain.delete(Self.pendingDeletionAuthorizationAccount)
+    }
+
+    var pendingSessionRevocation: String? { keychain.load(Self.pendingSessionRevocationAccount) }
+    @discardableResult
+    func savePendingSessionRevocation(_ token: String) -> Bool {
+        keychain.save(Self.pendingSessionRevocationAccount, token)
+    }
+    @discardableResult
+    func clearPendingSessionRevocation() -> Bool {
+        keychain.delete(Self.pendingSessionRevocationAccount)
+    }
 
     /// Removes every credential of this app after the account is deleted or the session is ended for good.
-    func clearAll() {
-        clearRefreshToken()
-        clearVerifier()
-        clearStagedVerifier()
+    @discardableResult
+    func clearAll() -> Bool {
+        var success = true
+        if !clearRefreshToken() { success = false }
+        if !clearVerifier() { success = false }
+        if !clearStagedVerifier() { success = false }
+        return success
     }
 }
 
@@ -352,9 +382,10 @@ struct AccountAuthClient {
     }
 
     /// Revokes the session server-side; the caller has already forgotten it locally.
-    func signOut(accessToken: String) async {
-        _ = await post("/auth/v1/logout", [:], query: [URLQueryItem(name: "scope", value: "local")],
-                       bearer: accessToken, success: .failed)
+    func signOut(accessToken: String) async -> AccountAuthResult {
+        await post("/auth/v1/logout", [:], query: [URLQueryItem(name: "scope", value: "local")],
+                   bearer: accessToken,
+                   success: .success(accessToken: "", refreshToken: nil))
     }
 
     private func makeRequest(_ path: String, query: [URLQueryItem], method: String, body: [String: String],

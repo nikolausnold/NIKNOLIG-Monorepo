@@ -150,6 +150,7 @@ final class StoreBilling: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var recoveryPending = false
     @Published private(set) var accountEmail: String?
+    private var accountID: String?
     @Published private(set) var localCleanupPending = AccountLocalCleanup().isPending
     @Published var notice: String?
     @Published var info: String?
@@ -522,6 +523,7 @@ final class StoreBilling: ObservableObject {
         guard sessionGeneration == generation, signedIn else { return }
         if case .record(let record)? = result, let email = record["email"] as? String, !email.isEmpty {
             accountEmail = email
+            accountID = record["id"] as? String
         }
     }
 
@@ -550,38 +552,90 @@ final class StoreBilling: ObservableObject {
 
     /// Local cleanup starts only after the backend confirms deletion and can be retried independently.
     func deleteAccount(password: String, eraseLocalData: () throws -> Void) async -> AccountDeletionOutcome {
-        guard signedIn else { return .signedOut }
         guard !busy else { return .failed("Eine andere Aktion läuft noch. Bitte einen Moment warten.") }
-        guard !password.isEmpty else { return .failed("Bitte geben Sie zur Bestätigung Ihr Passwort ein.") }
         busy = true
         defer { busy = false }
         let generation = sessionGeneration
+
+        if let pendingToken = credentials.pendingDeletionAuthorization {
+            let result = await accountBackend.delete(accessToken: pendingToken)
+            guard sessionGeneration == generation else { return .signedOut }
+            guard case .success = result else {
+                if result == .unavailable || result == .timedOut || result == .networkError ||
+                    result == .tlsError || result == .serverError {
+                    AccountLocalCleanup().markPending()
+                    localCleanupPending = true
+                }
+                return .failed(result.message)
+            }
+            _ = await revokeTemporarySession(pendingToken)
+            credentials.clearPendingDeletionAuthorization()
+            sessionGeneration += 1
+            accessToken = nil
+            renewal = nil
+            recoveryToken = nil
+            recoveryPending = false
+            clearSessionState()
+            info = nil
+            notice = nil
+            return runLocalCleanup(eraseLocalData) ? .deleted : .localCleanupPending
+        }
+
+        guard signedIn else { return .signedOut }
+        guard !password.isEmpty else { return .failed("Bitte geben Sie zur Bestätigung Ihr Passwort ein.") }
         await loadAccountProfile()
         guard sessionGeneration == generation, signedIn else { return .signedOut }
         guard let email = accountEmail else { return .failed("Die Kontodaten konnten nicht geladen werden. Bitte erneut versuchen.") }
+        guard let currentAccountID = accountID else { return .failed("Die Kontodaten konnten nicht geladen werden. Bitte erneut versuchen.") }
         // A fresh sign-in proves that the person holding the device knows the password; the session it creates is
         // used only for this request and is revoked again if the deletion does not happen.
         let confirmed = await auth.signIn(email: email, password: password)
         guard sessionGeneration == generation, signedIn else {
-            if case .success(let token, _) = confirmed { await auth.signOut(accessToken: token) }
+            if case .success(let token, _) = confirmed { await revokeTemporarySession(token) }
             return .signedOut
         }
         guard case .success(let token, _) = confirmed else { return .failed(confirmed.message) }
+
+        let temporaryRecord = await auth.userRecord(accessToken: token)
+        guard sessionGeneration == generation, signedIn else {
+            await revokeTemporarySession(token)
+            return .signedOut
+        }
+        guard case .record(let record) = temporaryRecord,
+              let temporaryAccountID = record["id"] as? String,
+              temporaryAccountID == currentAccountID else {
+            await revokeTemporarySession(token)
+            return .failed("Das Passwort gehört nicht zum angemeldeten Konto.")
+        }
+
+        guard credentials.savePendingDeletionAuthorization(token) else {
+            await revokeTemporarySession(token)
+            return .failed(AccountAuthResult.credentialStorageFailed.message)
+        }
         let result = await accountBackend.delete(accessToken: token)
         guard sessionGeneration == generation else {
             if case .success = result {
                 AccountLocalCleanup().markPending()
                 localCleanupPending = true
-                await auth.signOut(accessToken: token)
+                await revokeTemporarySession(token)
                 return .localCleanupPending
             }
-            await auth.signOut(accessToken: token)
+            await revokeTemporarySession(token)
             return .signedOut
         }
         guard case .success = result else {
-            await auth.signOut(accessToken: token)
+            if result == .unavailable || result == .timedOut || result == .networkError ||
+                result == .tlsError || result == .serverError {
+                AccountLocalCleanup().markPending()
+                localCleanupPending = true
+            } else {
+                credentials.clearPendingDeletionAuthorization()
+            }
+            await revokeTemporarySession(token)
             return .failed(result.message)
         }
+        credentials.clearPendingDeletionAuthorization()
+        await revokeTemporarySession(token)
         AccountLocalCleanup().markPending()
         localCleanupPending = true
         sessionGeneration += 1
@@ -589,11 +643,18 @@ final class StoreBilling: ObservableObject {
         renewal = nil
         recoveryToken = nil
         recoveryPending = false
-        credentials.clearAll()
         clearSessionState()
         info = nil
         notice = nil
         return runLocalCleanup(eraseLocalData) ? .deleted : .localCleanupPending
+    }
+
+    private func revokeTemporarySession(_ token: String) async {
+        guard credentials.savePendingSessionRevocation(token) else { return }
+        let result = await auth.signOut(accessToken: token)
+        if case .success = result {
+            _ = credentials.clearPendingSessionRevocation()
+        }
     }
 
     @discardableResult
@@ -605,14 +666,25 @@ final class StoreBilling: ObservableObject {
         renewal = nil
         recoveryToken = nil
         recoveryPending = false
-        credentials.clearAll()
         clearSessionState()
+        if let token = credentials.pendingSessionRevocation {
+            let auth = self.auth
+            Task {
+                let result = await auth.signOut(accessToken: token)
+                if case .success = result { _ = credentials.clearPendingSessionRevocation() }
+            }
+        }
         return runLocalCleanup(eraseLocalData)
     }
 
     private func runLocalCleanup(_ eraseLocalData: () throws -> Void) -> Bool {
         do {
-            try AccountLocalCleanup().retry(eraseLocalData)
+            try AccountLocalCleanup().retry {
+                try eraseLocalData()
+                guard credentials.clearAll() else {
+                    throw AccountAuthResult.credentialStorageFailed
+                }
+            }
             localCleanupPending = false
             return true
         } catch {
@@ -625,6 +697,7 @@ final class StoreBilling: ObservableObject {
 
     private func clearSessionState() {
         accountEmail = nil
+        accountID = nil
         entitlement = nil
         subscription = nil
         entitlementStatusKnown = false

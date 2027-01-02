@@ -25,7 +25,7 @@ final class AccountCredentialsStoreTests: XCTestCase {
         XCTAssertTrue(store.saveVerifier("verifier-1"))
         XCTAssertTrue(store.stageVerifier("verifier-2"))
 
-        store.clearAll()
+        XCTAssertTrue(store.clearAll())
 
         XCTAssertNil(store.refreshToken)
         XCTAssertNil(store.loadVerifier())
@@ -52,6 +52,19 @@ final class AccountCredentialsStoreTests: XCTestCase {
         XCTAssertTrue(store.saveRefreshToken("refresh-1"))
         let other = AccountKeychain(service: "test.niknolig.other.account")
         XCTAssertNil(other.load("refresh_token"))
+    }
+
+    func testPendingDeletionAndRevocationCanSurviveRestartAndBeCleared() {
+        let store = store()
+        XCTAssertTrue(store.savePendingDeletionAuthorization("deletion-token"))
+        XCTAssertEqual("deletion-token", store.pendingDeletionAuthorization)
+        XCTAssertTrue(store.savePendingSessionRevocation("revocation-token"))
+        XCTAssertEqual("revocation-token", store.pendingSessionRevocation)
+
+        XCTAssertTrue(store.clearPendingDeletionAuthorization())
+        XCTAssertTrue(store.clearPendingSessionRevocation())
+        XCTAssertNil(store.pendingDeletionAuthorization)
+        XCTAssertNil(store.pendingSessionRevocation)
     }
 
     func testVerifierExpiresAndIsRemovedWhenRead() {
