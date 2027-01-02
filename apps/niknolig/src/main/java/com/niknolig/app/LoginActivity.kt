@@ -53,25 +53,11 @@ class LoginActivity : Activity() {
         showNotice(intent)
     }
 
-    /** Shows the result of a deep link (confirmed e-mail) or of a finished password reset. */
+    /** Shows the result of a finished password reset. */
     private fun showNotice(source: Intent) {
-        val data = source.data
         val notice = source.getStringExtra(EXTRA_NOTICE)
-        when {
-            notice != null -> status.text = notice
-            data != null && data.path == "/confirmed" -> {
-                status.setText(
-                    when {
-                        RecoveryLink.parse(data.encodedQuery, data.encodedFragment) == RecoveryLink.Expired ->
-                            R.string.login_confirm_expired
-                        RecoveryLink.hasError(data.encodedQuery, data.encodedFragment) -> R.string.login_confirm_failed
-                        else -> R.string.login_email_confirmed
-                    },
-                )
-            }
-        }
+        if (notice != null) status.text = notice
         source.removeExtra(EXTRA_NOTICE)
-        source.data = null
     }
 
     private fun buildContent() {

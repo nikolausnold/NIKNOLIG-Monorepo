@@ -161,11 +161,14 @@ class AccountSignInTest {
         val client = { status: Int, body: String ->
             AccountSignIn("https://project.example.test/", "public-key") {
                 FakeConnection(it, status, body).also { c -> fake = c }
-            }.signUp("new@example.test", "long-enough-secret")
+            }.signUp("new@example.test", "long-enough-secret", "https://api.example.test/account/confirmed")
         }
 
         assertEquals(AccountSignInResult.SignedUp, client(200, """{"id":"u"}"""))
-        assertEquals("https://project.example.test/auth/v1/signup", fake!!.url.toString())
+        assertEquals(
+            "https://project.example.test/auth/v1/signup?redirect_to=https%3A%2F%2Fapi.example.test%2Faccount%2Fconfirmed",
+            fake!!.url.toString(),
+        )
         assertEquals("POST", fake!!.requestMethod)
         assertEquals("public-key", fake!!.getRequestProperty("apikey"))
         assertTrue(fake!!.sent.toString(Charsets.UTF_8).contains("new@example.test"))
@@ -197,17 +200,47 @@ class AccountSignInTest {
         val client = { status: Int, body: String ->
             AccountSignIn("https://project.example.test", "public-key") {
                 FakeConnection(it, status, body).also { c -> fake = c }
-            }.resendConfirmation("new@example.test", "app://auth/confirmed")
+            }.resendConfirmation("new@example.test", "https://api.example.test/account/confirmed")
         }
 
         assertEquals(AccountSignInResult.ConfirmationResent, client(200, "{}"))
         assertEquals(
-            "https://project.example.test/auth/v1/resend?redirect_to=app%3A%2F%2Fauth%2Fconfirmed",
+            "https://project.example.test/auth/v1/resend?redirect_to=https%3A%2F%2Fapi.example.test%2Faccount%2Fconfirmed",
             fake!!.url.toString(),
         )
         assertTrue(fake!!.sent.toString(Charsets.UTF_8).contains("\"type\":\"signup\""))
         assertEquals(AccountSignInResult.RateLimited, client(429, """{"error_code":"over_email_send_rate_limit"}"""))
         assertEquals(AccountSignInResult.ConfigRejected, client(401, """{"message":"Invalid API key"}"""))
+    }
+
+    @Test
+    fun confirmationMailsNeverRedirectToACustomSchemeOrUnverifiedPage() {
+        var requests = 0
+        val client = AccountSignIn("https://project.example.test", "public-key") {
+            requests++
+            FakeConnection(it, 200, "{}")
+        }
+        val rejected = listOf(
+            "${BuildConfig.APPLICATION_ID}://auth/confirmed",
+            "http://api.example.test/account/confirmed",
+            "https://api.example.test/other",
+            "https://user@api.example.test/account/confirmed",
+            "",
+        )
+        for (target in rejected) {
+            assertEquals(AccountSignInResult.NotConfigured, client.signUp("a@example.test", "long-enough-secret", target))
+            assertEquals(AccountSignInResult.NotConfigured, client.resendConfirmation("a@example.test", target))
+        }
+        assertEquals(AccountSignInResult.NotConfigured, client.signUp("a@example.test", "long-enough-secret"))
+        assertEquals(AccountSignInResult.NotConfigured, client.resendConfirmation("a@example.test"))
+        assertEquals(0, requests)
+        assertEquals(
+            "https://api.example.test:8443/account/confirmed",
+            AccountRedirects.confirmation("https://API.example.test:8443/base"),
+        )
+        assertEquals(null, AccountRedirects.confirmation("http://api.example.test"))
+        assertEquals(null, AccountRedirects.confirmation("https://user@api.example.test"))
+        assertEquals(null, AccountRedirects.confirmation("not a url"))
     }
 
     @Test

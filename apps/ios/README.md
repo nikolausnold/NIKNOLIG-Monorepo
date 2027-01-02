@@ -20,8 +20,11 @@ it does not claim to dispatch assistance or transmit location.
 
 Account: the billing screen of each app provides registration with e-mail confirmation, sign-in, resending the
 confirmation e-mail and PKCE-protected password reset against the app's own account project
-(`modules/billing/ios/AccountAuth.swift`). Confirmation and reset links return to the app through the custom URL
-scheme equal to its bundle identifier (`AccountLinks-Info.plist`), the same redirect URLs the Android apps use. Only the
+(`modules/billing/ios/AccountAuth.swift`). Confirmation e-mails point to the HTTPS page `/account/confirmed` of the backend origin, because the account
+service may attach session tokens to that link and a custom URL scheme is not exclusive to one app. Reset links return
+to the app through the custom URL scheme equal to its bundle identifier (`AccountLinks-Info.plist`); they carry only a
+PKCE code that is useless without the verifier kept in the Keychain. A link that arrives while another action runs stays
+in the inbox and is processed as soon as the app is idle. Only the
 refresh token is kept, in a this-device-only Keychain item private to each app. These flows need real Supabase
 redirect allow-list entries and e-mail delivery and have not been exercised on a device.
 

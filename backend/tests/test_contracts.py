@@ -2,6 +2,7 @@ import unittest
 import json
 import copy
 import base64
+import hashlib
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -636,6 +637,45 @@ class IosAccountFlowTests(unittest.TestCase):
         self.assertIn('case code == "bad_code_verifier": return .verifierMismatch', auth)
         section = billing.split("private var accountSection:", 1)[1].split("private func switchMode", 1)[0]
         self.assertLess(section.index("if billing.recoveryPending"), section.index("else if billing.signedIn"))
+
+    def test_confirmation_links_use_verified_https_and_pending_links_wait_for_idle(self):
+        root = BACKEND.parent
+        auth = (root / "modules/billing/ios/AccountAuth.swift").read_text(encoding="utf-8")
+        billing = (root / "modules/billing/ios/StoreBilling.swift").read_text(encoding="utf-8")
+        self.assertIn("AccountRedirect.confirmation(origin: api?.origin)", billing)
+        self.assertNotIn("://auth/confirmed", billing)
+        for call in ("func signUp(", "func resendConfirmation("):
+            body = auth.split(call, 1)[1].split("\n    }\n", 1)[0]
+            self.assertIn("guard AccountRedirect.isVerifiedHTTPS(redirectTo) else { return .notConfigured }", body)
+        view = billing.split("struct BillingView", 1)[1]
+        process = view.split("private func processPendingLink()", 1)[1].split("private var accountSection", 1)[0]
+        self.assertLess(process.index("guard !billing.busy"), process.index("inbox.pending = nil"))
+        self.assertLess(process.index("inbox.pending = nil"), process.index("await billing.handle(link: url)"))
+        self.assertIn(".onChange(of: billing.busy)", view)
+        receive = view.split(".onReceive(inbox.$pending)", 1)[1].split(".onChange", 1)[0]
+        self.assertNotIn("inbox.pending = nil", receive)
+
+    def test_confirmation_page_is_static_scriptless_apart_from_fragment_removal(self):
+        caddy = (BACKEND / "Caddyfile").read_text(encoding="utf-8")
+        page = caddy.split("handle @account_confirmed {", 1)[1].split("\n\thandle {", 1)[0]
+        self.assertIn("path /account/confirmed", caddy)
+        self.assertIn('Referrer-Policy "no-referrer"', page)
+        self.assertIn("default-src 'none'; script-src 'sha256-", page)
+        script = re.search(r"<script>(.*?)</script>", page).group(1)
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        self.assertIn(f"'sha256-{digest}'", page)
+        self.assertEqual('history.replaceState(null,"",location.pathname)', script)
+        self.assertNotIn("reverse_proxy", page)
+
+    def test_android_confirmation_redirect_is_https_and_no_custom_scheme_receiver(self):
+        root = BACKEND.parent
+        for app, package in (("niknolig", "app"), ("niknolig-defense", "defense")):
+            manifest = (root / f"apps/{app}/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+            self.assertNotIn('android:path="/confirmed"', manifest)
+            source = (root / f"apps/{app}/src/main/java/com/niknolig/{package}/AccountRecovery.kt").read_text(
+                encoding="utf-8")
+            self.assertNotIn("://auth/confirmed", source)
+            self.assertIn("confirmation(BuildConfig.BACKEND_BASE_URL)", source)
 
     def test_account_credentials_and_session_retry_wiring(self):
         root = BACKEND.parent

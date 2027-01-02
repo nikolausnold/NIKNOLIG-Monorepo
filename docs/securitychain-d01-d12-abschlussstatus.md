@@ -358,6 +358,37 @@ Berechtigungen oder Workflows geändert.
   Datenschutz-/Betriebsnachweise sowie getrennte schriftliche Release-
   Freigaben. Keine Gesamtfreigabe, solange ein Pflichtnachweis fehlt.
 
+## Entscheidungsblatt zur menschlichen Freigabe (Nachtrag)
+
+**Keine der Entscheidungen ist getroffen oder freigegeben.** Das Blatt fasst je
+Punkt die konkret zu beantwortende Frage und den seit dem Nachtrag vom 22.10.2026
+geänderten Code-Ist-Stand zusammen, damit die Verantwortlichen entscheiden können.
+Die Spalte „Entscheidung" bleibt bis zu einem schriftlichen Nachweis
+(Vorlage unten) **OFFEN**; Code oder CI-Ergebnisse ersetzen sie nicht.
+
+Kontext der Änderung zu Konto-Links: Bestätigungs-Mails verweisen nun auf die
+HTTPS-Seite `https://<Backend-Host>/account/confirmed` statt auf ein App-URL-Schema
+(Android und iOS). Nur der Passwort-Reset nutzt weiter das App-Schema; er überträgt
+ausschließlich einen einmaligen PKCE-Code, der ohne den Verifier der anfragenden
+App wertlos ist. Das betrifft D-02 (Recovery) und D-08 (Plattformverhalten).
+
+| Punkt | Zu entscheiden | Ist-Stand im Code (keine Freigabe) | Entscheidung |
+| --- | --- | --- | --- |
+| D-01 | Bestätigt die Produktleitung die getrennten App-Grenzen (Allowlist je App)? | Zwei getrennte Android-Module und iOS-Ziele mit eigenen Bundle-/Application-IDs | OFFEN |
+| D-02 | Wird der bereits eingebundene Konto-Client (Supabase, je App eigenes Projekt) als Identitätsanbieter freigegeben? Welche Rollen-/MFA-/Recovery-Regeln gelten? | Anmeldung, Registrierung, PKCE-Reset in Android und iOS; Bestätigung über HTTPS-Seite; Backend prüft Token (`authentication.py`); nicht gegen Live-Dienst getestet | OFFEN |
+| D-03 | Welches Gerätevertrauensmodell und welcher Lebenszyklus gelten? | Keine freigegebene Registrierungs-Runtime; Geräte-API nur opt-in (`DEVICE_API_ENABLED`) | OFFEN (blockiert) |
+| D-04 | Welches Protokoll und welche Schlüsselverfahren werden nach unabhängigem Krypto-Review zugelassen? | Nur deklarative Schemas | OFFEN |
+| D-05 | Welche Keystore-/Keychain-Policy, Rotation und Recovery für Geräteidentitäten? | Apps verwalten keine Geräteidentitätsschlüssel; nur Refresh-Token in Keystore/Keychain-Ablage | OFFEN |
+| D-06 | Welche Sitzungs-TTL, welche Widerrufs-SLA, welches Offlineverhalten? | Sitzungserneuerung über Refresh-Token; keine freigegebenen Geräte-Sitzungsfristen | OFFEN |
+| D-07 | Welcher Transport wird zugelassen (BLE nur mit separater schriftlicher Freigabe)? | Keine BLE-/Netzwerk-Sonderrechte in den Manifesten | OFFEN |
+| D-08 | Welche OS-/Geräte-/Capability-Matrix je App und Plattform? | Android `minSdk = 26`; iOS-Deployment-Target 16.0 ausdrücklich nur vorläufig | OFFEN |
+| D-09 | Welche Einwilligungstexte, Zwecke, Laufzeiten, Löschfolgen? | Nur deklarative Schemas | OFFEN |
+| D-10 | Rechtsgrundlage, Region, Retention, Zugriff für Audit? | `UnavailableAuditSink` als Standard | OFFEN |
+| D-11 | Betreiber, TLS/Trust, Monitoring, Backup, Incident-Prozess? | Produktions-Compose mit Caddy-HTTPS vorhanden; Betriebsnachweise fehlen | OFFEN (blockiert) |
+| D-12 | Wer prüft unabhängig, nach welchem Prüfplan, gebunden an welchen Commit? | Nur CI-Ergebnisse | OFFEN |
+
+Das Preismodell ist nicht Gegenstand dieser Entscheidungen und bleibt unverändert.
+
 ## Register offener menschlicher Freigaben
 
 Keine der folgenden Freigaben liegt vor; Namen und Daten sind **OFFEN**.
