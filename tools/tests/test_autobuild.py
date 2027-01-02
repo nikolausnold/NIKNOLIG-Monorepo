@@ -152,9 +152,12 @@ class AutobuildTests(unittest.TestCase):
         )[1].split("- name: Verify validation results for release commit", 1)[0]
         script = textwrap.dedent(validation.split("run: |\n", 1)[1])
         for failure, failures, expected_status, attempts in (
+            ("plugin", 0, 0, 1),
             ("plugin", 1, 0, 2),
+            ("plugin", 3, 0, 4),
             ("plugin", 4, 0, 5),
             ("plugin", 5, 23, 5),
+            ("artifact", 1, 0, 2),
             ("artifact", 4, 0, 5),
             ("artifact", 5, 23, 5),
             ("other", 1, 23, 1),
@@ -182,7 +185,7 @@ class AutobuildTests(unittest.TestCase):
                     )
                     gradlew.chmod(0o755)
                     sleep = workdir / "sleep"
-                    sleep.write_text("#!/bin/bash\nexit 0\n")
+                    sleep.write_text('#!/bin/bash\necho "$*" >> sleeps\n')
                     sleep.chmod(0o755)
                     env = {
                         **os.environ,
@@ -203,6 +206,14 @@ class AutobuildTests(unittest.TestCase):
                     for invocation in invocations[1:]:
                         self.assertIn("--refresh-dependencies", invocation)
                     self.assertEqual(result.stdout.count("retrying Gradle"), attempts - 1)
+                    sleeps = workdir / "sleeps"
+                    if attempts == 1:
+                        self.assertFalse(sleeps.exists())
+                    else:
+                        self.assertEqual(
+                            sleeps.read_text().splitlines(),
+                            [str(attempt * 20) for attempt in range(1, attempts)],
+                        )
 
     def test_both_apps_keep_local_versions_and_validate_update_versions(self):
         for app in ("niknolig", "niknolig-defense"):
