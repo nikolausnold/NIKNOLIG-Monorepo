@@ -153,7 +153,8 @@ class AutobuildTests(unittest.TestCase):
         script = textwrap.dedent(validation.split("run: |\n", 1)[1])
         for failure, failures, expected_status, attempts in (
             ("plugin", 1, 0, 2),
-            ("plugin", 3, 23, 3),
+            ("plugin", 4, 0, 5),
+            ("plugin", 5, 23, 5),
             ("other", 1, 23, 1),
         ):
             with self.subTest(failure=failure, failures=failures):
