@@ -59,12 +59,17 @@ die folgenden Zeilen. Je App ein eigenes Blatt ausfüllen.
 | Richtung/Ziel: Backend | App ↔ eigenes Backend | App ↔ eigenes Backend; kein Cross-App-Datenfluss | NIKNOLIG: OFFEN; Defense: OFFEN |
 | Richtung/Ziel: Identitätsanbieter (Android) | App ↔ eigenes Supabase-Projekt über `ACCOUNT_AUTH_URL`, einschließlich Anmeldedaten | App ↔ eigenes Supabase-Projekt über `ACCOUNT_AUTH_URL`, einschließlich Anmeldedaten | NIKNOLIG: OFFEN; Defense: OFFEN |
 | Richtung/Ziel: Support (Android) | App → externer E-Mail-Client: nach Nutzerbestätigung Übergabe eines Support-Entwurfs | App → externer E-Mail-Client: nach Nutzerbestätigung Übergabe eines Support-Entwurfs | NIKNOLIG: OFFEN; Defense: OFFEN |
+| Richtung/Ziel: Firebase/FCM-Autoinitialisierung (Android) | Bei vorhandener Firebase-Konfiguration Initialisierung beim Prozessstart; FCM-Autoinitialisierung ist nicht abgeschaltet. Token sowie Identifikations- und Konfigurationsdaten können an Firebase übertragen werden, auch bei deaktiviertem Push oder ohne Geräteverbindung | Entsprechende Initialisierung und möglicher Datenfluss zum eigenen Firebase-Projekt | NIKNOLIG: OFFEN; Defense: OFFEN |
 | Richtung/Ziel: Firebase/FCM (Android) | Bei konfiguriertem und aktiviertem Push sowie verfügbarer Geräteverbindung: FCM-Token vom eigenen Firebase-Projekt beziehen und beim eigenen Backend registrieren; Backend → FCM → App: Daten-Wake-up für Synchronisierung | Entsprechender Token- und Wake-up-Fluss über das eigene Firebase-Projekt und Backend | NIKNOLIG: OFFEN; Defense: OFFEN |
 | Automatische Aktionen/Notfall | keine | keine freigegeben; Auslöser, Bestätigung, Abbruch, Offline je Aktion zu definieren | OFFEN |
 | Datenschutz | Rechtsgrundlage, Region, Aufbewahrung, Löschung | zusätzlich Einwilligung für Sicherheitsdaten | OFFEN |
 
+Die Bedingungen für die Backend-Registrierung sind keine Opt-in-Grenze für die
+Firebase-Autoinitialisierung (siehe [Firebase-Dokumentation](https://firebase.google.cn/docs/cloud-messaging/android/get-started?hl=en)).
+
 Belege für die Android-Datenflüsse: `apps/*/src/main/java/com/niknolig/*/DeviceLinkActivity.kt`,
 `DeviceLinkSupport.kt`, `SupportActivity.kt`, `PushRegistration.kt`,
+`FirebaseSetup.kt`, `NiknoligApplication.kt` bzw. `DefenseApplication.kt`,
 `BackgroundSync.kt`, `apps/niknolig-defense/src/main/java/com/niknolig/defense/DefenseSecurityMonitor.kt`
 und `backend/push.py`. Die Wake-ups enthalten `type` und `kind`, aber keine
 Nachrichtentexte, Namen oder Sicherheitsbefunde; sie lösen bei aktiven Push- und
