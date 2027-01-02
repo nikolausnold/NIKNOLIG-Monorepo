@@ -79,6 +79,22 @@ class AccountIdentitySeparationTests(unittest.TestCase):
         self.assertNotIn("kSecAttrAccessGroup", account)
         self.assertNotIn("kSecAttrSynchronizable", account.replace("never synced", ""))
 
+    def test_ios_account_management_is_scoped_to_each_apps_own_session(self):
+        niknolig = read(ROOT / "apps/ios/NIKNOLIGApp.swift")
+        defense = read(ROOT / "apps/ios/NIKNOLIGDefenseApp.swift")
+        self.assertIn("StoreBilling(app: .niknolig)", niknolig)
+        self.assertNotIn("StoreBilling(app: .defense)", niknolig)
+        self.assertIn("StoreBilling(app: .defense)", defense)
+        self.assertNotIn("StoreBilling(app: .niknolig)", defense)
+        for name in ("AccountManagement.swift", "AccountSettings.swift"):
+            text = read(ROOT / "modules/billing/ios" / name)
+            with self.subTest(file=name):
+                self.assertNotIn("kSecAttrAccessGroup", text)
+                self.assertNotIn("UserDefaults(suiteName", text)
+        billing = read(ROOT / "modules/billing/ios/StoreBilling.swift")
+        self.assertIn('var areaName: String { self == .defense ? "niknolig-defense" : "niknolig" }', billing)
+        self.assertIn("credentials.clearAll()", billing)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -100,4 +100,22 @@ through the same backend verification.
 The account client (`modules/billing/ios/AccountAuth.swift`) has XCTest coverage for registration, confirmation
 mails, sign-in/out, session refresh, password reset (PKCE) and link parsing against a stubbed URL protocol (no network,
 no real account project): `swift test --package-path modules/billing/ios` (macOS only; CI runs it in the `iOS app builds`
-workflow). Tests of the Keychain storage and of account deletion on iOS do not exist: iOS has no deletion or export flow.
+workflow). The Keychain storage (`AccountCredentialsStore`: round trip, replacement, expiry, per-app isolation, `clearAll`), the
+account backend client and the export document are covered by the same package tests (real Keychain of the test host,
+stubbed network).
+
+Account management: each app has its own "Einstellungen" screen (`modules/billing/ios/AccountSettings.swift`) reached
+from its home screen. It shows the signed-in address, offers sign-out, a JSON data export and permanent account deletion,
+using the existing backend routes `GET /v1/account/export` and `DELETE /v1/account` of the app's own backend origin and
+the app's own account token (`AccountManagement.swift`, shared with Android semantics). Export: the backend document and
+the account record are combined into one file that is saved only where the user chooses (system file exporter).
+Deletion: the user must enter the password again and confirm twice; the password is checked with a fresh sign-in whose
+session is used only for the request (and revoked if the request fails). Only after the backend answers
+`{"status":"deleted"}` are the Keychain items (refresh token, recovery verifiers), the in-memory session, the learning
+profile preferences, the support queue and its encryption key removed. Any failure leaves session and data untouched so the
+request can be repeated. The NIKNOLIG and NIKNOLIG Defense targets each own their session object, Keychain service
+(`<bundle id>.account`), account project and backend origin; neither can reach the other's account.
+
+Not exercised: a real account project, a real backend with `DEVICE_API_ENABLED` and the per-app admin key, or a device.
+Deletion stays unavailable in production until the backend reports it (`503 ACCOUNT_DELETION_UNAVAILABLE`), and
+SecurityChain-P0 D-01/D-02 remain undecided and BLOCKED; this change enables nothing in production and changes no price.

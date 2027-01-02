@@ -15,6 +15,15 @@ private enum NIKNOLIGRoute: Hashable {
     case profile
     case support
     case billing
+    case settings
+}
+
+/// Removes everything this app stored locally for the account: preferences (learning profile), the support queue and
+/// its encryption key. Called only after the backend confirmed the account deletion.
+private func eraseNIKNOLIGLocalData() {
+    if let bundle = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: bundle) }
+    try? UserDefaultsSupportTicketStore(key: "support_queue_v1").eraseAll()
+    SecureSupportPayloadCipher().deleteKey()
 }
 
 private enum NIKNOLIGOfficialWebsite {
@@ -40,6 +49,7 @@ private enum NIKNOLIGHealthEndpoint: String {
 
 private struct NIKNOLIGHomeView: View {
     @State private var path: [NIKNOLIGRoute] = []
+    @StateObject private var billing = StoreBilling(app: .niknolig)
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -57,6 +67,9 @@ private struct NIKNOLIGHomeView: View {
                     Text("NIKNOLIG und die Basis-KI sind kostenlos. Optional: erweiterte KI für 4,99 € pro Monat, jederzeit kündbar.")
                     NavigationLink("Abo und KI-Verbrauch", value: NIKNOLIGRoute.billing)
                 }
+                Section("Konto") {
+                    NavigationLink("Einstellungen, Datenexport und Kontolöschung", value: NIKNOLIGRoute.settings)
+                }
             }
             .navigationTitle("NIKNOLIG")
             .navigationDestination(for: NIKNOLIGRoute.self) { route in
@@ -68,7 +81,9 @@ private struct NIKNOLIGHomeView: View {
                 case .support:
                     NIKNOLIGSupportView()
                 case .billing:
-                    BillingView(app: .niknolig)
+                    BillingView(billing: billing)
+                case .settings:
+                    AccountSettingsView(billing: billing, eraseLocalData: eraseNIKNOLIGLocalData)
                 }
             }
         }

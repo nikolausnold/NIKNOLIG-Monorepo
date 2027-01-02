@@ -31,6 +31,8 @@ enum AccountAuthResult: Equatable {
     case verifierMismatch
     /// The account service refused this app's own configuration (key, project or provider), not the user's input.
     case configRejected
+    /// The account record could not be read as a JSON object.
+    case invalidResponse
 
     var message: String {
         switch self {
@@ -56,6 +58,7 @@ enum AccountAuthResult: Equatable {
         case .credentialStorageFailed: return "Die Sitzung konnte nicht sicher auf diesem Gerät gespeichert werden. Bitte versuchen Sie es erneut."
         case .requestRejected: return "Die Anfrage wurde abgelehnt. Bitte später erneut versuchen."
         case .verifierMismatch: return "Der Link passt nicht zu dieser Anfrage."
+        case .invalidResponse: return "Der Kontodienst hat eine unerwartete Antwort gesendet."
         }
     }
 
@@ -63,6 +66,14 @@ enum AccountAuthResult: Equatable {
     var isRetryable: Bool {
         [.rateLimited, .serverError, .timedOut, .networkError, .tlsError].contains(self)
     }
+}
+
+extension AccountAuthResult: Error {}
+
+/// The account record as read from the account service, or the typed reason it could not be read.
+enum AccountRecordResult {
+    case record([String: Any])
+    case failure(AccountAuthResult)
 }
 
 /// Outcome of reading a redirect from the confirmation or recovery e-mail.
@@ -222,6 +233,13 @@ struct AccountCredentialsStore {
 
     func clearVerifier() { keychain.delete(Self.verifierAccount) }
     func clearStagedVerifier() { keychain.delete(Self.stagedVerifierAccount) }
+
+    /// Removes every credential of this app after the account is deleted or the session is ended for good.
+    func clearAll() {
+        clearRefreshToken()
+        clearVerifier()
+        clearStagedVerifier()
+    }
 }
 
 private final class AccountNoRedirectDelegate: NSObject, URLSessionTaskDelegate {
@@ -241,6 +259,12 @@ struct AccountAuthClient {
     private static let credentialRejections: Set<String> = [
         "invalid_credentials", "refresh_token_not_found", "refresh_token_already_used",
         "session_not_found", "session_expired", "bad_jwt", "user_not_found",
+    ]
+
+    /// Account fields that belong in a data export; tokens and identities of other providers are left out.
+    static let exportUserFields: Set<String> = [
+        "id", "email", "phone", "created_at", "updated_at", "last_sign_in_at", "email_confirmed_at",
+        "new_email", "app_metadata", "user_metadata",
     ]
 
     let origin: URL?
@@ -311,6 +335,22 @@ struct AccountAuthClient {
                    success: .passwordChanged)
     }
 
+    /// Reads the signed-in user's own record for the data export.
+    func userRecord(accessToken: String) async -> AccountRecordResult {
+        guard isConfigured else { return .failure(.notConfigured) }
+        guard let request = makeRequest("/auth/v1/user", query: [], method: "GET", body: [:], bearer: accessToken)
+        else { return .failure(.failed) }
+        switch await send(request, rejection: .failed, credentialsAnswer: true) {
+        case .success(let data):
+            guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                return .failure(.invalidResponse)
+            }
+            return .record(object.filter { Self.exportUserFields.contains($0.key) })
+        case .failure(let failure):
+            return .failure(failure)
+        }
+    }
+
     /// Revokes the session server-side; the caller has already forgotten it locally.
     func signOut(accessToken: String) async {
         _ = await post("/auth/v1/logout", [:], query: [URLQueryItem(name: "scope", value: "local")],
@@ -328,7 +368,7 @@ struct AccountAuthClient {
         guard let url = components.url, let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.httpBody = data
+        if method != "GET" { request.httpBody = data }
         request.setValue(publicKey, forHTTPHeaderField: "apikey")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
@@ -364,30 +404,38 @@ struct AccountAuthClient {
 
     private func perform(_ request: URLRequest, rejection: AccountAuthResult, credentialsAnswer: Bool,
                          onSuccess: (Data) -> AccountAuthResult) async -> AccountAuthResult {
+        switch await send(request, rejection: rejection, credentialsAnswer: credentialsAnswer) {
+        case .success(let data): return onSuccess(data)
+        case .failure(let failure): return failure
+        }
+    }
+
+    private func send(_ request: URLRequest, rejection: AccountAuthResult,
+                      credentialsAnswer: Bool) async -> Result<Data, AccountAuthResult> {
         do {
             let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { return .failed }
+            guard let http = response as? HTTPURLResponse else { return .failure(.failed) }
             switch http.statusCode {
             case 200, 204:
-                return onSuccess(data)
+                return .success(data)
             case 400, 401, 403, 422:
-                return Self.classify(status: http.statusCode, body: data, fallback: rejection,
-                                     credentialsAnswer: credentialsAnswer)
-            case 429: return .rateLimited
-            case 500...599: return .serverError
-            default: return .failed
+                return .failure(Self.classify(status: http.statusCode, body: data, fallback: rejection,
+                                              credentialsAnswer: credentialsAnswer))
+            case 429: return .failure(.rateLimited)
+            case 500...599: return .failure(.serverError)
+            default: return .failure(.failed)
             }
         } catch let error as URLError {
             switch error.code {
-            case .timedOut: return .timedOut
+            case .timedOut: return .failure(.timedOut)
             case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
                  .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected,
                  .appTransportSecurityRequiresSecureConnection:
-                return .tlsError
-            default: return .networkError
+                return .failure(.tlsError)
+            default: return .failure(.networkError)
             }
         } catch {
-            return .failed
+            return .failure(.failed)
         }
     }
 

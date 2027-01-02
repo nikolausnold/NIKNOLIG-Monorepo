@@ -162,6 +162,18 @@ public struct SecureSupportPayloadCipher: SupportPayloadCipher {
         return result
     }
 
+    /// Deletes the payload key; tickets encrypted with it become unreadable (used on account deletion).
+    @discardableResult
+    public func deleteKey() -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "payload-key"
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
     private func key() throws -> SymmetricKey {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -254,6 +266,20 @@ public final class UserDefaultsSupportTicketStore: SupportTicketStore {
         try prepareDirectory()
         try removeAbandonedStagingFiles()
         try write(tickets)
+    }
+
+    /// Removes every stored ticket, including staging files and the legacy defaults entry (used on account deletion).
+    public func eraseAll() throws {
+        Self.fileAccessLock.lock()
+        defer { Self.fileAccessLock.unlock() }
+        defaults.removeObject(forKey: key)
+        let directory = fileURL.deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        for name in try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        where name == fileURL.lastPathComponent
+            || (name.hasPrefix(".support-queue-") && name.hasSuffix(".tmp")) {
+            try FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+        }
     }
 
     private func removeAbandonedStagingFiles() throws {

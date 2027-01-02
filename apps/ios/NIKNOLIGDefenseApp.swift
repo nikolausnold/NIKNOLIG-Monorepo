@@ -14,6 +14,15 @@ private enum DefenseRoute: Hashable {
     case profile
     case support
     case billing
+    case settings
+}
+
+/// Removes everything this app stored locally for the account: preferences (learning profile), the support queue and
+/// its encryption key. Called only after the backend confirmed the account deletion.
+private func eraseDefenseLocalData() {
+    if let bundle = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: bundle) }
+    try? UserDefaultsSupportTicketStore(key: "support_queue_v1").eraseAll()
+    SecureSupportPayloadCipher().deleteKey()
 }
 
 private enum NIKNOLIGDefenseOfficialWebsite {
@@ -39,6 +48,7 @@ private enum DefenseHealthEndpoint: String {
 
 private struct DefenseHomeView: View {
     @State private var path: [DefenseRoute] = []
+    @StateObject private var billing = StoreBilling(app: .defense)
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -59,13 +69,17 @@ private struct DefenseHomeView: View {
                     Text("Sicherheits-, Notfall- und Infrastruktur-Erkennungsfunktionen sind in dieser Vorschau nicht verfügbar. Ein Kauf garantiert keine Notfallhilfe. Bei akuter Gefahr die örtliche Notrufnummer verwenden.")
                         .foregroundStyle(.secondary)
                 }
+                Section("Konto") {
+                    NavigationLink("Einstellungen, Datenexport und Kontolöschung", value: DefenseRoute.settings)
+                }
             }
             .navigationTitle("NIKNOLIG Defense")
             .navigationDestination(for: DefenseRoute.self) { route in
                 switch route {
                 case .profile: DefenseProfileView()
                 case .support: DefenseSupportView()
-                case .billing: BillingView(app: .defense)
+                case .billing: BillingView(billing: billing)
+                case .settings: AccountSettingsView(billing: billing, eraseLocalData: eraseDefenseLocalData)
                 }
             }
         }
