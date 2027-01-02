@@ -96,3 +96,8 @@ budget are decided by the server. The 4.99 EUR/month AI subscription is sold onl
 can verify Apple purchases, the product has exactly that price and period, and no other subscription is active; the
 StoreKit transaction is finished only after the backend confirmed it. Restore, management and refunds are handled
 through the same backend verification.
+
+The account client (`modules/billing/ios/AccountAuth.swift`) has XCTest coverage for registration, confirmation
+mails, sign-in/out, session refresh, password reset (PKCE) and link parsing against a stubbed URL protocol (no network,
+no real account project): `swift test --package-path modules/billing/ios` (macOS only; CI runs it in the `iOS app builds`
+workflow). Tests of the Keychain storage and of account deletion on iOS do not exist: iOS has no deletion or export flow.

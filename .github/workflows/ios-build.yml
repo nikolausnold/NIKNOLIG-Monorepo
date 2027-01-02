@@ -39,6 +39,9 @@ jobs:
       - name: Test shared support core
         if: matrix.target == 'NIKNOLIG'
         run: swift test --package-path modules/support/ios
+      - name: Test shared account client
+        if: matrix.target == 'NIKNOLIG'
+        run: swift test --package-path modules/billing/ios
       - name: Build ${{ matrix.target }} for iOS Simulator
         run: >-
           xcodebuild
