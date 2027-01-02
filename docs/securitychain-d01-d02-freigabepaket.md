@@ -31,7 +31,10 @@ Für D-02 bereits technisch abgesichert und getestet
 `test_authorization.py`): Ablehnung fehlender, ungültiger, abgelaufener,
 falsch ausgestellter (Issuer/Audience), falsch gescopter (`app_area`) Tokens;
 Tokens gelten nur in der eigenen App; `app_area` nur serverseitig
-(`app_metadata`); JWKS-Ausfall schließt fail-closed; nur HTTPS-Supabase-URLs.
+(`app_metadata`); ein fehlgeschlagener notwendiger JWKS-Abruf führt zur
+Ablehnung (fail-closed); nur HTTPS-Supabase-URLs. Der JWKS-Cache gilt 300
+Sekunden: Tokens mit darin vorhandenen Schlüsseln können während eines
+JWKS-Ausfalls weiterhin geprüft und akzeptiert werden.
 
 **Technisch noch nicht möglich ohne Entscheidung (kein Code ergänzt):**
 
@@ -53,9 +56,14 @@ die folgenden Zeilen. Je App ein eigenes Blatt ausfüllen.
 | Ressourcen/Daten | Konto, lokales Profil, Aufgaben, Nachrichten, Support-Entwurf | wie NIKNOLIG plus lokale Sicherheits-/Diagnosedaten | OFFEN |
 | Erlaubte Aktionen | lesen/schreiben eigener Daten, Health-Abfrage | wie NIKNOLIG plus lokale Sicherheitsanzeige; keine automatische Reparatur | OFFEN |
 | OS-Rechte | nur `INTERNET`, `POST_NOTIFICATIONS` | wie NIKNOLIG; keine Sensor-/BLE-/Mikrofonrechte | OFFEN |
-| Richtung/Ziel | nur App ↔ eigenes Backend | nur App ↔ eigenes Backend; kein Cross-App-Datenfluss | OFFEN |
+| Richtung/Ziel: Backend | App ↔ eigenes Backend | App ↔ eigenes Backend; kein Cross-App-Datenfluss | NIKNOLIG: OFFEN; Defense: OFFEN |
+| Richtung/Ziel: Identitätsanbieter (Android) | App ↔ eigenes Supabase-Projekt über `ACCOUNT_AUTH_URL`, einschließlich Anmeldedaten | App ↔ eigenes Supabase-Projekt über `ACCOUNT_AUTH_URL`, einschließlich Anmeldedaten | NIKNOLIG: OFFEN; Defense: OFFEN |
+| Richtung/Ziel: Support (Android) | App → externer E-Mail-Client: nach Nutzerbestätigung Übergabe eines Support-Entwurfs | App → externer E-Mail-Client: nach Nutzerbestätigung Übergabe eines Support-Entwurfs | NIKNOLIG: OFFEN; Defense: OFFEN |
 | Automatische Aktionen/Notfall | keine | keine freigegeben; Auslöser, Bestätigung, Abbruch, Offline je Aktion zu definieren | OFFEN |
 | Datenschutz | Rechtsgrundlage, Region, Aufbewahrung, Löschung | zusätzlich Einwilligung für Sicherheitsdaten | OFFEN |
+
+Belege für die Android-Datenflüsse: `apps/*/src/main/java/com/niknolig/*/DeviceLinkActivity.kt`,
+`DeviceLinkSupport.kt` und `SupportActivity.kt`.
 
 Erforderliche Bestätigungen: Produktverantwortliche **je App**, Security,
 Datenschutz/Recht. Rolle, Datum und Dokumentversion sind festzuhalten.
