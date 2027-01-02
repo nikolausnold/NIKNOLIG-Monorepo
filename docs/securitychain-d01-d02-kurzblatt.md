@@ -15,7 +15,8 @@ und Quellen stehen im Freigabepaket.
 | Export/Löschung nur für App und Konto des Tokens; Löschung nur mit `DELETE_ACCOUNT`, je App eigener Supabase-Admin, wiederholbar | `backend/tests/test_account_api.py` |
 | Getrennte Supabase-Konfiguration, Keystore-Einträge und Keychain-Bereiche je App | `backend/tests/test_account_separation.py` |
 | Android-Konto-Clients (Registrierung, Bestätigung, Anmeldung, Erneuerung, Reset, Export, Löschung) | `apps/*/src/test/.../Account*Test.kt` |
-| iOS-Konto-Client gegen gestubbtes Netzwerk | `modules/billing/ios/Tests/AccountAuthTests` (nur in CI auf macOS ausführbar) |
+| iOS-Konto-Client, Export-/Lösch-Client und Keychain-Bereinigung gegen gestubbtes Netzwerk bzw. Test-Keychain | `modules/billing/ios/Tests/AccountAuthTests` (nur in CI auf macOS ausführbar) |
+| iOS-Einstellungen mit Datenexport und Kontolöschung (Passwort + doppelte Bestätigung) je App | `modules/billing/ios/AccountSettings.swift`, `AccountManagement.swift`; nicht auf einem Gerät oder gegen echtes Backend erprobt |
 
 Alle Tests verwenden synthetische Werte; kein produktives Supabase-Projekt,
 kein echter Schlüssel, keine Nutzerdaten.

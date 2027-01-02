@@ -124,6 +124,38 @@ final class SupportCoreTests: XCTestCase {
         XCTAssertEqual(try queue.tickets(), [legacy])
     }
 
+    func testEraseAllRemovesQueueFileStagingFilesAndLegacyEntry() throws {
+        let suiteName = "SupportCoreTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(suiteName, isDirectory: true)
+        let fileURL = directory.appendingPathComponent("support_queue_v1.json")
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = UserDefaultsSupportTicketStore(defaults: defaults, key: "support_queue_v1", fileURL: fileURL)
+        let ticket = EscalationTicket(
+            app: .niknolig,
+            requestKey: "request",
+            issueCode: "UNRESOLVED",
+            diagnosticCode: "NO_MATCH",
+            encryptedPayload: "ciphertext",
+            createdAtMilliseconds: 1
+        )
+        try store.save([ticket])
+        defaults.set(Data([1]), forKey: "support_queue_v1")
+        let staging = directory.appendingPathComponent(".support-queue-\(UUID().uuidString).tmp")
+        try Data([1]).write(to: staging)
+
+        try store.eraseAll()
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+        XCTAssertNil(defaults.data(forKey: "support_queue_v1"))
+        XCTAssertEqual(try store.load(), [])
+        try store.eraseAll()
+    }
+
     func testUserDefaultsQueueMovesLegacyDataToFileAndRemovesDefaultsKey() throws {
         let suiteName = "SupportCoreTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

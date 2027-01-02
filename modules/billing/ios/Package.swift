@@ -7,7 +7,7 @@ let package = Package(
     platforms: [.iOS(.v16), .macOS(.v13)],
     targets: [
         .target(name: "AccountAuth", path: ".", exclude: ["Tests", "StoreBilling.swift", "AIChat.swift"],
-                sources: ["AccountAuth.swift"]),
+                sources: ["AccountAuth.swift", "AccountManagement.swift"]),
         .testTarget(name: "AccountAuthTests", dependencies: ["AccountAuth"], path: "Tests/AccountAuthTests"),
     ]
 )

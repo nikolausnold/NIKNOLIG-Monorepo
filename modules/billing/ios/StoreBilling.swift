@@ -12,6 +12,9 @@ private typealias StoreTransaction = StoreKit.Transaction
 enum BillingApp {
     case niknolig
     case defense
+
+    /// The backend's name for this app's area; it appears in account exports and never mixes the two apps.
+    var areaName: String { self == .defense ? "niknolig-defense" : "niknolig" }
 }
 
 enum BillingFailure: Error {
@@ -146,11 +149,15 @@ final class StoreBilling: ObservableObject {
     @Published private(set) var products: [String: Product] = [:]
     @Published private(set) var busy = false
     @Published private(set) var recoveryPending = false
+    @Published private(set) var accountEmail: String?
+    private var accountID: String?
+    @Published private(set) var localCleanupPending = AccountLocalCleanup().isPending
     @Published var notice: String?
     @Published var info: String?
 
     private let api: BillingAPI?
     private let auth: AccountAuthClient
+    private let accountBackend: AccountBackendClient
     private let credentials: AccountCredentialsStore
     private let linkScheme: String
     private var recoveryToken: String?
@@ -182,6 +189,7 @@ final class StoreBilling: ObservableObject {
             return url
         }
         api = https(setting("BackendBaseURL")).map { BillingAPI(origin: $0) }
+        accountBackend = AccountBackendClient(origin: https(setting("BackendBaseURL")))
         auth = AccountAuthClient(origin: https(setting("AccountAuthURL")), publicKey: setting("AccountAuthKey"))
         let scheme = Bundle.main.bundleIdentifier ?? ""
         linkScheme = scheme
@@ -398,7 +406,7 @@ final class StoreBilling: ObservableObject {
     }
 
     /// Restores the stored session after a restart; a rejected refresh token ends it, transport failures keep it.
-    func restoreSession() async {
+    func restoreSession(preserveRejectedCredentials: Bool = false) async {
         guard accessToken == nil, !recoveryPending, let stored = credentials.refreshToken else { return }
         sessionGeneration += 1
         let generation = sessionGeneration
@@ -406,7 +414,7 @@ final class StoreBilling: ObservableObject {
         case .success(let access, let refresh):
             await establish(access, refresh: refresh ?? stored, generation: generation)
         case .invalidCredentials:
-            if sessionGeneration == generation { credentials.clearRefreshToken() }
+            if !preserveRejectedCredentials, sessionGeneration == generation { credentials.clearRefreshToken() }
         default:
             break
         }
@@ -474,7 +482,222 @@ final class StoreBilling: ObservableObject {
         if let token { Task { await auth.signOut(accessToken: token) } }
     }
 
+    // MARK: Account management (data export and deletion)
+
+    /// Runs an authenticated call and repeats it once with a renewed token when the first one was rejected.
+    private func authorized<T>(_ call: (String) async -> T, rejected: (T) -> Bool) async -> T? {
+        guard let token = accessToken else { return nil }
+        let generation = sessionGeneration
+        let first = await call(token)
+        guard sessionGeneration == generation, signedIn else { return nil }
+        guard rejected(first) else { return first }
+        switch await renewSession(expired: token, generation: generation) {
+        case .renewed:
+            guard sessionGeneration == generation, let renewed = accessToken else { return nil }
+            let second = await call(renewed)
+            guard sessionGeneration == generation, signedIn else { return nil }
+            return second
+        case .rejected:
+            return first
+        case .failed:
+            guard sessionGeneration == generation, signedIn else { return nil }
+            return first
+        case .superseded:
+            return nil
+        }
+    }
+
+    private func readAccountRecord() async -> AccountRecordResult? {
+        let auth = self.auth
+        return await authorized({ await auth.userRecord(accessToken: $0) }, rejected: { (result: AccountRecordResult) -> Bool in
+            if case .failure(.invalidCredentials) = result { return true }
+            return false
+        })
+    }
+
+    /// Loads the e-mail address of the signed-in account for display and for confirming a deletion.
+    func loadAccountProfile() async {
+        guard signedIn, accountEmail == nil else { return }
+        let generation = sessionGeneration
+        let result = await readAccountRecord()
+        guard sessionGeneration == generation, signedIn else { return }
+        if case .record(let record)? = result, let email = record["email"] as? String, !email.isEmpty {
+            accountEmail = email
+            accountID = record["id"] as? String
+        }
+    }
+
+    /// Builds the JSON export of this app's account data; nothing leaves the device until the user saves the file.
+    func exportAccount() async -> AccountExportOutcome {
+        guard signedIn else { return .signedOut }
+        guard !busy else { return .failed("Eine andere Aktion läuft noch. Bitte einen Moment warten.") }
+        busy = true
+        defer { busy = false }
+        let generation = sessionGeneration
+        let backend = accountBackend
+        let exported = await authorized({ await backend.export(accessToken: $0) }, rejected: { $0 == .unauthorized })
+        guard sessionGeneration == generation, signedIn else { return .signedOut }
+        guard let exported else { return .signedOut }
+        guard case .success(let body) = exported else { return .failed(exported.message) }
+        guard let record = await readAccountRecord() else { return .signedOut }
+        guard sessionGeneration == generation, signedIn else { return .signedOut }
+        guard case .record(let account) = record else {
+            if case .failure(let failure) = record { return .failed(failure.message) }
+            return .failed(AccountAuthResult.failed.message)
+        }
+        guard let data = AccountExport.document(app: app.areaName, exportedAt: Date(), account: account, backend: body)
+        else { return .failed(AccountAuthResult.invalidResponse.message) }
+        return .ready(AccountExportFile(data: data, fileName: AccountExport.fileName(app: app.areaName)))
+    }
+
+    /// Local cleanup starts only after the backend confirms deletion and can be retried independently.
+    func deleteAccount(password: String, eraseLocalData: () throws -> Void) async -> AccountDeletionOutcome {
+        guard !busy else { return .failed("Eine andere Aktion läuft noch. Bitte einen Moment warten.") }
+        busy = true
+        defer { busy = false }
+        let generation = sessionGeneration
+
+        if let pendingToken = credentials.pendingDeletionAuthorization {
+            let result = await accountBackend.delete(accessToken: pendingToken)
+            guard sessionGeneration == generation else { return .signedOut }
+            guard case .success = result else {
+                if result == .unavailable || result == .timedOut || result == .networkError ||
+                    result == .tlsError || result == .serverError {
+                    AccountLocalCleanup().markPending()
+                    localCleanupPending = true
+                }
+                return .failed(result.message)
+            }
+            _ = await revokeTemporarySession(pendingToken)
+            credentials.clearPendingDeletionAuthorization()
+            sessionGeneration += 1
+            accessToken = nil
+            renewal = nil
+            recoveryToken = nil
+            recoveryPending = false
+            clearSessionState()
+            info = nil
+            notice = nil
+            return runLocalCleanup(eraseLocalData) ? .deleted : .localCleanupPending
+        }
+
+        guard signedIn else { return .signedOut }
+        guard !password.isEmpty else { return .failed("Bitte geben Sie zur Bestätigung Ihr Passwort ein.") }
+        await loadAccountProfile()
+        guard sessionGeneration == generation, signedIn else { return .signedOut }
+        guard let email = accountEmail else { return .failed("Die Kontodaten konnten nicht geladen werden. Bitte erneut versuchen.") }
+        guard let currentAccountID = accountID else { return .failed("Die Kontodaten konnten nicht geladen werden. Bitte erneut versuchen.") }
+        // A fresh sign-in proves that the person holding the device knows the password; the session it creates is
+        // used only for this request and is revoked again if the deletion does not happen.
+        let confirmed = await auth.signIn(email: email, password: password)
+        guard sessionGeneration == generation, signedIn else {
+            if case .success(let token, _) = confirmed { await revokeTemporarySession(token) }
+            return .signedOut
+        }
+        guard case .success(let token, _) = confirmed else { return .failed(confirmed.message) }
+
+        let temporaryRecord = await auth.userRecord(accessToken: token)
+        guard sessionGeneration == generation, signedIn else {
+            await revokeTemporarySession(token)
+            return .signedOut
+        }
+        guard case .record(let record) = temporaryRecord,
+              let temporaryAccountID = record["id"] as? String,
+              temporaryAccountID == currentAccountID else {
+            await revokeTemporarySession(token)
+            return .failed("Das Passwort gehört nicht zum angemeldeten Konto.")
+        }
+
+        guard credentials.savePendingDeletionAuthorization(token) else {
+            await revokeTemporarySession(token)
+            return .failed(AccountAuthResult.credentialStorageFailed.message)
+        }
+        let result = await accountBackend.delete(accessToken: token)
+        guard sessionGeneration == generation else {
+            if case .success = result {
+                AccountLocalCleanup().markPending()
+                localCleanupPending = true
+                await revokeTemporarySession(token)
+                return .localCleanupPending
+            }
+            await revokeTemporarySession(token)
+            return .signedOut
+        }
+        guard case .success = result else {
+            if result == .unavailable || result == .timedOut || result == .networkError ||
+                result == .tlsError || result == .serverError {
+                AccountLocalCleanup().markPending()
+                localCleanupPending = true
+            } else {
+                credentials.clearPendingDeletionAuthorization()
+            }
+            await revokeTemporarySession(token)
+            return .failed(result.message)
+        }
+        credentials.clearPendingDeletionAuthorization()
+        await revokeTemporarySession(token)
+        AccountLocalCleanup().markPending()
+        localCleanupPending = true
+        sessionGeneration += 1
+        accessToken = nil
+        renewal = nil
+        recoveryToken = nil
+        recoveryPending = false
+        clearSessionState()
+        info = nil
+        notice = nil
+        return runLocalCleanup(eraseLocalData) ? .deleted : .localCleanupPending
+    }
+
+    private func revokeTemporarySession(_ token: String) async {
+        guard credentials.savePendingSessionRevocation(token) else { return }
+        let result = await auth.signOut(accessToken: token)
+        if case .success = result {
+            _ = credentials.clearPendingSessionRevocation()
+        }
+    }
+
+    @discardableResult
+    func retryLocalCleanup(_ eraseLocalData: () throws -> Void) -> Bool {
+        guard localCleanupPending else { return true }
+        guard !signedIn, credentials.refreshToken == nil, !busy else { return false }
+        sessionGeneration += 1
+        accessToken = nil
+        renewal = nil
+        recoveryToken = nil
+        recoveryPending = false
+        clearSessionState()
+        if let token = credentials.pendingSessionRevocation {
+            let auth = self.auth
+            Task {
+                let result = await auth.signOut(accessToken: token)
+                if case .success = result { _ = credentials.clearPendingSessionRevocation() }
+            }
+        }
+        return runLocalCleanup(eraseLocalData)
+    }
+
+    private func runLocalCleanup(_ eraseLocalData: () throws -> Void) -> Bool {
+        do {
+            try AccountLocalCleanup().retry {
+                try eraseLocalData()
+                guard credentials.clearAll() else {
+                    throw AccountAuthResult.credentialStorageFailed
+                }
+            }
+            localCleanupPending = false
+            return true
+        } catch {
+            localCleanupPending = true
+            return false
+        }
+    }
+
+    var localCleanupRequiresSignOut: Bool { signedIn || credentials.refreshToken != nil }
+
     private func clearSessionState() {
+        accountEmail = nil
+        accountID = nil
         entitlement = nil
         subscription = nil
         entitlementStatusKnown = false
@@ -794,15 +1017,16 @@ private enum AccountMode {
 }
 
 struct BillingView: View {
-    @StateObject private var billing: StoreBilling
+    @ObservedObject private var billing: StoreBilling
     @ObservedObject private var inbox = AccountLinkInbox.shared
     @State private var mode = AccountMode.signIn
     @State private var email = ""
     @State private var password = ""
     @State private var confirmation = ""
 
-    init(app: BillingApp) {
-        _billing = StateObject(wrappedValue: StoreBilling(app: app))
+    /// The session object is owned by the app's root view so that billing and settings share one session.
+    init(billing: StoreBilling) {
+        self.billing = billing
     }
 
     var body: some View {
