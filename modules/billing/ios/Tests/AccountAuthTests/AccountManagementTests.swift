@@ -28,6 +28,13 @@ private final class DelayedAccountResponseProtocol: URLProtocol {
         lock.unlock()
     }
 
+    /// `stopLoading` is delivered asynchronously after the task completes, so poll briefly.
+    static func waitUntilStopped(timeout: TimeInterval = 2) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !didStop && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        return didStop
+    }
+
     static var didStop: Bool {
         lock.lock()
         defer { lock.unlock() }
@@ -146,7 +153,8 @@ final class AccountManagementTests: XCTestCase {
         request.cancel()
 
         _ = await request.value
-        XCTAssertTrue(DelayedAccountResponseProtocol.didStop)
+        let stopped = await DelayedAccountResponseProtocol.waitUntilStopped()
+        XCTAssertTrue(stopped)
     }
 
     func testOverflowCancelsTheUnderlyingURLSessionTask() async {
@@ -158,7 +166,8 @@ final class AccountManagementTests: XCTestCase {
 
         let result = await client.export(accessToken: "token-1")
         XCTAssertEqual(.failed, result)
-        XCTAssertTrue(DelayedAccountResponseProtocol.didStop)
+        let stopped = await DelayedAccountResponseProtocol.waitUntilStopped()
+        XCTAssertTrue(stopped)
     }
 
     func testExportDocumentCarriesAppAccountAndBackendData() throws {
